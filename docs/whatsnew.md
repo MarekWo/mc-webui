@@ -26,6 +26,8 @@ For deep technical notes, see [architecture.md](architecture.md). For the full g
 
 - **A repeater's neighbour list can no longer be cleared by accident.** A removal request that named no neighbour, such as an empty or malformed one, was passed on to the repeater, which reads it as "remove them all". Clearing the whole list now has to be asked for explicitly, which is what **Remove all** does; anything else without a neighbour is refused.
 
+- **Changing only the latitude or only the longitude no longer zeroes the other one.** A settings request that carried one coordinate set the missing one to 0, moving the radio's advertised position to the equator or the prime meridian. The other coordinate is now kept as it is on the radio. The console's `set lat` and `set lon` are safer in the same way: if the current position cannot be read back from the radio, they report it instead of sending 0.
+
 - **The console shows the battery again.** `bat` always answered *Battery info unavailable* and `status` showed no voltage, because the radio's reply was read the wrong way. Both now show what the radio reports.
 
 ---

@@ -229,3 +229,49 @@ class TestNeighboursRemove:
 
         assert response.status_code == 400
         assert repeater == []
+
+
+# ================================================================
+# D9: device coordinates
+# ================================================================
+
+class TestDeviceConfigCoordinates:
+    @pytest.fixture(autouse=True)
+    def position(self, firmware):
+        # set_param drops its cached self_info and asks the device again
+        firmware.replies['send_appstart'] = Event(EventType.SELF_INFO, {
+            'public_key': 'd4' * 32, 'name': 'MarWoj', 'adv_lat': 50.06, 'adv_lon': 19.94})
+
+    def test_lat_only_keeps_the_longitude(self, client, firmware):
+        """Regression: the missing coordinate was sent as 0."""
+        response = client.post('/api/device/config', json={'lat': 51.5})
+
+        assert response.status_code == 200
+        assert firmware.called('set_coords') == [(51.5, 19.94)]
+
+    def test_lon_only_keeps_the_latitude(self, client, firmware):
+        response = client.post('/api/device/config', json={'lon': 21.0})
+
+        assert response.status_code == 200
+        assert firmware.called('set_coords') == [(50.06, 21.0)]
+
+    def test_both_coordinates_are_sent_as_given(self, client, firmware):
+        response = client.post('/api/device/config', json={'lat': 0, 'lon': 0})
+
+        assert response.status_code == 200
+        assert firmware.called('set_coords') == [(0.0, 0.0)]
+
+    def test_position_is_left_alone_when_the_other_coordinate_cannot_be_read(
+            self, client, firmware):
+        firmware.replies['send_appstart'] = LOST
+
+        response = client.post('/api/device/config', json={'lat': 51.5})
+
+        assert response.status_code == 500
+        assert 'longitude' in response.get_json()['error']
+        assert firmware.called('set_coords') == []
+
+    def test_no_coordinates_sends_no_position(self, client, firmware):
+        client.post('/api/device/config', json={'advert_loc_policy': True})
+
+        assert firmware.called('set_coords') == []

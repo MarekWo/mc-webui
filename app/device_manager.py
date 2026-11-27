@@ -4309,13 +4309,22 @@ class DeviceManager:
                 self.execute(self.mc.commands.set_coords(lat, lon), timeout=5)
                 return {'success': True, 'message': f'Coords set to: {lat}, {lon}'}
             elif param == 'lat':
+                # The firmware takes both coordinates at once, so the other
+                # one is read back first. Without it there is nothing safe to
+                # send: 0 would move the node, not keep it where it is.
                 info = self.get_device_info()
-                lon = info.get('adv_lon', 0)
+                if info.get('adv_lon') is None:
+                    return {'success': False,
+                            'error': 'Could not read the current longitude from the device'}
+                lon = info['adv_lon']
                 self.execute(self.mc.commands.set_coords(float(value), lon), timeout=5)
                 return {'success': True, 'message': f'Lat set to: {value}'}
             elif param == 'lon':
                 info = self.get_device_info()
-                lat = info.get('adv_lat', 0)
+                if info.get('adv_lat') is None:
+                    return {'success': False,
+                            'error': 'Could not read the current latitude from the device'}
+                lat = info['adv_lat']
                 self.execute(self.mc.commands.set_coords(lat, float(value)), timeout=5)
                 return {'success': True, 'message': f'Lon set to: {value}'}
             elif param == 'radio':

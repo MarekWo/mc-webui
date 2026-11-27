@@ -1578,12 +1578,21 @@ def update_device_config():
                 errors.append(f"name: {result.get('error')}")
 
         # Coordinates
-        if 'lat' in data or 'lon' in data:
-            lat = float(data.get('lat', 0))
-            lon = float(data.get('lon', 0))
+        # Coordinates. A request carrying only one of them changes only that
+        # one: set_param('lat'/'lon') keeps the device's other coordinate,
+        # where filling in 0 would silently move the node to the equator or
+        # the prime meridian.
+        if 'lat' in data and 'lon' in data:
+            lat = float(data['lat'])
+            lon = float(data['lon'])
             result = dm.set_param('coords', f"{lat},{lon}")
             if not result.get('success'):
                 errors.append(f"coords: {result.get('error')}")
+        elif 'lat' in data or 'lon' in data:
+            axis = 'lat' if 'lat' in data else 'lon'
+            result = dm.set_param(axis, str(float(data[axis])))
+            if not result.get('success'):
+                errors.append(f"{axis}: {result.get('error')}")
 
         # Advert location policy
         if 'advert_loc_policy' in data:
