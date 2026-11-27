@@ -20,6 +20,8 @@ For deep technical notes, see [architecture.md](architecture.md). For the full g
 
 - **Sent direct messages no longer move to another contact.** When a contact was deleted from the cache, the direct messages you had sent it were left without an owner, and the next contact you added, whoever it was, received all of them in its conversation. Sent messages now return only to the contact they were sent to, if it is added again. Messages that lost their owner before this fix cannot be attributed to anyone and stay hidden rather than appear under the wrong name.
 
+- **A different radio no longer takes over the previous radio's history.** Each radio has its own database file. When you connected a radio the installation had not seen before, the app renamed the previous radio's file to the new radio's name, so the new radio started with the old one's messages, contacts and settings mixed into its own. A radio that is new to the installation now starts with an empty database, and the previous radio's file is left untouched for when that radio returns. The log says which file was set aside and which one was started.
+
 - **The console shows the battery again.** `bat` always answered *Battery info unavailable* and `status` showed no voltage, because the radio's reply was read the wrong way. Both now show what the radio reports.
 
 ---

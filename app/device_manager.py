@@ -338,6 +338,9 @@ class DeviceManager:
         self.socketio = socketio
         self.observer = observer    # ObserverManager (packet capture -> MQTT)
         self.diagnostics = diagnostics  # DiagnosticsManager (support capture; usually idle)
+        # callable(public_key), run at connect before anything is written to
+        # the database. main.py uses it to pick the file that belongs to this radio.
+        self.on_device_identity = None
         self.mc = None              # meshcore.MeshCore instance
         self._loop = None           # asyncio event loop (in background thread)
         self._thread = None         # background thread
@@ -510,6 +513,26 @@ class DeviceManager:
         except Exception as e:
             logger.debug(f"BLE force-disconnect check skipped: {e}")
 
+    def _store_device_identity(self):
+        """Record the connected radio in the database that belongs to it.
+
+        on_device_identity runs first and may point self.db at another file:
+        the database opened at startup is simply the newest one on disk, which
+        after a radio swap is the previous radio's. Writing this radio's key
+        into it first would erase the only evidence of whose history it holds.
+        """
+        public_key = self._self_info.get('public_key', '')
+        if self.on_device_identity and public_key:
+            try:
+                self.on_device_identity(public_key)
+            except Exception as e:
+                logger.error(f"Database selection for {public_key[:8]} failed: {e}")
+        self.db.set_device_info(
+            public_key=public_key,
+            name=self._device_name,
+            self_info=json.dumps(self._self_info, default=str)
+        )
+
     async def _connect(self):
         """Connect to device via BLE, TCP, or serial and subscribe to events."""
         from meshcore import MeshCore
@@ -555,14 +578,13 @@ class DeviceManager:
             # as it sees the connection. Also keeps the navbar/templates right
             # when connecting took longer than the startup wait timeout.
             self._set_device_name(self._self_info.get('name', self.config.MC_DEVICE_NAME))
-            self._connected = True
 
-            # Store device info in database
-            self.db.set_device_info(
-                public_key=self._self_info.get('public_key', ''),
-                name=self._device_name,
-                self_info=json.dumps(self._self_info, default=str)
-            )
+            # Store device info in database. Also before _connected: this may
+            # switch or rename the database file, and both the startup thread
+            # and request threads start using the database once they see the
+            # connection.
+            self._store_device_identity()
+            self._connected = True
 
             # Fetch device_info for max_channels and FIRMWARE_VER_CODE.
             # fw_ver_code gates feature support: CMD_SEND_RAW_PACKET needs ≥13
