@@ -31,6 +31,7 @@ from app.archiver import manager as archive_manager
 from app.contacts_cache import get_all_names, get_all_contacts
 from app.geo import sanitize_latlon, scrub_geo
 from app import demo_guard
+from app.redact import command_for_history, redact_command, redact_reply
 
 logger = logging.getLogger(__name__)
 
@@ -6059,13 +6060,26 @@ def _get_console_history_path():
 
 
 def _load_console_history():
-    """Load console history from file"""
+    """Load console history from file.
+
+    Entries are passed through command_for_history() on the way in, so a file
+    written before passwords were kept out of it is cleaned the first time it
+    is read.
+    """
     history_path = _get_console_history_path()
     try:
         if history_path.exists():
             with open(history_path, 'r', encoding='utf-8') as f:
                 data = json.load(f)
-                return data.get('commands', [])
+            commands = data.get('commands', [])
+            cleaned = []
+            for command in commands:
+                command = command_for_history(command)
+                if command and command not in cleaned:
+                    cleaned.append(command)
+            if cleaned != commands:
+                _save_console_history(cleaned)
+            return cleaned
     except Exception as e:
         logger.error(f"Error loading console history: {e}")
     return []
@@ -6119,6 +6133,10 @@ def add_console_history():
                 'success': False,
                 'error': 'Empty command'
             }), 400
+
+        # Stored without its password: the file is plain JSON, and the
+        # history is handed to every page that opens the console.
+        command = command_for_history(command)
 
         # Load existing history
         commands = _load_console_history()
@@ -6220,13 +6238,30 @@ def _get_console_output_path():
     return Path(config.MC_CONFIG_DIR) / CONSOLE_OUTPUT_FILE
 
 
+def _redact_console_entry(entry):
+    """A transcript entry with its password masked: the one typed in a
+    command, or the one the firmware repeats in its reply to `password`."""
+    if not isinstance(entry, dict):
+        return entry
+    clean = redact_command if entry.get('type') == 'command' else redact_reply
+    text = clean(entry.get('text'))
+    if text != entry.get('text'):
+        return {**entry, 'text': text}
+    return entry
+
+
 def _load_console_output():
     path = _get_console_output_path()
     try:
         if path.exists():
             with open(path, 'r', encoding='utf-8') as f:
                 data = json.load(f)
-                return data.get('entries', [])
+            entries = data.get('entries', [])
+            # Cleans a transcript written before commands were redacted
+            cleaned = [_redact_console_entry(e) for e in entries]
+            if cleaned != entries:
+                _save_console_output(cleaned)
+            return cleaned
     except Exception as e:
         logger.error(f"Error loading console output history: {e}")
     return []
@@ -6267,11 +6302,11 @@ def add_console_output():
             return jsonify({'success': False, 'error': 'Empty text'}), 400
 
         entries = _load_console_output()
-        entries.append({
+        entries.append(_redact_console_entry({
             'ts': datetime.now().isoformat(timespec='seconds'),
             'type': entry_type,
             'text': text,
-        })
+        }))
         if len(entries) > CONSOLE_OUTPUT_MAX_ENTRIES:
             entries = entries[-CONSOLE_OUTPUT_MAX_ENTRIES:]
 

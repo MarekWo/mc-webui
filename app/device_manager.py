@@ -19,6 +19,7 @@ from typing import Optional, Any, Dict, List, Tuple
 from urllib.parse import urlparse, parse_qs
 
 from app.meshcore.regions import PAYLOAD_TYPE_GRP_TXT, calc_transport_code
+from app.redact import redact_command
 
 from Crypto.Cipher import AES
 
@@ -4071,7 +4072,7 @@ class DeviceManager:
         try:
             event = self.execute(self.mc.commands.run_cli_command(command), timeout=20)
         except Exception as e:
-            logger.error(f"device CLI '{command}' failed: {e}")
+            logger.error(f"device CLI '{redact_command(command)}' failed: {e}")
             return {'success': False, 'error': str(e)}
         if event is None or getattr(event, 'type', None) == EventType.ERROR:
             return {'success': False, 'error': _event_error_text(event)}

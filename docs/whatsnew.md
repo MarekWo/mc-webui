@@ -30,6 +30,8 @@ For deep technical notes, see [architecture.md](architecture.md). For the full g
 
 - **Contact cleanup removes exactly the contacts it listed.** Cleanup deleted each matched contact by its name. With two contacts sharing a name, the wrong one could be removed, for example a companion instead of the repeater the filter had selected. Contacts are now deleted by their key.
 
+- **Passwords typed into the console are no longer written to the log or the command history.** A line such as `login <name> <password>`, `set pin <pin>` or `cmd <name> password <new>` was logged whole, which put the password into the log viewer, `docker logs` and any diagnostics capture, and it was saved in the console's command history and transcript. The log and the transcript now show `***` in its place, and the history keeps the command without the password, so recalling it asks you to type the password again. History and transcript files written by earlier versions are cleaned the first time they are read.
+
 - **The console shows the battery again.** `bat` always answered *Battery info unavailable* and `status` showed no voltage, because the radio's reply was read the wrong way. Both now show what the radio reports.
 
 ---

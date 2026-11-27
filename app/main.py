@@ -19,6 +19,7 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 from app import i18n
 from app.config import config, runtime_config
 from app import demo_guard
+from app.redact import redact_command, install_library_log_filter
 from app.database import Database
 from app.device_manager import (
     CONTACT_FLAG_BITS, CONTACT_FLAG_REMOTE_CLI, DeviceManager, describe_contact_flags,
@@ -37,6 +38,8 @@ logging.basicConfig(
     level=getattr(logging, config.MC_LOG_LEVEL, logging.INFO),
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
 )
+# The meshcore library logs PINs and remote commands in clear at DEBUG
+install_library_log_filter()
 
 logger = logging.getLogger(__name__)
 
@@ -479,7 +482,7 @@ def handle_send_command(data):
     # rather than through the /api blueprint — so the HTTP guard never sees it.
     # Read-only commands still run, so the console remains worth demonstrating.
     if demo_guard.console_command_is_blocked(command) and not demo_guard.is_unlocked(flask_request):
-        logger.info(f"Demo mode: refused console command: {command}")
+        logger.info(f"Demo mode: refused console command: {redact_command(command)}")
         emit('command_response', {
             'success': False,
             'command': command,
@@ -490,7 +493,9 @@ def handle_send_command(data):
         })
         return
 
-    logger.info(f"Console command received: {command}")
+    # Redacted: `login <name> <password>` and friends would otherwise put the
+    # password in the log ring, the /logs stream and any diagnostics capture.
+    logger.info(f"Console command received: {redact_command(command)}")
 
     def execute_and_respond():
         try:
