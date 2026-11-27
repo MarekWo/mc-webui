@@ -195,6 +195,27 @@ def _event_error_text(event) -> str:
     return err or 'unknown error'
 
 
+def _event_failed(event) -> bool:
+    """True when a command's reply is not a success.
+
+    meshcore does not raise on a failed command: it returns an Event of type
+    ERROR (a device ERR frame, or {'reason': 'no_event_received'} when the
+    reply never came). A caller that only catches exceptions therefore reads
+    every failure as success.
+    """
+    if event is None:
+        return True
+    return getattr(getattr(event, 'type', None), 'name', None) == 'ERROR'
+
+
+def _reply_was_lost(event) -> bool:
+    """True when the failure is a missing reply rather than a refusal."""
+    if event is None:
+        return True
+    payload = getattr(event, 'payload', None) or {}
+    return payload.get('reason') in ('no_event_received', 'timeout')
+
+
 # Contact flag bits (firmware ContactInfo.h). 0x10 is new in firmware 1.18: a
 # contact holding it may run ANY companion CLI command on our node over the
 # mesh (reboot, radio settings, `get wifi.pwd`), and the app never sees them.
@@ -2100,6 +2121,14 @@ class DeviceManager:
                 # The name the firmware just put in front of the text. A rename
                 # waits for this lock, so it cannot change before it is read.
                 sender = self.device_name
+
+            # An ERROR reply means the firmware did not take the message (or
+            # never answered). Storing it would show a send that did not happen.
+            if _event_failed(event):
+                reason = _event_error_text(event) if event is not None else 'no reply'
+                logger.error(f"send_chan_msg on channel {channel_idx} failed: {reason}")
+                return {'success': False,
+                        'error': f'Device did not accept the message: {reason}'}
 
             # Store the sent message in database
             ts = int(time.time())
@@ -4048,7 +4077,23 @@ class DeviceManager:
                 key_bytes = bytes.fromhex(key_hex)
                 if len(key_bytes) != 16:
                     return {'success': False, 'error': 'Scope key must be 16 bytes (32 hex chars)'}
-            self.execute(self.mc.commands.set_flood_scope(key_bytes), timeout=5)
+            event = self.execute(self.mc.commands.set_flood_scope(key_bytes), timeout=5)
+            if _event_failed(event):
+                if _reply_was_lost(event):
+                    # Same condition as the FuturesTimeoutError below, reported
+                    # by meshcore as an event instead of an exception.
+                    logger.error("set_flood_scope_key got no reply — device connection likely degraded")
+                    return {'success': False, 'error': 'Device not responding (timeout)',
+                            'timed_out': True}
+                if not key_hex:
+                    # Firmware without scope support refuses the command. There
+                    # is then no scope to clear, which is all that was asked.
+                    logger.debug(f"set_flood_scope_key: clear refused ({_event_error_text(event)}), "
+                                 "treating as no scope set")
+                    return {'success': True}
+                logger.error(f"set_flood_scope_key refused: {_event_error_text(event)}")
+                return {'success': False,
+                        'error': f'Device refused the region scope: {_event_error_text(event)}'}
             return {'success': True}
         except FuturesTimeoutError:
             logger.error("set_flood_scope_key timed out — device connection likely degraded")

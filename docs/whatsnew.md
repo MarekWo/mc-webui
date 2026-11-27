@@ -10,6 +10,10 @@ For deep technical notes, see [architecture.md](architecture.md). For the full g
 
 ## Unreleased
 
+### Fixes
+
+- **A channel message the radio did not take is no longer shown as sent.** When the radio refused a message, or never answered, the message was still stored and displayed as sent. The same happened one step earlier with the region: if the radio did not confirm the region for the channel, the message went out anyway, under whatever region the previous message had used. Both cases now end with an error and nothing is stored, so the conversation shows what actually left the radio.
+
 ---
 
 ## 2.19.0 — 2026-10-31
