@@ -3309,9 +3309,10 @@ class DeviceManager:
 
         try:
             event = self.execute(self.mc.commands.get_bat(), timeout=5)
-            if event and hasattr(event, 'data'):
+            payload = getattr(event, 'payload', None)
+            if not _event_failed(event) and payload:
                 self._consecutive_stats_failures = 0
-                return getattr(event, 'payload', {})
+                return payload
         except Exception as e:
             self._consecutive_stats_failures += 1
             logger.error(f"Failed to get battery: {e}")

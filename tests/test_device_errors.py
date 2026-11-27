@@ -188,3 +188,24 @@ class TestSendChannelMessage:
         assert result['success'] is True
         assert reconnects == [1]
         assert firmware.calls == ['set_flood_scope', 'set_flood_scope', 'send_chan_msg']
+
+
+# ================================================================
+# Battery
+# ================================================================
+
+class TestGetBattery:
+    def test_battery_reply_is_returned(self, dm, firmware):
+        """Regression: the reply was tested for a 'data' attribute that Event
+        does not have, so this always returned None."""
+        firmware.replies['get_bat'] = Event(EventType.BATTERY, {'level': 4012})
+        dm._consecutive_stats_failures = 2
+
+        assert dm.get_battery() == {'level': 4012}
+        assert dm._consecutive_stats_failures == 0
+
+    @pytest.mark.parametrize('reply', [REFUSED, LOST, None])
+    def test_error_reply_is_not_battery_data(self, dm, firmware, reply):
+        firmware.replies['get_bat'] = [reply]
+
+        assert dm.get_battery() is None

@@ -656,7 +656,9 @@ def _execute_console_command(args: list) -> str:
         info = device_manager.get_device_info()
         name = info.get('name', info.get('adv_name', 'Unknown')) if info else 'Unknown'
         bat = device_manager.get_battery()
-        bat_str = f"{bat.get('voltage', '?')}V" if bat and isinstance(bat, dict) else str(bat) if bat else 'N/A'
+        # get_bat reports the battery as 'level' in millivolts
+        level = bat.get('level') if isinstance(bat, dict) else None
+        bat_str = f"{level / 1000:.2f}V" if isinstance(level, (int, float)) else 'N/A'
         contacts_count = len(device_manager.db.get_contacts()) if device_manager.db else 0
         return (
             f"Device Status:\n"
