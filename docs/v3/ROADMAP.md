@@ -36,7 +36,7 @@ mc-webui apart from every other MeshCore client and they stay the core of v3.
 
 | # | Stage | Output | Status |
 |---|---|---|---|
-| 0 | Vision & target architecture | [feature baseline](feature-baseline.md); ADRs: [001 tech stack](adr-001-client-tech-stack.md) (Flutter accepted, notifications proposed), [002 protocol core](adr-002-protocol-core.md) (accepted), [003 server API & auth](adr-003-server-api-auth.md) (accepted), [004 repo layout & naming](adr-004-repository-layout-naming.md) (accepted), [005 Play listing](adr-005-play-listing-strategy.md) (proposed) | documents written 2026-11-27; 002 to 004 accepted, rest awaiting Marek |
+| 0 | Vision & target architecture | [feature baseline](feature-baseline.md); ADRs: [001 tech stack](adr-001-client-tech-stack.md) (Flutter accepted, notifications proposed), [002 protocol core](adr-002-protocol-core.md) (accepted), [003 server API & auth](adr-003-server-api-auth.md) (accepted), [004 repo layout & naming](adr-004-repository-layout-naming.md) (accepted), [005 Play listing](adr-005-play-listing-strategy.md) (option A accepted) | documents written 2026-11-27; 002 to 004 accepted, rest awaiting Marek |
 | 1 | Backend audit against the target architecture | prioritized findings in `docs/v3/` | not started |
 | 2 | Safety net | pytest runnable everywhere, CI, characterization tests | not started |
 | 3 | Backend refactor on `v3` | split god modules, layering, versioned API contract | not started |
@@ -70,7 +70,7 @@ later stages:
 | 10 | Repository layout | New `MarekWo/mc-app` repository; server and web UI stay in `mc-webui`. **Accepted 2026-11-27** | [004](adr-004-repository-layout-naming.md) | stage 4 |
 | 11 | Server naming | "mc-server" in docs and UI; repository and Docker image keep the name `mc-webui` for 3.0. **Accepted 2026-11-27** | [004](adr-004-repository-layout-naming.md) | stage 3 |
 | 12 | mc-app licence, public from day one or not, store title | (Marek's call) | [004](adr-004-repository-layout-naming.md) | stage 4 |
-| 13 | Play listing | Update the existing listing (`it.wojtaszek.mc.wrapper`), server 3.0 first, legacy fallback for 2.x servers | [005](adr-005-play-listing-strategy.md) | stage 4 |
+| 13 | Play listing | Update the existing listing (`it.wojtaszek.mc.wrapper`), server 3.0 first, legacy fallback for 2.x servers. **Accepted 2026-11-27** | [005](adr-005-play-listing-strategy.md) | stage 4 |
 | 14 | Publish wrapper 2.1 to Play now as a probe of the foreground-service review? Drop Android 5 and 6? | Yes to both | [005](adr-005-play-listing-strategy.md) | stage 4 |
 | 15 | Scope of 1.0 | The "1.0" and "1.0 + server" rows of the [feature baseline](feature-baseline.md); room server chat and an offline-capable client are the two largest items | [baseline](feature-baseline.md) | stages 3, 4 |
 

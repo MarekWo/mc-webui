@@ -1,6 +1,7 @@
 # ADR-005: Google Play listing strategy
 
-- **Status:** proposed (awaiting Marek's decision)
+- **Status:** option A accepted by Marek on 2026-11-27 (update the existing
+  listing). Questions 2 to 4 stay open; publishing wrapper 2.1 is in progress
 - **Date:** 2026-11-27
 - **Stage:** 0
 - **Depends on:** ADR-001, ADR-003
