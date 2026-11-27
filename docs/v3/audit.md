@@ -933,3 +933,15 @@ Nothing imports `web`.
    repeater GETs riding the owner's session, the `/chat` stream). This
    document names them. Should those be fixed on `dev` and deployed to the
    demo before the `v3` branch is pushed to the public repository?
+
+### Answers and recommendations (2026-11-27)
+
+| # | Outcome |
+|---|---|
+| 1 | **Decided:** settle the server stack by the R0 spike at the start of stage 3. Services are written without Flask imports so both options stay open |
+| 2 | **Recommended, Marek defers to it:** a `viewer` is read-only by default. One server setting (`viewer_can_send`, default off) lets an instance allow sending; the public demo turns it on to keep today's behaviour. Roles stay two; no third role |
+| 4 | **Decided:** fix the section 10.8 defects and the quick security items on `dev` now, as 2.x patch work, each with a test. Not on `v3`; they arrive here by the regular dev→v3 merge |
+| 6 | **Recommended, awaiting Marek's yes:** 3.0 drops the v1 `.msgs` import and the one-time JSON/JSONL migrations. The last 2.x release keeps them. 3.0 must detect a legacy data directory (a `.msgs` file next to an empty database, or `.webui_settings.json` / `.read_status.json` not yet renamed to `.bak`) and refuse to start with a message naming the 2.x version to install first, instead of starting empty. Reason: 3.0 is already a MAJOR release with a manual step, the v2 migration has been out since 2026-03, and every legacy path kept is a path the new migration framework (R4) must carry and test |
+| 9 | **Decided:** the public demo server is not touched: it serves the app version under Google Play review. Consequence: demo-guard fixes may land on `dev` but must not be deployed there until Marek says so, and they go in their own commit so they can be held back. Whether `v3` (with this document) is pushed to the public repository before the demo is updated remains the PM's and Marek's call |
+
+Questions 3, 5, 7 and 8 are still open.
