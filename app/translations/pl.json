@@ -887,6 +887,8 @@
   "repeaters.password.login_title": "Logowanie",
   "repeaters.password.remember": "Zapamiętaj hasło (przechowywane w bazie aplikacji)",
   "repeaters.password.retry_hint": "Sprawdź hasło i spróbuj ponownie.",
+  "repeaters.password.retry_saved_hint": "Zostaw pole puste, aby spróbować ponownie z zapisanym hasłem, albo wpisz inne.",
+  "repeaters.password.saved_ph": "Zostaw puste, aby użyć zapisanego hasła",
   "repeaters.password.set_info": "Hasło jest przechowywane w bazie aplikacji i służy do logowania się do tego repeatera bez ponownego pytania.",
   "repeaters.password.set_title": "Ustaw hasło",
   "repeaters.password.toggle_title": "Pokaż/ukryj hasło",

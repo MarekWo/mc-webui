@@ -299,3 +299,50 @@ class TestContactCleanup:
         assert response.get_json()['deleted_count'] == 1
         assert firmware.called('remove_contact') == [(drop,)]
         assert list(dm.mc.contacts) == [keep]
+
+
+# ================================================================
+# Saved repeater passwords (audit 10.7 item 3)
+# ================================================================
+
+class TestSavedRepeaterPassword:
+    @pytest.fixture
+    def logins(self, db, dm, repeater):
+        """Passwords the app tried to log in with."""
+        db.set_repeater_password(REPEATER, 's3cret')
+        tried = []
+
+        def repeater_login(name_or_key, password):
+            tried.append(password)
+            return {'success': True, 'is_admin': True, 'permissions': 3}
+
+        dm.repeater_login = repeater_login
+        return tried
+
+    def test_no_route_returns_the_saved_password(self, client, logins):
+        response = client.get(f'/api/repeaters/{REPEATER}/password')
+
+        assert response.status_code == 404
+        assert b's3cret' not in response.data
+
+    def test_repeater_listing_says_only_that_a_password_is_saved(self, client, logins):
+        one = client.get(f'/api/repeaters/{REPEATER}')
+        listing = client.get('/api/repeaters')
+
+        assert one.get_json()['repeater']['password_set'] is True
+        assert b's3cret' not in one.data
+        assert b's3cret' not in listing.data
+
+    def test_login_without_a_password_uses_the_saved_one(self, client, logins):
+        """What the retry prompt relies on now that it cannot prefill."""
+        response = client.post(f'/api/repeaters/{REPEATER}/login', json={})
+
+        assert response.status_code == 200
+        assert logins == ['s3cret']
+        assert b's3cret' not in response.data
+
+    def test_typed_password_wins_over_the_saved_one(self, client, logins, db):
+        client.post(f'/api/repeaters/{REPEATER}/login', json={'password': 'n3w', 'save': True})
+
+        assert logins == ['n3w']
+        assert db.get_repeater(REPEATER)['password'] == 'n3w'

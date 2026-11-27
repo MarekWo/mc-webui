@@ -32,6 +32,8 @@ For deep technical notes, see [architecture.md](architecture.md). For the full g
 
 - **Passwords typed into the console are no longer written to the log or the command history.** A line such as `login <name> <password>`, `set pin <pin>` or `cmd <name> password <new>` was logged whole, which put the password into the log viewer, `docker logs` and any diagnostics capture, and it was saved in the console's command history and transcript. The log and the transcript now show `***` in its place, and the history keeps the command without the password, so recalling it asks you to type the password again. History and transcript files written by earlier versions are cleaned the first time they are read.
 
+- **A saved repeater password can no longer be read back from the server.** To spare you retyping after a failed login, the login prompt under **My Repeaters** used to fetch the saved admin password and fill it in, which meant anyone who could reach the interface could ask the server for it too. The server no longer hands it out. After a failed login to a repeater with a saved password, leave the field empty and press **Log in** to try again with the saved one, or type a different password. One thing is lost with this: the eye button can no longer reveal a password you saved earlier.
+
 - **The console shows the battery again.** `bat` always answered *Battery info unavailable* and `status` showed no voltage, because the radio's reply was read the wrong way. Both now show what the radio reports.
 
 ---

@@ -835,6 +835,8 @@
   "repeaters.password.login_title": "Log in",
   "repeaters.password.remember": "Remember password (stored in the app database)",
   "repeaters.password.retry_hint": "Check the password and try again.",
+  "repeaters.password.retry_saved_hint": "Leave the field empty to try again with the saved password, or type a different one.",
+  "repeaters.password.saved_ph": "Leave empty to use the saved password",
   "repeaters.password.set_info": "The password is stored in the app database and used to log in to this repeater without asking again.",
   "repeaters.password.set_title": "Set password",
   "repeaters.password.toggle_title": "Show/hide password",
