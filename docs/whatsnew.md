@@ -22,6 +22,8 @@ For deep technical notes, see [architecture.md](architecture.md). For the full g
 
 - **A different radio no longer takes over the previous radio's history.** Each radio has its own database file. When you connected a radio the installation had not seen before, the app renamed the previous radio's file to the new radio's name, so the new radio started with the old one's messages, contacts and settings mixed into its own. A radio that is new to the installation now starts with an empty database, and the previous radio's file is left untouched for when that radio returns. The log says which file was set aside and which one was started.
 
+- **Power off works for repeaters (My Repeaters → Actions).** The confirmation asks you to type the repeater's name, and the server then compared what you typed with a name it never had, so every attempt ended with *Type the repeater name to confirm this action*. It now compares with the name shown on the page.
+
 - **The console shows the battery again.** `bat` always answered *Battery info unavailable* and `status` showed no voltage, because the radio's reply was read the wrong way. Both now show what the radio reports.
 
 ---

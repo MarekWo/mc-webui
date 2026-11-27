@@ -131,3 +131,64 @@ class TestDeleteChannel:
         assert channel_history(db, 3) == []
         assert channel_history(db, 4) == ['other']
         assert db.get_channels() == []
+
+
+# ================================================================
+# Repeater routes (D7, D8)
+# ================================================================
+
+REPEATER = 'c3' * 32
+
+
+@pytest.fixture
+def repeater(db, dm):
+    """A saved repeater with an admin session; records the CLI text sent to it."""
+    db.add_repeater(REPEATER)
+    dm.mc.contacts = {REPEATER: {'public_key': REPEATER, 'adv_name': 'Hilltop RPT', 'type': 2}}
+    dm.mc.contacts_dirty = False
+    dm._repeater_sessions[REPEATER] = {'is_admin': True}
+    sent = []
+
+    def repeater_cmd_wait(name_or_key, cmd, timeout=45.0):
+        sent.append(cmd)
+        return {'success': True, 'reply': 'OK', 'elapsed_ms': 1}
+
+    dm.repeater_cmd_wait = repeater_cmd_wait
+    return sent
+
+
+class TestRepeaterPowerOff:
+    def power_off(self, client, confirm_name=None):
+        body = {'action': 'poweroff'}
+        if confirm_name is not None:
+            body['confirm_name'] = confirm_name
+        return client.post(f'/api/repeaters/{REPEATER}/action', json=body)
+
+    def test_typing_the_repeater_name_powers_it_off(self, client, repeater):
+        """Regression: the name was read from a column the repeaters table
+        does not have, so every attempt was refused."""
+        response = self.power_off(client, 'hilltop rpt ')
+
+        assert response.status_code == 200
+        assert repeater == ['poweroff']
+
+    @pytest.mark.parametrize('typed', [None, '', 'Hilltop', 'Other RPT'])
+    def test_wrong_or_missing_name_sends_nothing(self, client, repeater, typed):
+        response = self.power_off(client, typed)
+
+        assert response.status_code == 400
+        assert repeater == []
+
+    def test_repeater_without_a_name_cannot_be_powered_off(self, client, repeater, dm):
+        dm.mc.contacts = {}
+
+        response = self.power_off(client, '')
+
+        assert response.status_code == 400
+        assert repeater == []
+
+    def test_other_actions_need_no_name(self, client, repeater):
+        response = client.post(f'/api/repeaters/{REPEATER}/action', json={'action': 'flood_advert'})
+
+        assert response.status_code == 200
+        assert repeater == ['advert']

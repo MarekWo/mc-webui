@@ -7289,9 +7289,17 @@ def repeater_action(public_key):
     if not spec:
         return jsonify({'success': False, 'error': f'Unknown action: {action}'}), 400
     if spec.get('confirm_name'):
+        # The name the page shows, and so the one the user was asked to type:
+        # the repeater's contact record on the device. The `repeaters` table
+        # has no name column.
+        expected = ''
         db = _get_db()
         row = db.get_repeater(pk) if db else None
-        expected = ((row or {}).get('name') or '').strip()
+        if row:
+            success, contacts_detailed, _error = get_contacts_detailed_cached()
+            device_by_key = ({k.lower(): v for k, v in contacts_detailed.items()}
+                             if success and contacts_detailed else {})
+            expected = (_merged_repeater_entry(row, device_by_key)['name'] or '').strip()
         supplied = (data.get('confirm_name') or '').strip()
         if not expected or supplied.casefold() != expected.casefold():
             return jsonify({'success': False,
