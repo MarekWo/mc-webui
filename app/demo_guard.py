@@ -15,8 +15,9 @@ The rules, in the order they are applied:
    MC_DEMO_UNLOCK_CODE.
 3. Otherwise → writes are refused (default deny, see WRITE_ALLOWLIST for the
    handful of things a visitor may still do), a few reads that hand out secrets
-   are refused too (READ_DENYLIST), and the console accepts only the commands
-   in CONSOLE_READONLY.
+   or transmit on the radio are refused too (READ_DENYLIST), channel keys are
+   left out of the channel list, and the console accepts only the commands in
+   CONSOLE_READONLY.
 
 Default deny is the point. New endpoints are locked the day they are written
 rather than the day someone remembers to add them to a list.
@@ -67,9 +68,17 @@ WRITE_ALLOWLIST = [
 # Reads refused while locked. These are GETs, so the write guard never sees
 # them, and each one hands out something a visitor has no business holding:
 # stored repeater admin passwords, a copy of the whole database, captured
-# message text, or the server log.
+# message text, the server log, or a channel's shared key.
+#
+# The repeater entries are GETs that are not reads at all: each sends a request
+# over the mesh to the repeater, using the login session the operator opened.
+# Sessions are server-wide, so without this a visitor could query (and keep
+# transmitting to) any repeater the operator happens to be logged in to.
 READ_DENYLIST = [
     re.compile(r'^/api/repeaters/[^/]+/password$'),
+    re.compile(r'^/api/repeaters/[^/]+/(status|telemetry|settings|regions|neighbours|clock)$'),
+    # The QR code is the channel key in another shape.
+    re.compile(r'^/api/channels/\d+/qr$'),
     re.compile(r'^/api/backup/list$'),
     re.compile(r'^/api/backup/download$'),
     re.compile(r'^/api/diagnostics/captures/[^/]+/download$'),

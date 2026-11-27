@@ -141,9 +141,28 @@ class TestReadGuard:
         '/api/backup/download',                      # the entire database
         '/api/diagnostics/captures/cap1/download',   # captured message text
         '/api/logs',
+        '/api/channels/3/qr',                        # the channel key as a QR code
     ])
     def test_secret_bearing_reads_are_refused(self, path):
         assert demo_guard.request_is_blocked(FakeRequest(method='GET', path=path)) is True
+
+    @pytest.mark.parametrize('tail', [
+        'status', 'telemetry', 'settings', 'regions', 'neighbours', 'clock',
+    ])
+    def test_repeater_gets_that_transmit_are_refused(self, tail):
+        """They send a request over the mesh on the operator's login session."""
+        path = f'/api/repeaters/abc123/{tail}'
+        assert demo_guard.request_is_blocked(FakeRequest(method='GET', path=path)) is True
+
+    @pytest.mark.parametrize('path', [
+        '/api/repeaters',                  # the saved list, from the database
+        '/api/repeaters/abc123',
+        '/api/repeaters/abc123/session',
+        '/api/channels/scopes',
+        '/api/channels/muted',
+    ])
+    def test_repeater_and_channel_reads_that_stay_local_pass(self, path):
+        assert demo_guard.request_is_blocked(FakeRequest(method='GET', path=path)) is False
 
     def test_head_is_treated_as_a_read(self):
         assert demo_guard.request_is_blocked(
@@ -336,3 +355,101 @@ class TestConsole:
         assert not missing, (
             f"CONSOLE_READONLY names commands the router has no branch for: {missing}"
         )
+
+
+# ================================================================
+# Channel keys and repeater sessions over HTTP
+# ================================================================
+
+class TestSecretsOverHttp:
+    """The guard wired into the real /api blueprint."""
+
+    SECRET = '5c' * 16
+
+    @pytest.fixture
+    def client(self, tmp_path):
+        pytest.importorskip('meshcore', reason='app.routes.api needs the meshcore lib')
+        from types import SimpleNamespace
+
+        from flask import Flask
+
+        from app.database import Database
+        from app.routes import api as api_module
+
+        db = Database(tmp_path / 'test.db')
+        db.upsert_channel(0, 'Public', '8b' * 16)
+        db.upsert_channel(3, '#private', self.SECRET)
+
+        transmitted = []
+
+        class Radio:
+            """Stands in for DeviceManager: records what would go on air."""
+            is_connected = True
+
+            def __init__(self):
+                self.db = db
+
+            def get_repeater_session(self, public_key):
+                return {'is_admin': True}       # the operator is logged in
+
+            def repeater_req_status(self, public_key):
+                transmitted.append(('status', public_key))
+                return {'success': True, 'data': {'bat': 4012}}
+
+        app = Flask(__name__)
+        app.register_blueprint(api_module.api_bp)
+        app.db = db
+        app.device_manager = Radio()
+        api_module.invalidate_channels_cache()
+        with app.test_client() as test_client:
+            test_client.transmitted = transmitted
+            yield test_client
+        api_module.invalidate_channels_cache()
+
+    def unlock(self, client, demo_settings):
+        demo_settings.MC_DEMO_UNLOCK_CODE = 'correct horse'
+        client.set_cookie(demo_guard.UNLOCK_COOKIE, demo_guard.unlock_token())
+
+    def test_locked_visitor_sees_channels_without_their_keys(self, client):
+        data = client.get('/api/channels').get_json()
+
+        assert [(ch['index'], ch['name']) for ch in data['channels']] == [
+            (0, 'Public'), (3, '#private')]
+        assert all(ch['key'] == '' for ch in data['channels'])
+        assert self.SECRET not in str(data)
+
+    def test_operator_still_gets_the_keys_from_the_same_cache(self, client, demo_settings):
+        """The stripped copy handed to a visitor must not blank the cache."""
+        client.get('/api/channels')                      # visitor fills the cache
+        self.unlock(client, demo_settings)
+
+        data = client.get('/api/channels').get_json()
+
+        assert {ch['index']: ch['key'] for ch in data['channels']}[3] == self.SECRET
+
+    def test_keys_are_returned_when_demo_mode_is_off(self, client, demo_settings):
+        demo_settings.MC_DEMO = False
+
+        data = client.get('/api/channels').get_json()
+
+        assert {ch['index']: ch['key'] for ch in data['channels']}[3] == self.SECRET
+
+    def test_locked_visitor_cannot_get_a_channel_qr(self, client):
+        response = client.get('/api/channels/3/qr')
+
+        assert response.status_code == 403
+        assert self.SECRET.encode() not in response.data
+
+    def test_locked_visitor_cannot_use_the_operators_repeater_session(self, client):
+        response = client.get('/api/repeaters/' + 'c3' * 32 + '/status')
+
+        assert response.status_code == 403
+        assert client.transmitted == []
+
+    def test_operator_can_still_query_the_repeater(self, client, demo_settings):
+        self.unlock(client, demo_settings)
+
+        response = client.get('/api/repeaters/' + 'c3' * 32 + '/status')
+
+        assert response.status_code == 200
+        assert client.transmitted == [('status', 'c3' * 32)]

@@ -1910,6 +1910,10 @@ def get_channels():
         success, channels = get_channels_cached()
 
         if success:
+            # Demo mode: a visitor needs the list to chat, not the shared keys.
+            # A new list, because `channels` is the cache every caller shares.
+            if not demo_guard.is_unlocked(request):
+                channels = [{**ch, 'key': ''} for ch in channels]
             return jsonify({
                 'success': True,
                 'channels': channels,
