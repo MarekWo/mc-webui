@@ -18,6 +18,8 @@ For deep technical notes, see [architecture.md](architecture.md). For the full g
 
 - **A channel's history is deleted only when the channel really is removed.** Removing a channel deleted its messages first and asked the radio second, so a removal the radio did not carry out, or never answered, still cost the whole history. A direct request to remove the Public channel wiped its history and then failed, because that channel cannot be removed. The radio is now asked first, the history goes only after it confirms, and the Public channel is refused before anything is touched.
 
+- **Sent direct messages no longer move to another contact.** When a contact was deleted from the cache, the direct messages you had sent it were left without an owner, and the next contact you added, whoever it was, received all of them in its conversation. Sent messages now return only to the contact they were sent to, if it is added again. Messages that lost their owner before this fix cannot be attributed to anyone and stay hidden rather than appear under the wrong name.
+
 - **The console shows the battery again.** `bat` always answered *Battery info unavailable* and `status` showed no voltage, because the radio's reply was read the wrong way. Both now show what the radio reports.
 
 ---
