@@ -36,8 +36,8 @@ mc-webui apart from every other MeshCore client and they stay the core of v3.
 
 | # | Stage | Output | Status |
 |---|---|---|---|
-| 0 | Vision & target architecture | [feature baseline](feature-baseline.md); ADRs: [001 tech stack](adr-001-client-tech-stack.md) (Flutter accepted, notifications proposed), [002 protocol core](adr-002-protocol-core.md) (accepted), [003 server API & auth](adr-003-server-api-auth.md) (accepted), [004 repo layout & naming](adr-004-repository-layout-naming.md) (accepted), [005 Play listing](adr-005-play-listing-strategy.md) (option A accepted) | documents written 2026-11-27; 002 to 004 accepted, rest awaiting Marek |
-| 1 | Backend audit against the target architecture | prioritized findings in `docs/v3/` | not started |
+| 0 | Vision & target architecture | [feature baseline](feature-baseline.md); ADRs: [001 tech stack](adr-001-client-tech-stack.md) (Flutter accepted, notifications proposed), [002 protocol core](adr-002-protocol-core.md) (accepted), [003 server API & auth](adr-003-server-api-auth.md) (accepted), [004 repo layout & naming](adr-004-repository-layout-naming.md) (accepted), [005 Play listing](adr-005-play-listing-strategy.md) (option A accepted) | **done 2026-11-27** — 001 (stack), 002, 003, 004, 005 (option A) accepted; remaining open questions below block only stage 4 or later |
+| 1 | Backend audit against the target architecture | prioritized findings in `docs/v3/` | in progress (started 2026-11-27) |
 | 2 | Safety net | pytest runnable everywhere, CI, characterization tests | not started |
 | 3 | Backend refactor on `v3` | split god modules, layering, versioned API contract | not started |
 | 4 | mc-app Android | first release (remote mode) | not started |
@@ -51,7 +51,7 @@ mc-webui apart from every other MeshCore client and they stay the core of v3.
 - Every v3 stage session works on `v3`, not `dev` — the project CLAUDE.md says
   `dev`, so stage briefs name the branch explicitly.
 
-## Open decisions (stage 0 proposals awaiting Marek)
+## Decisions from stage 0 (open rows block only stage 4 or later)
 
 Each ADR is *proposed* and ends with its own questions. The ones that block
 later stages:
