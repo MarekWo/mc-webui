@@ -36,7 +36,7 @@ mc-webui apart from every other MeshCore client and they stay the core of v3.
 
 | # | Stage | Output | Status |
 |---|---|---|---|
-| 0 | Vision & target architecture | competitor/feature-gap survey vs the official app; ADRs: tech stack (iOS as a factor), protocol core placement, server API & auth, repo layout, Play listing strategy | not started |
+| 0 | Vision & target architecture | [feature baseline](feature-baseline.md); ADRs, all *proposed*: [001 tech stack](adr-001-client-tech-stack.md), [002 protocol core](adr-002-protocol-core.md), [003 server API & auth](adr-003-server-api-auth.md), [004 repo layout & naming](adr-004-repository-layout-naming.md), [005 Play listing](adr-005-play-listing-strategy.md) | documents written 2026-11-27, awaiting Marek's decisions |
 | 1 | Backend audit against the target architecture | prioritized findings in `docs/v3/` | not started |
 | 2 | Safety net | pytest runnable everywhere, CI, characterization tests | not started |
 | 3 | Backend refactor on `v3` | split god modules, layering, versioned API contract | not started |
@@ -51,14 +51,60 @@ mc-webui apart from every other MeshCore client and they stay the core of v3.
 - Every v3 stage session works on `v3`, not `dev` — the project CLAUDE.md says
   `dev`, so stage briefs name the branch explicitly.
 
-## Open decisions
+## Open decisions (stage 0 proposals awaiting Marek)
 
-- **Play listing:** the published app id is `it.wojtaszek.mc.wrapper` and cannot
-  be renamed. Either ship mc-app as an update of that listing (keeps users,
-  reviews, testers) or open a new listing with a clean id (fresh start, full
-  review again — the first publication took 17 days).
-- **Repository layout:** mc-app likely gets its own repository (different
-  toolchain and release cycle); decided in stage 0.
+Each ADR is *proposed* and ends with its own questions. The ones that block
+later stages:
+
+| # | Decision | Proposal | ADR | Blocks |
+|---|---|---|---|---|
+| 1 | Client stack | Flutter | [001](adr-001-client-tech-stack.md) | stage 4 |
+| 2 | Background notifications in 1.0 | Foreground service holding a WebSocket to the user's server; UnifiedPush/ntfy opt-in later; no FCM unless iOS forces it | [001](adr-001-client-tech-stack.md) | stages 3, 4 |
+| 3 | Is a Google/Firebase dependency ever acceptable? Will mc-app ever be commercial? | (Marek's call; affects library licences and the iOS push path) | [001](adr-001-client-tech-stack.md) | stage 4 |
+| 4 | Protocol core | Python stays on the server; a Dart core is added in the app for direct mode; one client-side `MeshBackend` interface and one local data model | [002](adr-002-protocol-core.md) | stages 1, 3 |
+| 5 | Stance on meshcore-open (MIT Flutter client): reuse code, contribute, or independent | Decide at the direct-mode spike, not before 1.0 | [002](adr-002-protocol-core.md) | 1.x |
+| 6 | Auth model | Single-owner server, per-device tokens, QR pairing, owner password for the web UI, `owner`/`viewer` roles | [003](adr-003-server-api-auth.md) | stages 1, 3 |
+| 7 | Multi-user server (household / club) in 3.0? | No | [003](adr-003-server-api-auth.md) | stage 3 |
+| 8 | API and realtime | `/api/v1` with OpenAPI, cursor-based sync feed, plain WebSocket; Socket.IO retired after the web UI migrates | [003](adr-003-server-api-auth.md) | stages 1, 3 |
+| 9 | Auth mandatory on upgrade to 3.0.0, with an `MC_AUTH=off` escape hatch? | Yes to both | [003](adr-003-server-api-auth.md) | stage 3 |
+| 10 | Repository layout | New `MarekWo/mc-app` repository; server and web UI stay in `mc-webui` | [004](adr-004-repository-layout-naming.md) | stage 4 |
+| 11 | Server naming | "mc-server" in docs and UI; repository and Docker image keep the name `mc-webui` for 3.0 | [004](adr-004-repository-layout-naming.md) | stage 3 |
+| 12 | mc-app licence, public from day one or not, store title | (Marek's call) | [004](adr-004-repository-layout-naming.md) | stage 4 |
+| 13 | Play listing | Update the existing listing (`it.wojtaszek.mc.wrapper`), server 3.0 first, legacy fallback for 2.x servers | [005](adr-005-play-listing-strategy.md) | stage 4 |
+| 14 | Publish wrapper 2.1 to Play now as a probe of the foreground-service review? Drop Android 5 and 6? | Yes to both | [005](adr-005-play-listing-strategy.md) | stage 4 |
+| 15 | Scope of 1.0 | The "1.0" and "1.0 + server" rows of the [feature baseline](feature-baseline.md); room server chat and an offline-capable client are the two largest items | [baseline](feature-baseline.md) | stages 3, 4 |
+
+## Criteria for the stage 1 audit (proposed by stage 0)
+
+Audit the backend against the target in ADR-002 and ADR-003, not in the
+abstract. For each area report what exists, what blocks the target, and the
+size of the change.
+
+1. **Service extraction.** Which domain services can be cut out of
+   `device_manager.py` and `routes/api.py` (messaging, DM retry, echo
+   correlation, contacts and cache, paths, regions, repeater admin, observer),
+   and what they share (locks, globals, the event loop bridge).
+2. **API readiness.** Map every existing route to a `/api/v1` resource or mark
+   it web-UI-only. List routes that block on the radio and must become
+   operations with events.
+3. **Event model.** Every place state changes and how it is announced today
+   (Socket.IO emit, polling endpoint, nothing). Can each change get a cursor?
+   What would an event log table cost in writes?
+4. **Auth surface.** Every entry point (HTTP, Socket.IO namespaces, updater
+   port 5050, health endpoints, static files), the demo guard, the hardcoded
+   `SECRET_KEY`, secrets stored in plain text (repeater and MQTT passwords).
+5. **Console-only capabilities** that the baseline needs as structured
+   operations: trace, ping, telemetry requests, room server login and
+   messages, contact flags, auto-add policy, cancel retry.
+6. **Per-client vs server-wide state**: language, notification profiles
+   (evaluated in Python and again in JavaScript), read markers, UI settings.
+7. **Data model fit**: can messages, echoes, contacts and paths be keyed by
+   radio identity so a second radio's history can be merged later?
+8. **Testability**: what must change for pytest to run on the host and in CI
+   (input to stage 2), and which behaviours need characterization tests before
+   the refactor (retry engine, echo correlation, `pkt_payload`).
+9. **Dead weight**: `meshcore-bridge/`, dead templates, stale docs (the
+   Socket.IO event names in `docs/architecture.md` do not match the code).
 
 ## Known facts for the audit (from the PM survey, 2026-11-27)
 
