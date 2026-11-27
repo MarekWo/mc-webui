@@ -1,6 +1,7 @@
 # ADR-001: Technology stack for mc-app
 
-- **Status:** proposed (awaiting Marek's decision)
+- **Status:** stack accepted by Marek on 2026-11-27 (Flutter). The notification
+  mechanism, the measurement spike and questions 2 to 4 below remain proposed
 - **Date:** 2026-11-27
 - **Stage:** 0
 
@@ -163,7 +164,7 @@ beyond that.
 
 ## Questions for Marek
 
-1. Accept Flutter?
+1. Accept Flutter? **Answered: yes (2026-11-27).**
 2. Is a Google/Firebase dependency acceptable at all (now or for iOS later), or
    is "no Google services" a principle of the project?
 3. Is a persistent "connected to server" notification acceptable in 1.0?

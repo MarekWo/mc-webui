@@ -36,7 +36,7 @@ mc-webui apart from every other MeshCore client and they stay the core of v3.
 
 | # | Stage | Output | Status |
 |---|---|---|---|
-| 0 | Vision & target architecture | [feature baseline](feature-baseline.md); ADRs, all *proposed*: [001 tech stack](adr-001-client-tech-stack.md), [002 protocol core](adr-002-protocol-core.md), [003 server API & auth](adr-003-server-api-auth.md), [004 repo layout & naming](adr-004-repository-layout-naming.md), [005 Play listing](adr-005-play-listing-strategy.md) | documents written 2026-11-27, awaiting Marek's decisions |
+| 0 | Vision & target architecture | [feature baseline](feature-baseline.md); ADRs, *proposed* unless noted: [001 tech stack, Flutter accepted](adr-001-client-tech-stack.md), [002 protocol core](adr-002-protocol-core.md), [003 server API & auth](adr-003-server-api-auth.md), [004 repo layout & naming](adr-004-repository-layout-naming.md), [005 Play listing](adr-005-play-listing-strategy.md) | documents written 2026-11-27, awaiting Marek's decisions |
 | 1 | Backend audit against the target architecture | prioritized findings in `docs/v3/` | not started |
 | 2 | Safety net | pytest runnable everywhere, CI, characterization tests | not started |
 | 3 | Backend refactor on `v3` | split god modules, layering, versioned API contract | not started |
@@ -58,7 +58,7 @@ later stages:
 
 | # | Decision | Proposal | ADR | Blocks |
 |---|---|---|---|---|
-| 1 | Client stack | Flutter | [001](adr-001-client-tech-stack.md) | stage 4 |
+| 1 | Client stack | Flutter. **Accepted 2026-11-27** | [001](adr-001-client-tech-stack.md) | stage 4 |
 | 2 | Background notifications in 1.0 | Foreground service holding a WebSocket to the user's server; UnifiedPush/ntfy opt-in later; no FCM unless iOS forces it | [001](adr-001-client-tech-stack.md) | stages 3, 4 |
 | 3 | Is a Google/Firebase dependency ever acceptable? Will mc-app ever be commercial? | (Marek's call; affects library licences and the iOS push path) | [001](adr-001-client-tech-stack.md) | stage 4 |
 | 4 | Protocol core | Python stays on the server; a Dart core is added in the app for direct mode; one client-side `MeshBackend` interface and one local data model | [002](adr-002-protocol-core.md) | stages 1, 3 |
