@@ -665,53 +665,58 @@ class DeviceManager:
         # "secret" on an empty slot is not reliable — some firmwares send all
         # zeros, others send SHA256("")[:16] — so we anchor on name presence.
         EMPTY_SECRET = '0' * 32
-        consecutive_empty = 0
+        # Removing a channel empties its slot in place, so configured channels
+        # can sit behind any number of empty slots: every slot is read. Only a
+        # run of failed reads (lost replies, a dead link) ends the scan early.
+        consecutive_errors = 0
         valid_channel_indices = set()
+        empty_indices = set()   # slots the device itself reported as empty
         try:
             for idx in range(self._max_channels):
                 try:
                     event = await self.mc.commands.get_channel(idx)
                 except Exception:
-                    consecutive_empty += 1
-                    if consecutive_empty >= 3:
-                        break  # likely past last configured channel
+                    event = None
+                if _event_failed(event):
+                    consecutive_errors += 1
+                    if consecutive_errors >= 3:
+                        logger.warning(
+                            f"Channel scan stopped at slot {idx} after 3 failed reads")
+                        break
                     continue
-                if event:
-                    data = getattr(event, 'payload', None) or {}
-                    secret = data.get('channel_secret', data.get('secret', b''))
-                    if isinstance(secret, bytes):
-                        secret = secret.hex()
-                    name = data.get('channel_name', data.get('name', ''))
-                    if isinstance(name, str):
-                        name = name.strip('\x00').strip()
-                    secret_valid = (
-                        isinstance(secret, str)
-                        and len(secret) == 32
-                        and secret != EMPTY_SECRET
-                    )
-                    if name and secret_valid:
-                        self._channel_secrets[idx] = secret
-                        # Persist to DB so API endpoints can read without device calls
-                        self.db.upsert_channel(idx, name, secret)
-                        valid_channel_indices.add(idx)
-                        consecutive_empty = 0
-                    elif name:
-                        # Channel exists but has no secret (e.g. Public)
-                        self.db.upsert_channel(idx, name, None)
-                        valid_channel_indices.add(idx)
-                        consecutive_empty = 0
-                    else:
-                        consecutive_empty += 1
-                else:
-                    consecutive_empty += 1
-                if consecutive_empty >= 3:
-                    break  # stop after 3 consecutive empty channels
+                consecutive_errors = 0
 
-            # Remove stale channels from DB that no longer exist on the device
+                data = getattr(event, 'payload', None) or {}
+                secret = data.get('channel_secret', data.get('secret', b''))
+                if isinstance(secret, bytes):
+                    secret = secret.hex()
+                name = data.get('channel_name', data.get('name', ''))
+                if isinstance(name, str):
+                    name = name.strip('\x00').strip()
+                secret_valid = (
+                    isinstance(secret, str)
+                    and len(secret) == 32
+                    and secret != EMPTY_SECRET
+                )
+                if name and secret_valid:
+                    self._channel_secrets[idx] = secret
+                    # Persist to DB so API endpoints can read without device calls
+                    self.db.upsert_channel(idx, name, secret)
+                    valid_channel_indices.add(idx)
+                elif name:
+                    # Channel exists but has no secret (e.g. Public)
+                    self.db.upsert_channel(idx, name, None)
+                    valid_channel_indices.add(idx)
+                else:
+                    empty_indices.add(idx)
+
+            # Remove stale channels from DB that no longer exist on the device.
+            # Only slots the device answered as empty: a slot that was not
+            # read, or whose read failed, says nothing about the channel.
             if valid_channel_indices:
                 db_channels = self.db.get_channels()
                 for ch in db_channels:
-                    if ch['idx'] not in valid_channel_indices:
+                    if ch['idx'] in empty_indices:
                         self.db.delete_channel(ch['idx'])
                         logger.debug(f"Removed stale channel {ch['idx']} ({ch['name']}) from DB")
 
