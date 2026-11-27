@@ -17,8 +17,12 @@
 
 Six review passes read the code in full (`device_manager.py`, both halves of
 `routes/api.py`, `database.py` with the schema, `main.py` with the scripts,
-tests with the frontend's realtime usage). Every finding cited below was then
-re-read in the source. Three things were executed, nothing else:
+tests with the frontend's realtime usage). The executive summary, the risk
+table, the defects in section 10.8 and every statement that carries a
+`file:line` reference were then re-read in the source by the author. Counts
+and classifications taken from the passes without a line reference (for
+example the number of dead routes) are sweep output and are worded as
+approximate. Three things were executed, nothing else:
 
 - the test suite, in a throwaway container made from the existing local image
   with the working tree mounted read-only (no rebuild, the app was not
@@ -73,7 +77,7 @@ plus echo path.
 |---|---|---|---|
 | 1 | **No authentication on any entry point**, and a root-privileged updater on `0.0.0.0:5050` with CORS `*` and its token off by default | Remote clients are the point of v3. Today anyone who reaches port 5000 controls the radio, and any web page open in a browser on the LAN can trigger a rebuild | 5 |
 | 2 | **No event model.** 23 inline `socketio.emit` calls in `device_manager.py`, zero in `routes/api.py`; most mutations are announced to nobody | The sync feed and the WebSocket of ADR-003 have nothing to stand on. This is new construction, not a refactor | 4 |
-| 3 | **HTTP requests block on the radio.** 39 routes wait for the device; repeater routes can wait 180 s for a lock and then up to 120 s for the reply | ADR-003 says no request blocks on the radio. A mobile client on a poor link cannot hold requests open for minutes | 3 |
+| 3 | **HTTP requests block on the radio.** About 45 routes wait for the device (39 always, 6 in some states); repeater routes can wait 180 s for a lock and then up to 120 s for the reply | ADR-003 says no request blocks on the radio. A mobile client on a poor link cannot hold requests open for minutes | 3 |
 | 4 | **The DM retry engine is memory-only, has no cancel, no `finally`, three delivery-confirmation paths, and no test** | It is the product's signature feature and the hardest thing to move. A restart leaves in-flight DMs pending for ever | 2, 9 |
 | 5 | **Command failures are treated as success.** `meshcore` returns an `ERROR` event instead of raising; the scope-set and channel-send calls do not check it | A message can go out under the previous channel's region and be stored as sent. Any service layer built on these calls inherits the lie | 10 |
 | 6 | **Synchronous SQLite on the asyncio loop**, one new connection per call, busy timeout 10 s | Every received frame does DB work on the thread that services the radio. An event log adds a write to each of those paths | 10 |
@@ -168,12 +172,19 @@ into `(success, message)` tuples for the routes. `app/meshcore/parser.py`
   (`:2771`, `:2779-2780`), so a cancellation or an exception (for example
   `self.mc` being `None` during a reconnect) skips them and leaves the
   contact on a rotated path.
-- Delivery is confirmed in three places: `_on_ack`, `_on_path_update`
-  (which cancels the task itself, `device_manager.py:1386-1393`) and
-  `_confirm_delivery`. Only the last writes `'delivered'`
-  (`device_manager.py:2811`).
-- A DM marked `'failed'` (`device_manager.py:2775`) stays failed if the ACK
-  arrives during the grace period that follows.
+- Delivery is confirmed in three places that race for the same ACK: the
+  `_on_ack` handler (`device_manager.py:1116-1194`, stores the ack row, emits
+  and cancels the retry task), `_on_path_update` (cancels the task itself,
+  `device_manager.py:1386-1393`), and `_confirm_delivery`, called from inside
+  the retry task (`device_manager.py:2408`, `:2643`). Only the last writes
+  `delivery_status = 'delivered'` (`device_manager.py:2811`); when one of the
+  handlers wins, the column is left as it was and delivery is visible only
+  through the `acks` row.
+- After exhaustion the task writes `'failed'` (`device_manager.py:2775`) and
+  keeps the ack codes registered for a grace period
+  (`device_manager.py:2779-2785`). A late ACK in that window is stored and
+  emitted by `_on_ack`, but nothing rewrites the `'failed'` status, so the
+  database then holds both "failed" and an ack for the same DM.
 - There is no cancel entry point anywhere (baseline item "cancel of a running
   DM retry").
 - No test covers any of this.
@@ -205,8 +216,9 @@ Suggested order is in the backlog (section 12).
 
 ### Routes that block on the radio
 
-39 routes hold the request thread while waiting for the device (see the
-Radio column of the appendix). The pattern is always
+39 routes always hold the request thread while waiting for the device, and 6
+more do so in some states (for example when the contact list is stale); see
+the Radio column of the appendix. The pattern is always
 `DeviceManager.execute()`, default timeout 30 s
 (`device_manager.py:827`).
 
@@ -482,10 +494,15 @@ device (question 3 in section 13).
   singleton, and the unique index on `contact_paths`. Every autoincrement id
   needs remapping on import.
 - **Channels are keyed by device slot.** `channel_messages.channel_idx` points
-  at a slot, and the slot is reused when a channel is deleted and another
-  added. History then attaches to the wrong channel. A stable channel identity
-  (derived from the secret, as the region code already does for scopes) is
-  needed before anything syncs.
+  at a slot, not at a channel. The delete route removes the slot's messages
+  itself, but a slot changed by any other means (the console's `set_channel`,
+  another app connected to the same radio) silently re-labels the history
+  stored under that index. The code already distrusts its own mapping: the
+  send path re-reads the secret from the device because "the cache loaded at
+  startup may map this idx to a different (or removed) channel"
+  (`device_manager.py:2116-2120`). A stable channel identity (derived from the
+  secret, as the region code already does for scopes) is needed before
+  anything syncs.
 - **Messages have no global id.** The only stable key is the local
   autoincrement `id`. `timestamp` comes from the sender, is used for paging
   and read markers, and has no tie-breaker. Deduplication across two radios
@@ -731,16 +748,16 @@ Each was read in the code; none was reproduced on a radio.
 | # | Defect | Evidence | Effect |
 |---|---|---|---|
 | D1 | Channel delete removes the messages before asking the device, and the device call refuses slot 0 | `api.py:2150-2161`, `app/meshcore/cli.py:391-393` | `DELETE /api/channels/0` wipes the Public history and then fails; any device failure loses history the same way |
-| D2 | Channel scan stops after three empty slots and then prunes every channel it did not see | `device_manager.py:683-694` | channels beyond a gap of three slots are deleted from the database on connect |
+| D2 | Channel scan stops after three empty slots and then prunes every channel it did not see | `device_manager.py:683-694`; removal empties a slot in place (`device_manager.py:3034-3036`) | channels beyond a gap of three empty slots are deleted from the database on connect (whether the firmware compacts slots was not checked) |
 | D3 | `ERROR` replies treated as success on scope set and channel send | section 10.2 | wrong region, phantom "sent" |
 | D4 | `get_battery` tests `hasattr(event, 'data')`; `Event` has no such attribute in 2.3.17 | `device_manager.py:3285-3287` | always returns `None` |
 | D5 | Orphaned outgoing DMs relink to the next contact added | `database.py:1164-1167` | history under the wrong contact |
 | D6 | A different radio can inherit the previous radio's database file | `main.py:177-205` | mixed histories |
-| D7 | Repeater power-off confirmation reads `name` from a table that has no such column | `api.py:7285-7292`, `app/schema.sql:230-236` | the action always answers 400 |
+| D7 | Repeater power-off (`confirm_name` is set only for `poweroff`, `api.py:7254`) compares the typed name with `name` from the `repeaters` row, and that table has no such column | `api.py:7285-7292`, `database.py:821-826`, `app/schema.sql:230-236` | the Power off button in the web UI always gets a 400; no test covers it |
 | D8 | `neighbours/remove` accepts an empty prefix | `api.py:7382`, `:7404-7411` | sends `neighbor.remove ` with nothing after it; firmware effect not verified |
 | D9 | Device config POST with only `lat` or only `lon` sends 0 for the other | `api.py:1580-1583` | position silently zeroed |
 | D10 | Contact cleanup deletes by display name | `api.py:1459-1461` | duplicate names hit the wrong contact |
-| D11 | In-flight DM retries are lost on restart; a late ACK does not undo `failed` | section 2 | wrong delivery state |
+| D11 | In-flight DM retries are lost on restart; a late ACK is recorded but does not undo `failed`; `delivered` is written by only one of three confirmation paths | section 2 | `delivery_status` is not a reliable record of delivery |
 
 ---
 
@@ -752,7 +769,7 @@ Each was read in the code; none was reproduced on a radio.
 | `scripts/check_compat.py` | tracked; targets `http://meshcore-bridge:5001` (`:23`) | delete |
 | `app/meshcore/parser.py` (670 lines) | v1 `.msgs` reader; 11 call sites in `api.py`, all in `else` branches of `if db:`; one still reachable (`api.py:2666-2667`) | delete with its branches, after a route snapshot test |
 | `app/meshcore/cli.py` (521 lines) | v1-shaped shim between routes and `DeviceManager` | dissolves into services |
-| Nightly `.msgs` archive job | copies a file nothing writes any more | delete; keep the database backup job |
+| Nightly `.msgs` archive job | copies a file that neither the app nor the installed `meshcore` 2.3.17 package writes (no reference to `.msgs` in the package) | delete; keep the database backup job |
 | `app/migrate_v1.py` (359 lines) | still wired at startup (`main.py:370-378`) | keep through 3.0 or drop with a documented "upgrade via 2.x first" rule (question 6) |
 | Legacy one-time migrations in `create_app` | settings and read-status JSON import (`main.py:294-326`), JSONL cleanup | same decision as above |
 | About 25 dead or duplicate routes | appendix, "drop" rows and notes | remove as `/api/v1` replaces them |
@@ -911,3 +928,8 @@ Nothing imports `web`.
 8. **Is a production write-rate measurement allowed?** One read-only query on
    the test server's database would replace the qualitative table in section
    4 with numbers before the event log is designed.
+9. **The public demo.** Sections 5 and 10.7 describe weaknesses that are live
+   on the internet-facing demo box today (channel keys readable while locked,
+   repeater GETs riding the owner's session, the `/chat` stream). This
+   document names them. Should those be fixed on `dev` and deployed to the
+   demo before the `v3` branch is pushed to the public repository?

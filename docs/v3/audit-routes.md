@@ -18,7 +18,10 @@ Columns:
 - **Radio**: whether the HTTP request thread waits for the radio today.
 - **Announced**: how other clients learn of the change today.
 
-All paths are under `/api`.
+All paths are under `/api`. Shorthand in the cells: `dm:` is
+`app/device_manager.py` (or the `DeviceManager` instance), `cli:` is
+`app/meshcore/cli.py`, `diag:` is `app/diagnostics.py`, followed by a line
+number.
 
 | Line | Method | Path | v1 resource | Radio | Announced |
 |---|---|---|---|---|---|
@@ -196,7 +199,7 @@ All paths are under `/api`.
 | regions | 5 |
 | **total** | **154** |
 
-Routes whose Radio column starts with yes or conditional: 39.
+Routes that wait for the radio: 39 always, 6 more in some states (rows whose Radio cell says conditional, "usually no" or "same as above").
 
 ## Routes outside `api.py`
 
