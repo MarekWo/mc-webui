@@ -3066,7 +3066,11 @@ class DeviceManager:
 
         try:
             # Set channel with empty name removes it
-            self.execute(self.mc.commands.set_channel(idx, '', None))
+            event = self.execute(self.mc.commands.set_channel(idx, '', None))
+            if _event_failed(event):
+                reason = _event_error_text(event) if event is not None else 'no reply'
+                logger.error(f"Device did not remove channel {idx}: {reason}")
+                return {'success': False, 'error': f'Device did not remove the channel: {reason}'}
             self.db.delete_channel(idx)
             self._channel_secrets.pop(idx, None)
             return {'success': True, 'message': f'Channel {idx} removed'}

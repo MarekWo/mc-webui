@@ -2147,20 +2147,26 @@ def delete_channel(index):
     Returns:
         JSON with result
     """
-    try:
-        # First, delete all messages for this channel
-        db = _get_db()
-        if db:
-            db.delete_channel_messages(index)
-        else:
-            messages_deleted = parser.delete_channel_messages(index)
-            if not messages_deleted:
-                logger.warning(f"Failed to delete messages for channel {index}, continuing with channel removal")
+    # The Public channel cannot be removed. Refused before anything is touched.
+    if index == 0:
+        return jsonify({
+            'success': False,
+            'error': 'Cannot remove Public channel (channel 0)'
+        }), 400
 
-        # Then remove the channel itself
+    try:
+        # The device goes first: the history is deleted only once the channel
+        # is really gone, so a failed removal loses nothing.
         success, message = cli.remove_channel(index)
 
         if success:
+            db = _get_db()
+            if db:
+                db.delete_channel_messages(index)
+            else:
+                messages_deleted = parser.delete_channel_messages(index)
+                if not messages_deleted:
+                    logger.warning(f"Failed to delete messages for channel {index}")
             invalidate_channels_cache()  # Clear cache to force refresh
             return jsonify({
                 'success': True,

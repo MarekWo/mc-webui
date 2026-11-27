@@ -16,6 +16,8 @@ For deep technical notes, see [architecture.md](architecture.md). For the full g
 
 - **Channels no longer disappear after a restart when earlier channels were removed.** Removing a channel leaves its slot on the radio empty. With three or more empty slots in a row, the app stopped reading the channel list there on the next connection and then forgot every channel further down, even though the radio still had them. It now reads every slot, and forgets a channel only when the radio itself reports that slot as empty.
 
+- **A channel's history is deleted only when the channel really is removed.** Removing a channel deleted its messages first and asked the radio second, so a removal the radio did not carry out, or never answered, still cost the whole history. A direct request to remove the Public channel wiped its history and then failed, because that channel cannot be removed. The radio is now asked first, the history goes only after it confirms, and the Public channel is refused before anything is touched.
+
 - **The console shows the battery again.** `bat` always answered *Battery info unavailable* and `status` showed no voltage, because the radio's reply was read the wrong way. Both now show what the radio reports.
 
 ---

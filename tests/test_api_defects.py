@@ -1,0 +1,133 @@
+"""
+Route tests for defects found by the v3 backend audit.
+
+Each test drives the real /api blueprint on a bare Flask app, with a real
+Database on a temp file and a real DeviceManager whose firmware is a fake.
+
+Run: python -m pytest tests/test_api_defects.py -v
+"""
+
+import tempfile
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+pytest.importorskip('meshcore', reason='app.device_manager needs the meshcore lib')
+
+from flask import Flask  # noqa: E402
+from meshcore.events import Event, EventType  # noqa: E402
+
+from app.database import Database  # noqa: E402
+from app.device_manager import DeviceManager  # noqa: E402
+from app.routes import api as api_module  # noqa: E402
+
+SECRET = '5c' * 16
+OK = Event(EventType.OK, {})
+LOST = Event(EventType.ERROR, {'reason': 'no_event_received'})
+REFUSED = Event(EventType.ERROR, {'error_code': 2, 'code_string': 'ERR_CODE_NOT_FOUND'})
+
+
+class FakeFirmware:
+    """Records every command and answers it with the scripted reply (OK by default)."""
+
+    def __init__(self):
+        self.replies = {}       # command name -> event
+        self.calls = []         # (name, args)
+
+    def __getattr__(self, name):
+        if name.startswith('_'):
+            raise AttributeError(name)
+
+        def command(*args, **kwargs):
+            return (name, args)
+        return command
+
+    def run(self, command):
+        name, args = command
+        self.calls.append((name, args))
+        return self.replies.get(name, OK)
+
+    def called(self, name):
+        return [args for n, args in self.calls if n == name]
+
+
+@pytest.fixture
+def db():
+    with tempfile.TemporaryDirectory() as tmp:
+        yield Database(Path(tmp) / 'test.db')
+
+
+@pytest.fixture
+def firmware():
+    return FakeFirmware()
+
+
+@pytest.fixture
+def dm(db, firmware):
+    manager = DeviceManager(config=SimpleNamespace(MC_DEVICE_NAME='auto'), db=db)
+    manager.mc = SimpleNamespace(commands=firmware, contacts={})
+    manager._connected = True
+    manager._device_name = 'MarWoj'
+    manager.execute = lambda command, timeout=None: firmware.run(command)
+    return manager
+
+
+@pytest.fixture
+def client(db, dm):
+    app = Flask(__name__)
+    app.register_blueprint(api_module.api_bp)
+    app.db = db
+    app.device_manager = dm
+    api_module.invalidate_channels_cache()
+    api_module.invalidate_contacts_cache()
+    with app.test_client() as test_client:
+        yield test_client
+
+
+def channel_history(db, idx):
+    return [m['content'] for m in db.get_channel_messages(channel_idx=idx)]
+
+
+# ================================================================
+# D1: channel delete
+# ================================================================
+
+class TestDeleteChannel:
+    def test_public_channel_is_refused_and_keeps_its_history(self, client, db, firmware):
+        """Regression: the history was wiped first and the refusal came after."""
+        db.upsert_channel(0, 'Public', None)
+        db.insert_channel_message(channel_idx=0, sender='Kosu', content='hello', timestamp=1)
+
+        response = client.delete('/api/channels/0')
+
+        assert response.status_code == 400
+        assert channel_history(db, 0) == ['hello']
+        assert firmware.calls == []
+
+    @pytest.mark.parametrize('reply', [REFUSED, LOST])
+    def test_history_survives_when_the_device_does_not_remove_the_channel(
+            self, client, db, firmware, reply):
+        db.upsert_channel(3, '#test', SECRET)
+        db.insert_channel_message(channel_idx=3, sender='Kosu', content='keep me', timestamp=1)
+        firmware.replies['set_channel'] = reply
+
+        response = client.delete('/api/channels/3')
+
+        assert response.status_code == 500
+        assert response.get_json()['success'] is False
+        assert channel_history(db, 3) == ['keep me']
+        assert [ch['idx'] for ch in db.get_channels()] == [3]
+
+    def test_removed_channel_takes_its_history_with_it(self, client, db, firmware):
+        db.upsert_channel(3, '#test', SECRET)
+        db.insert_channel_message(channel_idx=3, sender='Kosu', content='bye', timestamp=1)
+        db.insert_channel_message(channel_idx=4, sender='Kosu', content='other', timestamp=1)
+
+        response = client.delete('/api/channels/3')
+
+        assert response.status_code == 200
+        assert firmware.called('set_channel') == [(3, '', None)]
+        assert channel_history(db, 3) == []
+        assert channel_history(db, 4) == ['other']
+        assert db.get_channels() == []
