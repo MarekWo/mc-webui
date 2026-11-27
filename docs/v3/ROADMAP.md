@@ -36,7 +36,7 @@ mc-webui apart from every other MeshCore client and they stay the core of v3.
 
 | # | Stage | Output | Status |
 |---|---|---|---|
-| 0 | Vision & target architecture | [feature baseline](feature-baseline.md); ADRs, *proposed* unless noted: [001 tech stack, Flutter accepted](adr-001-client-tech-stack.md), [002 protocol core](adr-002-protocol-core.md), [003 server API & auth](adr-003-server-api-auth.md), [004 repo layout & naming](adr-004-repository-layout-naming.md), [005 Play listing](adr-005-play-listing-strategy.md) | documents written 2026-11-27, awaiting Marek's decisions |
+| 0 | Vision & target architecture | [feature baseline](feature-baseline.md); ADRs: [001 tech stack](adr-001-client-tech-stack.md) (Flutter accepted, notifications proposed), [002 protocol core](adr-002-protocol-core.md) (accepted), [003 server API & auth](adr-003-server-api-auth.md) (accepted), [004 repo layout & naming](adr-004-repository-layout-naming.md) (accepted), [005 Play listing](adr-005-play-listing-strategy.md) (proposed) | documents written 2026-11-27; 002 to 004 accepted, rest awaiting Marek |
 | 1 | Backend audit against the target architecture | prioritized findings in `docs/v3/` | not started |
 | 2 | Safety net | pytest runnable everywhere, CI, characterization tests | not started |
 | 3 | Backend refactor on `v3` | split god modules, layering, versioned API contract | not started |
@@ -61,14 +61,14 @@ later stages:
 | 1 | Client stack | Flutter. **Accepted 2026-11-27** | [001](adr-001-client-tech-stack.md) | stage 4 |
 | 2 | Background notifications in 1.0 | Foreground service holding a WebSocket to the user's server; UnifiedPush/ntfy opt-in later; no FCM unless iOS forces it | [001](adr-001-client-tech-stack.md) | stages 3, 4 |
 | 3 | Is a Google/Firebase dependency ever acceptable? Will mc-app ever be commercial? | (Marek's call; affects library licences and the iOS push path) | [001](adr-001-client-tech-stack.md) | stage 4 |
-| 4 | Protocol core | Python stays on the server; a Dart core is added in the app for direct mode; one client-side `MeshBackend` interface and one local data model | [002](adr-002-protocol-core.md) | stages 1, 3 |
+| 4 | Protocol core | Python stays on the server; a Dart core is added in the app for direct mode; one client-side `MeshBackend` interface and one local data model. **Accepted 2026-11-27** | [002](adr-002-protocol-core.md) | stages 1, 3 |
 | 5 | Stance on meshcore-open (MIT Flutter client): reuse code, contribute, or independent | Decide at the direct-mode spike, not before 1.0 | [002](adr-002-protocol-core.md) | 1.x |
-| 6 | Auth model | Single-owner server, per-device tokens, QR pairing, owner password for the web UI, `owner`/`viewer` roles | [003](adr-003-server-api-auth.md) | stages 1, 3 |
-| 7 | Multi-user server (household / club) in 3.0? | No | [003](adr-003-server-api-auth.md) | stage 3 |
-| 8 | API and realtime | `/api/v1` with OpenAPI, cursor-based sync feed, plain WebSocket; Socket.IO retired after the web UI migrates | [003](adr-003-server-api-auth.md) | stages 1, 3 |
-| 9 | Auth mandatory on upgrade to 3.0.0, with an `MC_AUTH=off` escape hatch? | Yes to both | [003](adr-003-server-api-auth.md) | stage 3 |
-| 10 | Repository layout | New `MarekWo/mc-app` repository; server and web UI stay in `mc-webui` | [004](adr-004-repository-layout-naming.md) | stage 4 |
-| 11 | Server naming | "mc-server" in docs and UI; repository and Docker image keep the name `mc-webui` for 3.0 | [004](adr-004-repository-layout-naming.md) | stage 3 |
+| 6 | Auth model | Single-owner server, per-device tokens, QR pairing, owner password for the web UI, `owner`/`viewer` roles. **Accepted 2026-11-27** | [003](adr-003-server-api-auth.md) | stages 1, 3 |
+| 7 | Multi-user server (household / club) in 3.0? | No. **Accepted 2026-11-27** | [003](adr-003-server-api-auth.md) | stage 3 |
+| 8 | API and realtime | `/api/v1` with OpenAPI, cursor-based sync feed, plain WebSocket; Socket.IO retired after the web UI migrates. **Accepted 2026-11-27** | [003](adr-003-server-api-auth.md) | stages 1, 3 |
+| 9 | Auth mandatory on upgrade to 3.0.0, with an `MC_AUTH=off` escape hatch? | Yes to both. **Accepted 2026-11-27** | [003](adr-003-server-api-auth.md) | stage 3 |
+| 10 | Repository layout | New `MarekWo/mc-app` repository; server and web UI stay in `mc-webui`. **Accepted 2026-11-27** | [004](adr-004-repository-layout-naming.md) | stage 4 |
+| 11 | Server naming | "mc-server" in docs and UI; repository and Docker image keep the name `mc-webui` for 3.0. **Accepted 2026-11-27** | [004](adr-004-repository-layout-naming.md) | stage 3 |
 | 12 | mc-app licence, public from day one or not, store title | (Marek's call) | [004](adr-004-repository-layout-naming.md) | stage 4 |
 | 13 | Play listing | Update the existing listing (`it.wojtaszek.mc.wrapper`), server 3.0 first, legacy fallback for 2.x servers | [005](adr-005-play-listing-strategy.md) | stage 4 |
 | 14 | Publish wrapper 2.1 to Play now as a probe of the foreground-service review? Drop Android 5 and 6? | Yes to both | [005](adr-005-play-listing-strategy.md) | stage 4 |

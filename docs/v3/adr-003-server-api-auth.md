@@ -1,6 +1,9 @@
 # ADR-003: Server API contract, authentication and realtime channel
 
-- **Status:** proposed (awaiting Marek's decision)
+- **Status:** accepted by Marek on 2026-11-27 as proposed (single owner,
+  per-device tokens, `/api/v1`, plain WebSocket, auth mandatory from 3.0.0
+  with the `MC_AUTH=off` escape hatch). Question 2 (may a `viewer` send
+  messages) has no proposal and stays open
 - **Date:** 2026-11-27
 - **Stage:** 0
 - **Depends on:** ADR-002

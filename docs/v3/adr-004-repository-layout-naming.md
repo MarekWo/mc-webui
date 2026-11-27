@@ -1,6 +1,8 @@
 # ADR-004: Repository layout and naming of the server component
 
-- **Status:** proposed (awaiting Marek's decision)
+- **Status:** accepted by Marek on 2026-11-27 (separate `mc-app` repository;
+  `mc-webui` keeps its repository and image name, "mc-server" in docs and UI).
+  Questions 3 to 5 (licence, public or private start, store title) stay open
 - **Date:** 2026-11-27
 - **Stage:** 0
 - **Depends on:** ADR-001, ADR-003

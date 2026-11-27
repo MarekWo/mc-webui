@@ -1,6 +1,7 @@
 # ADR-002: Where the MeshCore protocol core lives
 
-- **Status:** proposed (awaiting Marek's decision)
+- **Status:** accepted by Marek on 2026-11-27. Question 2 (stance on
+  meshcore-open) stays open until the direct-mode spike
 - **Date:** 2026-11-27
 - **Stage:** 0
 - **Depends on:** ADR-001 (Flutter)
