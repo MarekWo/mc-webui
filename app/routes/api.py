@@ -7400,7 +7400,11 @@ _NEIGHBOUR_PREFIX_RE = re.compile(r'^[0-9a-fA-F]*$')
 def repeater_neighbours_remove(public_key):
     """Drop one neighbour (by pubkey prefix) or the whole list from a repeater.
 
-    Body: {'prefix': '<hex>'} — an empty or absent prefix clears every entry.
+    Body: {'prefix': '<hex>'} drops the matching entries; {'all': true} clears
+    the whole list. An empty prefix is what the firmware takes as "match
+    everything", so it is never sent on its own: a request with no prefix and
+    no explicit `all` (an empty body, a client bug) is refused rather than
+    read as "remove all".
     The firmware derives the byte count as len(hex) // 2, so an odd number of
     hex digits would silently drop half a byte and match a wider set than the
     caller asked for; we reject it instead.
@@ -7415,7 +7419,16 @@ def repeater_neighbours_remove(public_key):
     if auth_error:
         return auth_error
     data = request.get_json(silent=True) or {}
-    prefix = (data.get('prefix') or '').strip()
+    prefix = data.get('prefix') or ''
+    if not isinstance(prefix, str):
+        return jsonify({'success': False, 'error': 'Invalid pubkey prefix'}), 400
+    prefix = prefix.strip()
+    remove_all = data.get('all') is True
+    if remove_all and prefix:
+        return jsonify({'success': False,
+                        'error': 'Send either a pubkey prefix or all, not both'}), 400
+    if not remove_all and not prefix:
+        return jsonify({'success': False, 'error': 'Pubkey prefix is required'}), 400
     if not _NEIGHBOUR_PREFIX_RE.match(prefix) or len(prefix) > 64:
         return jsonify({'success': False, 'error': 'Invalid pubkey prefix'}), 400
     if len(prefix) % 2:
@@ -7429,7 +7442,7 @@ def repeater_neighbours_remove(public_key):
         reply = (result.get('reply') or '').strip()
         return jsonify({'success': True, 'reply': reply,
                         'ok': reply.lower().startswith('ok'),
-                        'removed_all': not prefix,
+                        'removed_all': remove_all,
                         'elapsed_ms': result.get('elapsed_ms')}), 200
     except Exception as e:
         logger.error(f"Error removing repeater neighbour: {e}")

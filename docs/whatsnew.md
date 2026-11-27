@@ -24,6 +24,8 @@ For deep technical notes, see [architecture.md](architecture.md). For the full g
 
 - **Power off works for repeaters (My Repeaters → Actions).** The confirmation asks you to type the repeater's name, and the server then compared what you typed with a name it never had, so every attempt ended with *Type the repeater name to confirm this action*. It now compares with the name shown on the page.
 
+- **A repeater's neighbour list can no longer be cleared by accident.** A removal request that named no neighbour, such as an empty or malformed one, was passed on to the repeater, which reads it as "remove them all". Clearing the whole list now has to be asked for explicitly, which is what **Remove all** does; anything else without a neighbour is refused.
+
 - **The console shows the battery again.** `bat` always answered *Battery info unavailable* and `status` showed no voltage, because the radio's reply was read the wrong way. Both now show what the radio reports.
 
 ---

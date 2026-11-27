@@ -192,3 +192,40 @@ class TestRepeaterPowerOff:
 
         assert response.status_code == 200
         assert repeater == ['advert']
+
+
+class TestNeighboursRemove:
+    def remove(self, client, body):
+        return client.post(f'/api/repeaters/{REPEATER}/neighbours/remove', json=body)
+
+    @pytest.mark.parametrize('body', [{}, {'prefix': ''}, {'prefix': '  '}, {'prefix': None},
+                                      {'all': 'yes'}, {'all': False}])
+    def test_empty_prefix_is_refused(self, client, repeater, body):
+        """Regression: an empty prefix went out as 'neighbor.remove ', which
+        the firmware reads as "every neighbour"."""
+        response = self.remove(client, body)
+
+        assert response.status_code == 400
+        assert repeater == []
+
+    def test_prefix_removes_the_matching_neighbour(self, client, repeater):
+        response = self.remove(client, {'prefix': 'a1b2c3d4'})
+
+        assert response.status_code == 200
+        assert response.get_json()['removed_all'] is False
+        assert repeater == ['neighbor.remove a1b2c3d4']
+
+    def test_remove_all_has_to_be_asked_for_explicitly(self, client, repeater):
+        response = self.remove(client, {'all': True})
+
+        assert response.status_code == 200
+        assert response.get_json()['removed_all'] is True
+        assert repeater == ['neighbor.remove ']
+
+    @pytest.mark.parametrize('body', [{'prefix': 'a1b'}, {'prefix': 'zz'}, {'prefix': 12},
+                                      {'prefix': 'a1b2', 'all': True}])
+    def test_malformed_requests_are_refused(self, client, repeater, body):
+        response = self.remove(client, body)
+
+        assert response.status_code == 400
+        assert repeater == []
