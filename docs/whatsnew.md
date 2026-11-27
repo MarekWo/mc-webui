@@ -28,6 +28,8 @@ For deep technical notes, see [architecture.md](architecture.md). For the full g
 
 - **Changing only the latitude or only the longitude no longer zeroes the other one.** A settings request that carried one coordinate set the missing one to 0, moving the radio's advertised position to the equator or the prime meridian. The other coordinate is now kept as it is on the radio. The console's `set lat` and `set lon` are safer in the same way: if the current position cannot be read back from the radio, they report it instead of sending 0.
 
+- **Contact cleanup removes exactly the contacts it listed.** Cleanup deleted each matched contact by its name. With two contacts sharing a name, the wrong one could be removed, for example a companion instead of the repeater the filter had selected. Contacts are now deleted by their key.
+
 - **The console shows the battery again.** `bat` always answered *Battery info unavailable* and `status` showed no voltage, because the radio's reply was read the wrong way. Both now show what the radio reports.
 
 ---

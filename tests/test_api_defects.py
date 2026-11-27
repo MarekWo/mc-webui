@@ -275,3 +275,27 @@ class TestDeviceConfigCoordinates:
         client.post('/api/device/config', json={'advert_loc_policy': True})
 
         assert firmware.called('set_coords') == []
+
+
+# ================================================================
+# D10: contact cleanup
+# ================================================================
+
+class TestContactCleanup:
+    def test_duplicate_names_delete_only_the_matched_contact(self, client, db, dm, firmware):
+        """Regression: cleanup deleted by display name, so with two contacts
+        called the same the first one found went, whichever was meant."""
+        keep, drop = 'aa' * 32, 'bb' * 32
+        db.upsert_contact(keep, name='Node', type=1, source='device')
+        db.upsert_contact(drop, name='Node', type=2, source='device')
+        dm.mc.contacts = {
+            keep: {'public_key': keep, 'adv_name': 'Node', 'type': 1, 'last_advert': 1},
+            drop: {'public_key': drop, 'adv_name': 'Node', 'type': 2, 'last_advert': 1},
+        }
+        dm.mc.contacts_dirty = False
+
+        response = client.post('/api/contacts/cleanup', json={'types': [2]})
+
+        assert response.get_json()['deleted_count'] == 1
+        assert firmware.called('remove_contact') == [(drop,)]
+        assert list(dm.mc.contacts) == [keep]

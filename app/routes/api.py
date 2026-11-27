@@ -1458,7 +1458,9 @@ def cleanup_contacts():
 
         for contact in filtered_contacts:
             contact_name = contact['name']
-            success, message = cli.delete_contact(contact_name)
+            # By public key: names are not unique, and deleting by name would
+            # remove whichever contact the lookup happens to find first.
+            success, message = cli.delete_contact(contact['public_key'])
 
             if success:
                 deleted_count += 1
