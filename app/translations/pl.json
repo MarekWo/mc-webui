@@ -1583,6 +1583,7 @@
   "update.toast.check_error": "Błąd sieci przy sprawdzaniu aktualizacji",
   "update.toast.check_failed": "Nie udało się sprawdzić aktualizacji",
   "update.toast.latest": "Masz najnowszą wersję",
+  "update.updater_outdated": "Usługa aktualizacji na tym hoście jest nieaktualna i odpowiada każdemu w Twojej sieci. Uruchom ponownie jej instalator, aby ją odświeżyć (README, Remote updates from web GUI).",
   "update.updating": "Aktualizowanie...",
   "update.waiting": "Aktualizacja rozpoczęta. Czekam na restart serwera...",
   "update.whats_new": "Co nowego?"

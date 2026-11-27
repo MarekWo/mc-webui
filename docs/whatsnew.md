@@ -34,7 +34,20 @@ For deep technical notes, see [architecture.md](architecture.md). For the full g
 
 - **A saved repeater password can no longer be read back from the server.** To spare you retyping after a failed login, the login prompt under **My Repeaters** used to fetch the saved admin password and fill it in, which meant anyone who could reach the interface could ask the server for it too. The server no longer hands it out. After a failed login to a repeater with a saved password, leave the field empty and press **Log in** to try again with the saved one, or type a different password. One thing is lost with this: the eye button can no longer reveal a password you saved earlier.
 
+- **The update service's own port no longer takes orders from your whole network.** The optional update service (the one behind **Update now**, port 5050 on the host) started an update, as root, for anyone who could reach that port, and a web page open in a browser on the same network could trigger it too. The port now answers only the host itself and the containers running on it, ignores requests that come from a web page, and writes every refused request to its log with the address it came from (`journalctl -u mc-webui-updater`). The **Update now** button in the web interface works as before, for anyone who can open the interface.
+
 - **The console shows the battery again.** `bat` always answered *Battery info unavailable* and `status` showed no voltage, because the radio's reply was read the wrong way. Both now show what the radio reports.
+
+### Deploy notes
+
+- The update service keeps running its old code until it is restarted, so the protection above is not active the moment this version is installed.
+  - **Installed from source (git checkout):** restart it once after updating:
+    ```bash
+    sudo systemctl restart mc-webui-updater
+    ```
+    From the next update on, the update script does this by itself whenever the service is older than the checkout.
+  - **Installed from Docker Hub:** run the installer line from the README (*Remote updates from web GUI*) again. Until you do, the update window shows a reminder.
+- If **Update now** stops working after the service was refreshed, look at `journalctl -u mc-webui-updater`: a refused request is logged with its address, and a container on a network the service does not recognise can be allowed with `UPDATER_ALLOW_NETS` (see the README).
 
 ---
 

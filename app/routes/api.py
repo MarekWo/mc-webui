@@ -5578,6 +5578,10 @@ UPDATER_URLS = [
 ]
 
 
+# Must match REQUEST_HEADER in scripts/updater/updater.py
+UPDATER_HEADERS = {'X-MC-Updater': '1'}
+
+
 def get_updater_url():
     """Find working updater webhook URL."""
     for url in UPDATER_URLS:
@@ -5644,6 +5648,9 @@ def updater_status():
             'update_in_progress': data.get('update_in_progress', False),
             'mcwebui_dir': data.get('mcwebui_dir', ''),
             'mode': data.get('mode', 'unknown'),
+            # An updater that reports no version predates the access checks
+            # (it answers anyone on the network). The update dialog says so.
+            'updater_outdated': data.get('updater_version') is None,
             'last_update_result': last_result,
             'last_update_time': data.get('last_update_time')
         }), 200
@@ -5683,8 +5690,9 @@ def updater_trigger():
                 'error': 'Update webhook not available. Install it first.'
             }), 503
 
-        # Trigger update
-        response = requests.post(f"{url}/update", timeout=10)
+        # Trigger update. The header is what the updater asks for to tell
+        # this server from a web page: a browser cannot send it cross-origin.
+        response = requests.post(f"{url}/update", headers=UPDATER_HEADERS, timeout=10)
         data = response.json()
 
         if response.status_code == 200 and data.get('success'):
