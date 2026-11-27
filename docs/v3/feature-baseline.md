@@ -14,12 +14,15 @@ today, and what that means for mc-app.
 | Tag | Evidence |
 |---|---|
 | **O** | Observed in the official web build, 2026-11-27. First disconnected (cached data), then with a Heltec V3 companion connected over BLE, and logged in as admin to one repeater. Read-only: nothing was sent or saved except that login and one status request. |
-| **CL x.y** | The app's own changelog, read in full: https://app.meshcore.nz/assets/CHANGELOG.md (v1.0.8 to v1.52.0). The version is where the feature first appears. |
+| **CL x.y** | The app's own changelog, https://app.meshcore.nz/assets/CHANGELOG.md. Versions 1.0.8 to 1.52.0 were read verbatim; references to 1.0.0 to 1.0.7 come from a summarised reading of the same file. The version is where the feature first appears. |
 | **FAQ** | MeshCore firmware repository, `docs/faq.md` and `docs/qr_codes.md`. |
 | **I** | Inferred (stated absence: no trace in the changelog or in any screen seen). |
 
 mc-webui's side comes from `docs/user-guide.md`, the templates and the route
-list (code, not memory).
+list (code, not memory). The absences that feed the backend backlog (room
+chat, trace, ping, contact telemetry, contact favourites, auto-add policy,
+cancel retry) were re-checked by searching the route decorators: no such
+routes exist.
 
 Not observed, changelog only: room server chat, sensor nodes, ACL editing,
 region editing, the Android/iOS notification behaviour, the in-app purchase
@@ -207,7 +210,7 @@ phone.
 | Manual status fetch to save airtime | O, CL 1.20 | Fields read on demand, cached values | Parity | 1.0 |
 | Command line with help list and history | O, CL 1.3, 1.48 | Yes, quick chips, per-repeater history | Parity | 1.0 |
 | Settings forms: name, radio, owner info, advert intervals, position, clock sync, repeat, network (hash size, region) | O | Yes, each field reports applied / reboot required / not supported | Parity, ours gives clearer feedback | 1.0 |
-| Admin and guest password change | O | Not confirmed in our GUI (stage 1 to check) | Possible gap | 1.0 |
+| Admin and guest password change | O | Yes (guest password in Basic settings, admin password write-only) | Parity | 1.0 |
 | Access control list (repeater, room, sensor) | O (entry), CL 1.20, 1.29, 1.31 | Console `req_acl` only | GUI gap | later |
 | Change identity key / prefix | O (entry), CL 1.39 | None | Gap, rarely used | later |
 | Regions: fetch, edit, flood allow/deny, save, default | O (entry), CL 1.39, 1.40, 1.43 | Yes, full tree editor | Parity | 1.0 |
@@ -233,7 +236,7 @@ phone.
 |---|---|---|---|---|
 | Notifications for DMs, channel messages, room messages, new contact, contacts full, backlog on reconnect | O (six toggles) | DM and per-channel rules; new-advert suppression | Parity plus profiles | 1.0 |
 | Grouped per conversation, tap opens it, dismissed on open | CL 1.17, 1.23, 1.27 | Wrapper: per-channel tag, deep link | Native grouping needed | 1.0 |
-| Android background delivery | Foreground service holding the BLE link (CL 1.13) | Wrapper: foreground service plus a two-minute WebView nudge; measured gaps of up to 12 minutes | **The reason mc-app exists.** Needs a real native connection, see ADR-001 and ADR-003 | 1.0 |
+| Android background delivery | Foreground service holding the BLE link (CL 1.13) | Wrapper: foreground service plus a two-minute WebView nudge. Without the nudge the page went silent after 56 minutes; with it delivery held for 5 hours, but the nudge itself slips to 4 to 12 minutes under light Doze | **The reason mc-app exists.** Needs a real native connection, see ADR-001 and ADR-003 | 1.0 |
 | Delivery while the phone is away from the radio | Impossible (radio must be in BLE range) | Server receives everything; client catches up | Our decisive advantage | **ours** / 1.0 |
 | Web push | CL 1.48 | None | n/a for a native app | not planned |
 | Light / dark / system theme | O | Light / dark | Add "system" | 1.0 |

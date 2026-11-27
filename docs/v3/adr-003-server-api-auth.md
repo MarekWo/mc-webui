@@ -63,7 +63,7 @@ who owns the radio (one MeshCore identity). There are no user accounts in
 | Owner secret | An admin password set at first run (or via env var for headless installs), stored as an Argon2 hash |
 | Device pairing | Web UI shows a QR code / short code (valid a few minutes) carrying server URL, a one-time pairing token and the TLS certificate fingerprint. The app scans it and receives a long-lived device token |
 | Pairing without a browser | App asks for server URL + owner password, receives a device token. Password is never stored on the device |
-| Token | Random 256-bit, stored hashed (SHA-256) server-side, sent as `Authorization: Bearer`. Named per device, with last-seen time, revocable from a "Devices" screen |
+| Token | Random 256-bit, stored hashed (SHA-256) server-side. Named per device, with last-seen time, revocable from a "Devices" screen. Sent in a dedicated header (`X-MC-Token`), not in `Authorization`, so that a reverse proxy doing Basic auth in front of the server can keep using `Authorization` for itself |
 | Web UI | Login form with the owner password, session cookie (HttpOnly, SameSite=Lax), CSRF protection on writes. A per-instance random `SECRET_KEY` generated at first start |
 | Roles | `owner` (everything) and `viewer` (read, and optionally send messages). Demo mode becomes "anonymous visitors get the viewer role", replacing the route-level guard |
 | Realtime | The WebSocket authenticates with the same token (first message, not URL query) |
@@ -83,7 +83,12 @@ Alternatives considered:
 
 - **Reverse-proxy auth only (status quo).** Works for a browser, breaks native
   apps (each proxy differs), and gives no per-device revocation. Rejected as
-  the only mechanism; still supported in front of the built-in one.
+  the only mechanism. Still supported in front of the built-in one for HTTP
+  Basic auth: the app stores optional proxy credentials per server (the
+  wrapper already prompts for them) and sends them in `Authorization` next to
+  the device token. Proxies that show an interactive login page (Cloudflare
+  Access, Authelia) cannot be supported by a native client without their
+  service tokens; that limit must be documented.
 - **OAuth / OIDC with an external identity provider.** Out of proportion for a
   single-owner home server. Can be added behind the same token model later.
 - **Full multi-user accounts.** A MeshCore radio has one identity, so several
@@ -150,5 +155,7 @@ One evaluation, on the server, ends the duplicated matching logic.
    today)?
 3. `MC_AUTH=off` escape hatch for installs behind their own proxy: keep or
    refuse?
-4. Is 3.0.0 the right moment to make auth mandatory for upgrades, or should it
+4. Must mc-app work through a proxy that adds its own HTTP Basic auth (as the
+   wrapper does today)? The proposal says yes, via a dedicated token header.
+5. Is 3.0.0 the right moment to make auth mandatory for upgrades, or should it
    be opt-in for one release first?

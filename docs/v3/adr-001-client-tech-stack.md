@@ -11,9 +11,11 @@ developer builds it, strong in Python, comfortable with JavaScript, working
 with AI assistance. Requirements that separate the candidates:
 
 1. **Android background delivery.** The current WebView wrapper needs a
-   foreground service *and* a two-minute nudge, and still showed gaps of up to
-   12 minutes, because Chromium suspends a hidden page. A stack whose UI is a
-   WebView inherits this.
+   foreground service *and* a two-minute nudge, because Chromium suspends a
+   hidden page even while the process is alive (measured 2026-09-06: silent
+   after 56 minutes without the nudge; with it, delivery held for 5 hours but
+   the nudge timer slipped to 4 to 12 minutes under light Doze). A stack whose
+   UI is a WebView inherits this.
 2. **Direct mode later**: BLE (Nordic-UART-style GATT), USB serial (CDC/ACM)
    and TCP to a companion radio, on every platform, from a shared protocol
    core (ADR-002).
@@ -133,6 +135,17 @@ service (versionCode 6) has not been through Play review yet, so Play's
 acceptance of that service type for this use is unproven. The declaration form
 frames `remoteMessaging` as device-to-device message continuity, which matches
 a phone paired with the user's own server.
+
+### Condition: measure before committing
+
+That a Flutter foreground service keeps a socket delivering where the WebView
+did not is expected, not measured. Before stage 4 builds on it, run a spike: a
+minimal Flutter app with `flutter_foreground_task` holding a WebSocket to the
+test server, on the same phone (Galaxy S20 FE) and with the same 5-hour
+protocol and logcat instruments used for the wrapper on 2026-09-06. If it
+fails, the fallback inside this ADR is a small native Kotlin service for the
+socket and notifications under the Flutter UI; option B is the fallback
+beyond that.
 
 ## Consequences
 

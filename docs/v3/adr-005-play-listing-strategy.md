@@ -15,7 +15,12 @@ and the publication record):
 - Published on Google Play since 2026-09-05 (personal developer account, full
   rollout). The first publication took 17 days, most of it the mandatory
   closed test: 12 testers for 14 days, required for personal accounts created
-  after November 2023 for **each new app**.
+  after 13 November 2023. Whether a *second* app on an account that already
+  has one in production must repeat it is **not confirmed**: Google's help
+  page (answer 14151465) does not say; production access is applied for per
+  app from that app's dashboard, which suggests it is per app. Check in the
+  Play Console (create a draft app and look at its dashboard) before choosing
+  option B.
 - Play version is 2.0 (versionCode 5). Version 2.1 (versionCode 6, with the
   foreground service for background notifications) exists as a signed APK in
   the repository and has not been published to Play.
@@ -24,8 +29,9 @@ and the publication record):
 - The app is a WebView around the user's server. It stores one thing of value:
   the server address list (SharedPreferences), plus the WebView's cookies and
   localStorage.
-- minSdk 21 (Android 5.0). Flutter's current minimum is higher (API 24,
-  Android 7.0, the same floor the official app moved to).
+- minSdk 21 (Android 5.0). Flutter 3.50 supports Android API 24 and newer
+  (docs.flutter.dev, supported platforms), the same floor the official app
+  moved to.
 
 mc-app is a different program (Flutter, native UI) and needs a 3.0 server
 (ADR-003). The wrapper works with any 2.x server.
@@ -52,8 +58,8 @@ A new app (for example `it.wojtaszek.mcapp`) next to the existing one.
 
 - Pro: clean id; the wrapper keeps serving 2.x servers untouched; the two can
   coexist on one phone during the transition; no forced migration.
-- Con: the full new-app process again (12 testers, 14 days, production
-  review); installs and reviews start from zero; two listings to maintain and
+- Con: probably the full new-app process again (12 testers, 14 days,
+  production review; see the unconfirmed point above); installs and reviews start from zero; two listings to maintain and
   eventually one to deprecate; users must find and install the new app and
   re-enter their server.
 
@@ -85,9 +91,11 @@ Same as B without the overlap. Loses users for no benefit. Rejected.
 6. Store listing text, screenshots and title are updated at production
    rollout; the application id stays.
 
-Why A over B: the cost of B is paid up front and in calendar time (another
-closed test with real, active testers), and its only lasting benefit is an
-identifier that users do not see. The cost of A is the fallback and migration
+Why A over B: the cost of B is paid up front and in calendar time (most
+likely another closed test with real, active testers), and its only lasting
+benefit is an identifier that users do not see. If the Console shows that a
+second app skips the closed test, B becomes cheaper, but it still splits
+installs and reviews, so the proposal stands. The cost of A is the fallback and migration
 code, which is small and is also good behaviour for anyone connecting mc-app
 to an old server for other reasons.
 
