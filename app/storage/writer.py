@@ -85,6 +85,8 @@ class DatabaseWriter:
         """Run ``fn`` as a job and wait for it (inline when already on the writer)."""
         if self.in_writer_thread():
             return fn(*args, **kwargs)
+        from app.storage.connection import guard_loop
+        guard_loop('wait for the writer')
         return self.submit(fn, *args, **kwargs).result()
 
     # -- the long-lived connection -------------------------------------------

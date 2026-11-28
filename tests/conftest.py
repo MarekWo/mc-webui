@@ -56,11 +56,27 @@ def _fast_sqlite(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def _stop_db_writers():
-    """Each Database has a writer thread (R6); end them after every test."""
+def _db_off_the_loop(request):
+    """R6: record any database wait on a thread running an asyncio loop."""
+    from app.storage import connection
+    start = len(connection.LOOP_GUARD_HITS)
     yield
+    hits = connection.LOOP_GUARD_HITS[start:]
+    if hits and request.config.getoption('--loop-guard-report', default=False):
+        import os
+        with open(os.environ.get('LOOP_GUARD_FILE', '/tmp/loop_guard.txt'), 'a') as f:
+            for what, where in hits:
+                f.write(f'== {request.node.nodeid} :: {what}\n{where}\n')
+
+
+@pytest.hookimpl(hookwrapper=True, tryfirst=True)
+def pytest_runtest_teardown(item, nextitem):
+    """Each Database has a writer thread holding its file open (R6): end them
+    before any fixture tears down, so temp directories can be removed on
+    Windows too."""
     from app.storage.writer import stop_all
     stop_all()
+    yield
 
 
 @pytest.fixture
@@ -165,3 +181,8 @@ def device_app(make_app, device):
 def device_client(device_app):
     with device_app.test_client() as test_client:
         yield test_client
+
+
+def pytest_addoption(parser):
+    parser.addoption('--loop-guard-report', action='store_true', default=False,
+                     help='write database waits on asyncio loop threads to $LOOP_GUARD_FILE')
