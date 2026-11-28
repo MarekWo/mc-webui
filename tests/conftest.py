@@ -63,8 +63,10 @@ def _db_off_the_loop(request):
     start = len(connection.LOOP_GUARD_HITS)
     strict = request.node.get_closest_marker('db_on_loop_ok') is None
     old, connection.STRICT_LOOP_GUARD = connection.STRICT_LOOP_GUARD, strict
+    old_rec, connection.RECORD_LOOP_GUARD = connection.RECORD_LOOP_GUARD, True
     yield
     connection.STRICT_LOOP_GUARD = old
+    connection.RECORD_LOOP_GUARD = old_rec
     hits = connection.LOOP_GUARD_HITS[start:]
     # Checked here too: a handler's broad `except Exception` may have
     # swallowed the DatabaseOnLoopError raised at the call site.

@@ -21,6 +21,7 @@ logger = logging.getLogger(__name__)
 # a thread could wait on the database; on a thread running an asyncio loop it
 # records the caller (and raises when STRICT, as the test suite sets it).
 STRICT_LOOP_GUARD = False
+RECORD_LOOP_GUARD = False     # keep every hit in LOOP_GUARD_HITS (tests only)
 LOOP_GUARD_HITS = []
 _warned = set()
 
@@ -35,7 +36,8 @@ def guard_loop(what: str) -> None:
     except RuntimeError:
         return
     where = ''.join(traceback.format_stack(limit=16)[:-1])
-    LOOP_GUARD_HITS.append((what, where))
+    if STRICT_LOOP_GUARD or RECORD_LOOP_GUARD:
+        LOOP_GUARD_HITS.append((what, where))
     if STRICT_LOOP_GUARD:
         raise DatabaseOnLoopError(f'{what} on an asyncio loop thread:\n{where}')
     key = where
