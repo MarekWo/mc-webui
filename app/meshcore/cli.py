@@ -432,9 +432,9 @@ def floodadv() -> Tuple[bool, str]:
 def send_dm(recipient: str, text: str) -> Tuple[bool, Dict]:
     """Send a direct message. Returns (success, result_dict)."""
     if not recipient or not recipient.strip():
-        return False, {'error': "Recipient is required"}
+        return False, {'error_kind': 'invalid', 'error': "Recipient is required"}
     if not text or not text.strip():
-        return False, {'error': "Message text is required"}
+        return False, {'error_kind': 'invalid', 'error': "Message text is required"}
 
     try:
         dm = _get_dm()

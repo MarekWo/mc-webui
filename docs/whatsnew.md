@@ -12,6 +12,8 @@ For deep technical notes, see [architecture.md](architecture.md). For the full g
 
 ### Fixes
 
+- **Sending a direct message through the API answers with a status that fits the error.** Every failed send used to come back as *500 Internal Server Error*, including a mistake on the caller's side. Now an unknown contact is *404*, a missing field or a key prefix that matches several contacts is *400*, and a radio that is not connected is *503*. *500* is left for a radio that refused the message or did not answer. The web page shows the same messages as before.
+
 - **A repeater or contact command given a shortened key no longer goes to a guessed contact.** Console commands that take a contact (`login`, `cmd`, `req_status`, `change_path`, `remove_contact` and the rest) accepted the start of a public key and used the first contact it matched. When two contacts start the same way, the command now stops and asks for a longer prefix or the full key. Names work as before.
 
 - **A direct message the radio refused now says why.** The error used to read only *Device error sending DM:* with nothing after it. It now names the radio's reason, for example a full table, and when the radio did not answer at all it says so.

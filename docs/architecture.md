@@ -429,7 +429,7 @@ Error mapping is shared across the family: 401 `need_login` (no session), 403 (g
 |--------|----------|-------------|
 | GET | `/api/dm/conversations` | List DM conversations |
 | GET | `/api/dm/messages` | Get messages (`?conversation_id=`, `?limit=`) |
-| POST | `/api/dm/messages` | Send DM (`{recipient, text}`) |
+| POST | `/api/dm/messages` | Send DM (`{recipient, text}`; recipient is a name, full key or unique key prefix). Errors: 400 invalid or ambiguous prefix, 404 contact not on the radio, 503 radio not connected, 500 the radio refused or did not answer |
 | GET | `/api/dm/updates` | Check for new DMs |
 | GET | `/api/dm/auto_retry` | Get DM retry configuration |
 | POST | `/api/dm/auto_retry` | Update DM retry configuration |

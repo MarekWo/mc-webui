@@ -2759,6 +2759,15 @@ def get_dm_messages():
         }), 500
 
 
+# HTTP status for each send_dm() error_kind; anything else is a 500.
+_DM_SEND_ERROR_STATUS = {
+    'invalid': 400,
+    'ambiguous': 400,
+    'not_found': 404,
+    'not_connected': 503,
+}
+
+
 @api_bp.route('/dm/messages', methods=['POST'])
 def send_dm_message():
     """
@@ -2822,10 +2831,14 @@ def send_dm_message():
                 'expected_ack': result.get('expected_ack'),
             }), 200
         else:
+            # A recipient the radio does not know, or a key prefix that
+            # matches several contacts, is the caller's to fix; only the
+            # radio and the link are server failures.
+            status = _DM_SEND_ERROR_STATUS.get(result.get('error_kind'), 500)
             return jsonify({
                 'success': False,
                 'error': result.get('error', 'Send failed')
-            }), 500
+            }), status
 
     except Exception as e:
         logger.error(f"Error sending DM: {e}")

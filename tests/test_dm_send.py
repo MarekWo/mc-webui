@@ -137,6 +137,7 @@ class TestKeyPrefix:
         result = dm.send_dm(PUB[:12], TEXT)
 
         assert result['success'] is False
+        assert result['error_kind'] == 'ambiguous'
         assert 'matches 2 contacts' in result['error']
         assert dm.mc.commands.sent == []
         assert dm.db.get_dm_by_id(1) is None
@@ -155,6 +156,7 @@ class TestKeyPrefix:
         result = dm.send_dm(key, TEXT)
 
         assert result['success'] is False
+        assert result['error_kind'] == 'not_found'
         assert result['error'].startswith('Contact not on device.')
         assert dm.mc.commands.sent == []
         assert dm._retry_tasks == {}
@@ -218,7 +220,7 @@ class TestErrorReply:
 
         result = dm.send_dm(PUB, TEXT)
 
-        assert result == {'success': False, 'error': expected}
+        assert result == {'success': False, 'error_kind': 'device', 'error': expected}
         assert dm.db.get_dm_by_id(1) is None
         assert dm._retry_tasks == {}
 
@@ -228,7 +230,7 @@ class TestErrorReply:
 
         result = dm.send_dm(PUB, TEXT)
 
-        assert result == {'success': False, 'timed_out': True,
+        assert result == {'success': False, 'timed_out': True, 'error_kind': 'timeout',
                           'error': 'Device error sending DM: device not responding (timeout)'}
         assert dm.db.get_dm_by_id(1) is None
 
@@ -282,3 +284,63 @@ class TestFindContact:
         assert main._execute_console_command(['change_flags', OTHER[:12]]).startswith('n2: flags 0')
         assert main._execute_console_command(['change_flags', 'nobody']) \
             == 'Error: Contact not found: nobody'
+
+
+class TestDmRouteStatus:
+    """POST /api/dm/messages: caller mistakes are 4xx, radio trouble stays 5xx.
+
+    The web UI (dm.js sendMessage) reads only success/error from the JSON
+    body, so the status code changes nothing it shows.
+    """
+
+    @pytest.fixture
+    def post(self, loop):
+        from flask import Flask
+        from app.routes import api as api_module
+
+        def post(dm, recipient, text=TEXT):
+            app = Flask(__name__)
+            app.register_blueprint(api_module.api_bp)
+            app.db = dm.db
+            app.device_manager = dm
+            with app.test_client() as client:
+                return client.post('/api/dm/messages',
+                                   json={'recipient': recipient, 'text': text})
+        return post
+
+    def test_sent(self, loop, post):
+        dm = make_manager(loop, PUB)
+        resp = post(dm, PUB[:12])
+        assert resp.status_code == 200
+        assert resp.get_json()['success'] is True
+
+    def test_unknown_contact_is_404(self, loop, post):
+        resp = post(make_manager(loop, PUB), 'a0' * 6)
+        assert resp.status_code == 404
+        assert resp.get_json()['error'].startswith('Contact not on device.')
+
+    def test_ambiguous_prefix_is_400(self, loop, post):
+        resp = post(make_manager(loop, PUB, TWIN), PUB[:12])
+        assert resp.status_code == 400
+        assert 'matches 2 contacts' in resp.get_json()['error']
+
+    def test_missing_fields_are_400(self, loop, post):
+        dm = make_manager(loop, PUB)
+        assert post(dm, '').status_code == 400
+        assert post(dm, PUB, text='').status_code == 400
+
+    def test_not_connected_is_503(self, loop, post):
+        dm = make_manager(loop, PUB)
+        dm._connected = False
+        resp = post(dm, PUB)
+        assert resp.status_code == 503
+        assert resp.get_json() == {'success': False, 'error': 'Device not connected'}
+
+    @pytest.mark.parametrize('payload', [{'reason': 'no_event_received'},
+                                         {'error_code': 3}])
+    def test_radio_failure_is_500(self, loop, post, payload):
+        dm = make_manager(loop, PUB)
+        dm.mc.commands.reply = Event(EventType.ERROR, payload)
+        resp = post(dm, PUB)
+        assert resp.status_code == 500
+        assert resp.get_json()['error'].startswith('Device error sending DM: ')

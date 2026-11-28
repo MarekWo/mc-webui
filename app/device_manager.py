@@ -2370,29 +2370,40 @@ class DeviceManager:
     def _resolve_dm_recipient(self, key: str):
         """Find the device contact for a full public key or a unique prefix.
 
-        Returns (contact, None) or (None, error).
+        Returns (contact, None) or (None, failure), failure being the
+        result dict send_dm() returns.
         """
         matches = self._match_contact_key(key)
         if len(matches) == 1:
             return matches[0], None
         if matches:
-            return None, self._ambiguous_prefix_error(key, len(matches))
+            return None, {'success': False, 'error_kind': 'ambiguous',
+                          'error': self._ambiguous_prefix_error(key, len(matches))}
         # Contact must exist on device to send DM
-        return None, (f'Contact not on device. '
-                      f'Re-add {(key or "").strip().lower()[:12]}... via Contacts page.')
+        return None, {'success': False, 'error_kind': 'not_found',
+                      'error': (f'Contact not on device. '
+                                f'Re-add {(key or "").strip().lower()[:12]}... '
+                                f'via Contacts page.')}
 
     def send_dm(self, recipient_pubkey: str, text: str) -> Dict:
-        """Send a direct message with background retry. Returns result dict."""
+        """Send a direct message with background retry. Returns result dict.
+
+        A failure carries error_kind, so a route can answer with the right
+        status without parsing the text: 'not_connected', 'not_found' and
+        'ambiguous' (the recipient), 'timeout' and 'device' (the radio's
+        reply), 'exception'.
+        """
         if not self.is_connected:
-            return {'success': False, 'error': 'Device not connected'}
+            return {'success': False, 'error_kind': 'not_connected',
+                    'error': 'Device not connected'}
 
         try:
             # Find contact in device's contact table. A key prefix must match
             # exactly one contact, and everything after this point (the stored
             # row, the ACK mapping, the retries) uses the contact's full key.
-            contact, error = self._resolve_dm_recipient(recipient_pubkey)
-            if error:
-                return {'success': False, 'error': error}
+            contact, failure = self._resolve_dm_recipient(recipient_pubkey)
+            if failure:
+                return failure
             recipient_pubkey = contact.get('public_key', '').lower()
 
             # Generate timestamp once — same for all retries (enables receiver dedup)
@@ -2411,9 +2422,9 @@ class DeviceManager:
                 logger.warning(f"Device error sending DM to {recipient_pubkey[:12]}: "
                                f"payload={event_data}, contact_type={type(contact).__name__}")
                 if _reply_was_lost(event):
-                    return {'success': False, 'timed_out': True,
+                    return {'success': False, 'timed_out': True, 'error_kind': 'timeout',
                             'error': 'Device error sending DM: device not responding (timeout)'}
-                return {'success': False,
+                return {'success': False, 'error_kind': 'device',
                         'error': f'Device error sending DM: {_event_error_text(event)}'}
 
             ack = _to_str(event_data.get('expected_ack'))
@@ -2452,7 +2463,7 @@ class DeviceManager:
 
         except Exception as e:
             logger.error(f"Failed to send DM: {e}")
-            return {'success': False, 'error': str(e)}
+            return {'success': False, 'error_kind': 'exception', 'error': str(e)}
 
     async def _change_path_async(self, contact, path_hex: str, hash_size: int = 1):
         """Change contact path on device with proper hash_size encoding."""
