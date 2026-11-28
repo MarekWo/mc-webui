@@ -75,6 +75,7 @@ NO_WEB = {
     'observer.py': ('app.routes', 'app.web', 'flask', 'flask_socketio'),
     'log_handler.py': ('app.routes', 'app.web', 'flask', 'flask_socketio'),
     'events/bus.py': ('app', 'flask', 'flask_socketio'),
+    'radio/commands.py': ('app', 'flask', 'flask_socketio', 'meshcore'),
 }
 
 

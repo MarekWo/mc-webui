@@ -28,6 +28,7 @@ from app.domain.packets import (
     decode_path_len,
     pack_path_len,
 )
+from app.radio.commands import _event_error_text, _event_failed, _reply_was_lost
 from app.redact import redact_command
 
 # Forced to DEBUG by app.main.configure_logging() at startup, not here at import.
@@ -41,41 +42,6 @@ def _to_str(val) -> str:
     if isinstance(val, bytes):
         return val.hex()
     return str(val)
-
-
-def _event_error_text(event) -> str:
-    """Why a meshcore command failed, from the ERROR event it came back with.
-
-    reader.py wraps a device ERROR frame as {error_code, code_string} (the
-    string only for codes it knows, nothing at all for a bare one-byte frame);
-    commands.py wraps client-side failures as {reason} or {error}.
-    """
-    payload = getattr(event, 'payload', None) or {}
-    err = payload.get('code_string') or payload.get('reason') or payload.get('error')
-    if not err and payload.get('error_code') is not None:
-        err = f"error_code={payload['error_code']}"
-    return err or 'unknown error'
-
-
-def _event_failed(event) -> bool:
-    """True when a command's reply is not a success.
-
-    meshcore does not raise on a failed command: it returns an Event of type
-    ERROR (a device ERR frame, or {'reason': 'no_event_received'} when the
-    reply never came). A caller that only catches exceptions therefore reads
-    every failure as success.
-    """
-    if event is None:
-        return True
-    return getattr(getattr(event, 'type', None), 'name', None) == 'ERROR'
-
-
-def _reply_was_lost(event) -> bool:
-    """True when the failure is a missing reply rather than a refusal."""
-    if event is None:
-        return True
-    payload = getattr(event, 'payload', None) or {}
-    return payload.get('reason') in ('no_event_received', 'timeout')
 
 
 # Contact flag bits (firmware ContactInfo.h). 0x10 is new in firmware 1.18: a
