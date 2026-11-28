@@ -10,7 +10,7 @@ nothing was stored and nothing retried. The prefix is now resolved to the
 full key before anything is sent, and an unknown or ambiguous prefix fails
 before anything goes on air.
 
-Every recipient path (web UI / API via app.meshcore.cli.send_dm, console
+Every recipient path (web UI / API via app.routes.api._send_dm, console
 `msg`) ends in DeviceManager.send_dm, so these tests cover them all.
 
 Run: python -m pytest tests/test_dm_send.py -v
@@ -169,21 +169,21 @@ class TestCallers:
     """The routes that take a recipient pass a prefix straight through."""
 
     def test_api_cli_wrapper_with_prefix(self, loop, monkeypatch):
-        from app.meshcore import cli
+        from app.routes import api
         dm = make_manager(loop, PUB)
-        monkeypatch.setattr(cli, '_get_dm', lambda: dm)
+        monkeypatch.setattr(api, '_get_dm', lambda: dm)
 
-        success, result = cli.send_dm(PUB[:12], TEXT)
+        success, result = api._send_dm(PUB[:12], TEXT)
 
         assert success is True, result
         assert dm.db.get_dm_by_id(result['id'])['contact_pubkey'] == PUB
 
     def test_api_cli_wrapper_with_name(self, loop, monkeypatch):
-        from app.meshcore import cli
+        from app.routes import api
         dm = make_manager(loop, PUB, OTHER)
-        monkeypatch.setattr(cli, '_get_dm', lambda: dm)
+        monkeypatch.setattr(api, '_get_dm', lambda: dm)
 
-        success, result = cli.send_dm('n1', TEXT)
+        success, result = api._send_dm('n1', TEXT)
 
         assert success is True, result
         assert dm.mc.commands.sent == [OTHER]

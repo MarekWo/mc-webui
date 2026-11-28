@@ -352,7 +352,8 @@ def _cleanup_job():
             get_cleanup_settings,
             _filter_contacts_by_criteria
         )
-        from app.meshcore import cli
+        from flask import current_app
+        dm = current_app.device_manager
 
         # Get cleanup settings
         settings = get_cleanup_settings()
@@ -363,7 +364,10 @@ def _cleanup_job():
 
         # Get contacts using the same method as preview-cleanup
         logger.info("Fetching contacts from device...")
-        success, contacts_detailed, error = cli.get_contacts_with_last_seen()
+        try:
+            success, contacts_detailed, error = True, dm.contacts.device_contacts(), ""
+        except Exception as e:
+            success, contacts_detailed, error = False, {}, str(e)
         logger.info(f"get_contacts_with_last_seen returned: success={success}, contacts_count={len(contacts_detailed)}, error={error}")
 
         if not success:
@@ -411,7 +415,7 @@ def _cleanup_job():
 
         logger.info(f"Found {len(matching_contacts)} contacts to clean up")
 
-        # Delete matching contacts using cli.delete_contact()
+        # Delete matching contacts one by one (ContactsService.delete_by_selector)
         # Add delay between deletions to avoid overwhelming the bridge on slower hardware
         import time
         DELETE_DELAY = 0.5  # seconds between deletions
@@ -431,7 +435,8 @@ def _cleanup_job():
             # Try deletion with retries
             for attempt in range(MAX_RETRIES + 1):
                 try:
-                    success, message = cli.delete_contact(selector)
+                    result = dm.contacts.delete_by_selector(selector)
+                    success, message = result['success'], result.get('message', result.get('error', ''))
                     if success:
                         deleted_count += 1
                         logger.debug(f"Deleted contact: {contact_name}")

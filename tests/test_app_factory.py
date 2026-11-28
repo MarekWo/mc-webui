@@ -59,7 +59,7 @@ class TestTestingMode:
         assert isinstance(app.device_manager, DeviceManager)
         assert app.device_manager.is_connected is False
         assert app.device_manager._thread is None
-        # cli._get_dm() falls back to these module globals outside a request
+        # the console router and background jobs read these module globals
         assert main.db is db
         assert main.device_manager is app.device_manager
         assert app.observer_manager.device_manager is app.device_manager

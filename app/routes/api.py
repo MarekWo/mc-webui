@@ -14,7 +14,7 @@ from io import BytesIO
 from pathlib import Path
 from flask import Blueprint, jsonify, request, send_file, current_app
 from app import i18n
-from app.meshcore import cli, parser
+from app.meshcore import parser
 from app.domain.regions import (
     PAYLOAD_TYPE_GRP_TXT,
     derive_scope_key_hex,
@@ -39,6 +39,7 @@ from app.contacts_cache import get_all_names, get_all_contacts
 from app.geo import sanitize_latlon, scrub_geo
 from app import demo_guard
 from app.redact import command_for_history, redact_command, redact_reply
+from app.services.channels import ChannelsService
 from app.services.regions import RegionExists, RegionNotFound, RegionsService
 
 logger = logging.getLogger(__name__)
@@ -59,6 +60,136 @@ def _get_dm():
     return getattr(current_app, 'device_manager', None)
 
 api_bp = Blueprint('api', __name__, url_prefix='/api')
+
+
+# -- 2.x call shapes (app/meshcore/cli.py until R9) ---------------------------
+# The routes below were written against (success, message) tuples and never
+# raising calls; these keep that, on top of the services.
+
+def _dm_or_raise():
+    dm = _get_dm()
+    if dm is None:
+        raise RuntimeError("DeviceManager not initialized")
+    return dm
+
+
+def _as_tuple(result):
+    return result['success'], result.get('message', result.get('error', ''))
+
+
+def _tuple_call(fn):
+    """(success, message) of a facade call returning a 2.x dict; exceptions too."""
+    try:
+        return _as_tuple(fn())
+    except Exception as e:
+        return False, str(e)
+
+
+def _channels_service():
+    return ChannelsService(_dm_or_raise(), _get_db)
+
+
+def _list_channels():
+    try:
+        return True, _channels_service().list()
+    except Exception as e:
+        logger.error(f"get_channels error: {e}")
+        return False, []
+
+
+def _device_contacts():
+    """(success, {public_key: contact}, error) of the contacts on the device."""
+    try:
+        return True, _dm_or_raise().contacts.device_contacts(), ""
+    except Exception as e:
+        return False, {}, str(e)
+
+
+def _delete_contact(selector):
+    return _tuple_call(lambda: _dm_or_raise().contacts.delete_by_selector(selector))
+
+
+def _manual_add_setting():
+    try:
+        return True, {'manual_add_contacts': _dm_or_raise().contacts.manual_add_setting()}
+    except Exception as e:
+        logger.error(f"Failed to read device settings: {e}")
+        return False, {'manual_add_contacts': False}
+
+
+def _set_manual_add(enabled):
+    return _tuple_call(lambda: _dm_or_raise().contacts.set_manual_add(enabled))
+
+
+def _advert():
+    return _tuple_call(lambda: _dm_or_raise().send_advert(flood=False))
+
+
+def _floodadv():
+    return _tuple_call(lambda: _dm_or_raise().send_advert(flood=True))
+
+
+
+def _send_or_error(fn, label):
+    try:
+        return fn()
+    except Exception as e:
+        logger.error(f"{label} error: {e}")
+        return {'success': False, 'error': str(e)}
+
+
+def _check_connection():
+    try:
+        return _dm_or_raise().is_connected
+    except Exception:
+        return False
+
+
+def _create_channel(name):
+    try:
+        success, message = _channels_service().create(name)
+        return success, message, None
+    except Exception as e:
+        return False, str(e), None
+
+
+def _dm_delivery(ack_codes):
+    try:
+        db = _dm_or_raise().db
+        return True, {code: db.get_ack_for_dm(code) for code in ack_codes}, ""
+    except Exception as e:
+        return False, {}, str(e)
+
+
+def _send_dm(recipient, text):
+    """(success, result dict) of a DM send to a name, key or key prefix."""
+    if not recipient or not recipient.strip():
+        return False, {'error_kind': 'invalid', 'error': "Recipient is required"}
+    if not text or not text.strip():
+        return False, {'error_kind': 'invalid', 'error': "Message text is required"}
+    try:
+        dm = _dm_or_raise()
+        pubkey = dm.contacts.resolve_recipient(recipient.strip())
+        result = dm.send_dm(pubkey, text.strip())
+        return result['success'], result
+    except Exception as e:
+        return False, {'error': str(e)}
+
+
+def _pending_contacts():
+    try:
+        return True, _dm_or_raise().get_pending_contacts(), ""
+    except Exception as e:
+        return False, [], str(e)
+
+
+def _contact_names():
+    try:
+        contacts = _dm_or_raise().db.get_contacts()
+        return True, [c['name'] for c in contacts if c.get('name')], ""
+    except Exception as e:
+        return False, [], str(e)
+
 
 
 @api_bp.before_request
@@ -165,7 +296,7 @@ def get_channels_cached(force_refresh=False):
 
     # Fetch fresh data
     logger.debug("Fetching fresh channels from meshcli")
-    success, channels = cli.get_channels()
+    success, channels = _list_channels()
 
     if success:
         _channels_cache = channels
@@ -207,7 +338,7 @@ def get_contacts_detailed_cached(force_refresh=False):
 
     # Fetch fresh data (this makes 4 USB calls!)
     logger.debug("Fetching fresh contacts from meshcli (4 USB calls)")
-    success, contacts, error = cli.get_contacts_with_last_seen()
+    success, contacts, error = _device_contacts()
 
     if success:
         _contacts_detailed_cache = contacts
@@ -881,7 +1012,7 @@ def resend_channel_message(msg_id):
     back" and "I want better coverage" scenarios.
     """
     try:
-        result = cli.resend_channel_message(msg_id)
+        result = _send_or_error(lambda: _dm_or_raise().resend_channel_message(msg_id), 'resend_channel_message')
         if result.get('success'):
             return jsonify(result), 200
         err = result.get('error', 'Resend failed')
@@ -941,7 +1072,8 @@ def send_message():
         channel_idx = data.get('channel_idx', 0)
 
         # Send message via meshcli
-        result = cli.send_message(text, reply_to=reply_to, channel_index=channel_idx)
+        result = _send_or_error(lambda: _dm_or_raise().send_channel_message(
+            channel_idx, f"@[{reply_to}] {text}" if reply_to else text), 'send_message')
 
         if result['success']:
             # v2: Echo tracking is handled automatically by DeviceManager events
@@ -977,7 +1109,7 @@ def get_status():
     """
     try:
         # Check if device is accessible
-        connected = cli.check_connection()
+        connected = _check_connection()
 
         # v2: Get message count from Database
         db = _get_db()
@@ -1049,7 +1181,7 @@ def get_contacts():
         JSON with list of contact names
     """
     try:
-        success, contacts, error = cli.get_contacts_list()
+        success, contacts, error = _contact_names()
 
         if success:
             return jsonify({
@@ -1290,7 +1422,7 @@ def preview_cleanup_contacts():
             }), 400
 
         # Get all contacts
-        success_detailed, contacts_detailed, error_detailed = cli.get_contacts_with_last_seen()
+        success_detailed, contacts_detailed, error_detailed = _device_contacts()
         if not success_detailed:
             return jsonify({
                 'success': False,
@@ -1392,7 +1524,7 @@ def cleanup_contacts():
             }), 400
 
         # Get all contacts
-        success_detailed, contacts_detailed, error_detailed = cli.get_contacts_with_last_seen()
+        success_detailed, contacts_detailed, error_detailed = _device_contacts()
         if not success_detailed:
             return jsonify({
                 'success': False,
@@ -1435,7 +1567,7 @@ def cleanup_contacts():
             contact_name = contact['name']
             # By public key: names are not unique, and deleting by name would
             # remove whichever contact the lookup happens to find first.
-            success, message = cli.delete_contact(contact['public_key'])
+            success, message = _delete_contact(contact['public_key'])
 
             if success:
                 deleted_count += 1
@@ -1672,11 +1804,11 @@ def reboot_device():
 # Registry of available special commands
 SPECIAL_COMMANDS = {
     'advert': {
-        'function': cli.advert,
+        'function': _advert,
         'description': 'Send single advertisement (recommended)',
     },
     'floodadv': {
-        'function': cli.floodadv,
+        'function': _floodadv,
         'description': 'Flood advertisement (use sparingly!)',
     },
 }
@@ -1768,7 +1900,7 @@ def sync_messages():
         JSON with sync result
     """
     try:
-        success, message = cli.recv_messages()
+        success, message = True, "Messages are received automatically via events"
 
         if success:
             return jsonify({
@@ -1963,7 +2095,7 @@ def create_channel():
                             'already_existed': True,
                         }), 200
 
-            success, message, key = cli.add_channel(name)
+            success, message, key = _create_channel(name)
 
             if success:
                 invalidate_channels_cache()  # Clear cache to force refresh
@@ -2085,7 +2217,7 @@ def join_channel():
                         'error': 'No free channel slots available (max 40 channels)'
                     }), 400
 
-            success, message = cli.set_channel(index, name, key)
+            success, message = _tuple_call(lambda: _channels_service().join(index, name, key))
 
             if success:
                 invalidate_channels_cache()  # Clear cache to force refresh
@@ -2147,7 +2279,7 @@ def delete_channel(index):
     try:
         # The device goes first: the history is deleted only once the channel
         # is really gone, so a failed removal loses nothing.
-        success, message = cli.remove_channel(index)
+        success, message = _tuple_call(lambda: _channels_service().remove(index))
 
         if success:
             db = _get_db()
@@ -2194,7 +2326,7 @@ def get_channel_qr(index):
         import qrcode
 
         # Get channel info
-        success, channels = cli.get_channels()
+        success, channels = _list_channels()
         if not success:
             return jsonify({
                 'success': False,
@@ -2705,7 +2837,7 @@ def get_dm_messages():
                      if msg.get('direction') == 'outgoing' and msg.get('expected_ack')]
         if ack_codes:
             try:
-                success_ack, acks, _ = cli.check_dm_delivery(ack_codes)
+                success_ack, acks, _ = _dm_delivery(ack_codes)
                 if success_ack:
                     for msg in messages:
                         ack_code = msg.get('expected_ack')
@@ -2793,7 +2925,7 @@ def send_dm_message():
             }), 400
 
         # Send via CLI
-        success, result = cli.send_dm(recipient, text)
+        success, result = _send_dm(recipient, text)
 
         if success:
             return jsonify({
@@ -3511,7 +3643,7 @@ def delete_contact_api():
                 'error': 'selector must be a non-empty string'
             }), 400
 
-        success, message = cli.delete_contact(selector)
+        success, message = _delete_contact(selector)
 
         if success:
             # Invalidate contacts cache after deletion
@@ -3553,7 +3685,8 @@ def delete_cached_contact_api():
                 'error': 'public_key must be a non-empty string'
             }), 400
 
-        success, message = cli.delete_cached_contact(public_key)
+        success, message = ((False, "Public key is required") if not public_key or not public_key.strip()
+                            else _tuple_call(lambda: _dm_or_raise().delete_cached_contact(public_key.strip())))
 
         if success:
             return jsonify({'success': True, 'message': message}), 200
@@ -4153,7 +4286,7 @@ def get_pending_contacts_api():
                     'pending': []
                 }), 400
 
-        success, pending, error = cli.get_pending_contacts()
+        success, pending, error = _pending_contacts()
 
         if success:
             # Filter out ignored/blocked contacts from pending list
@@ -4233,7 +4366,7 @@ def approve_pending_contact_api():
                 'error': 'public_key must be a non-empty string'
             }), 400
 
-        success, message = cli.approve_pending_contact(public_key)
+        success, message = _tuple_call(lambda: _dm_or_raise().approve_contact(public_key))
 
         if success:
             # Invalidate contacts cache after adding new contact
@@ -4307,7 +4440,7 @@ def get_device_settings_api():
         }
     """
     try:
-        success, settings = cli.get_device_settings()
+        success, settings = _manual_add_setting()
 
         if success:
             return jsonify({
@@ -4368,7 +4501,7 @@ def update_device_settings_api():
                 'error': 'manual_add_contacts must be a boolean'
             }), 400
 
-        success, message = cli.set_manual_add_contacts(manual_add_contacts)
+        success, message = _set_manual_add(manual_add_contacts)
 
         if success:
             return jsonify({
@@ -4405,7 +4538,7 @@ def get_contacts_settings_api():
         }
     """
     try:
-        success, dev_settings = cli.get_device_settings()
+        success, dev_settings = _manual_add_setting()
         manual = bool(dev_settings.get('manual_add_contacts', False)) if success else False
 
         db = _get_db()
@@ -4445,7 +4578,7 @@ def update_contacts_settings_api():
             val = data['manual_add_contacts']
             if not isinstance(val, bool):
                 return jsonify({'success': False, 'error': 'manual_add_contacts must be a boolean'}), 400
-            success, message = cli.set_manual_add_contacts(val)
+            success, message = _set_manual_add(val)
             if not success:
                 return jsonify({'success': False, 'error': message}), 500
 

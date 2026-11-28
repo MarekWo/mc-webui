@@ -699,19 +699,19 @@ class TestContactSync:
         assert db.get_contacts() == []
         assert device.mc.ensure_contacts_calls == []
 
-    def test_cli_listing_syncs_only_when_dirty(self, device_app, device, db):
-        from app.meshcore import cli
+    def test_device_listing_syncs_only_when_dirty(self, device_app, device, db):
+        from app.routes import api
         from tests.fakes import contact
         device.mc.add(contact(KOSU))
         device.mc.contacts_dirty = False
         with device_app.app_context():
-            ok, listed, _ = cli.get_contacts_with_last_seen()
+            ok, listed, _ = api._device_contacts()
         assert ok and set(listed) == {KOSU}
         assert db.get_contacts() == [] and device.mc.ensure_contacts_calls == []
 
         device.mc.contacts_dirty = True
         with device_app.app_context():
-            cli.get_contacts_with_last_seen()
+            api._device_contacts()
         assert device.mc.ensure_contacts_calls == [{'follow': True}]
         assert db.get_contact(KOSU)['source'] == 'device'
 
