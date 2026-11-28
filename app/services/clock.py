@@ -9,7 +9,7 @@ import logging
 import time
 from typing import Dict
 
-from app.radio.commands import RadioError, _event_failed
+from app.radio.commands import RadioError, _event_failed, check
 from app.services.base import RadioService
 
 logger = logging.getLogger(__name__)
@@ -101,11 +101,11 @@ class ClockService(RadioService):
     def get(self) -> Dict:
         """The device's CURRENT_TIME payload ({'time': epoch})."""
         self._require_connected()
-        event = self._run('get_clock', lambda: self.mc.commands.get_time(), 5)
+        event = check(self._run('get_clock', lambda: self.mc.commands.get_time(), 5))
         if event and hasattr(event, 'payload'):
             return event.payload
         raise RadioError('No time response')
 
     def set(self, epoch: int) -> None:
         self._require_connected()
-        self._run('set_clock', lambda: self.mc.commands.set_time(epoch), 5)
+        check(self._run('set_clock', lambda: self.mc.commands.set_time(epoch), 5))

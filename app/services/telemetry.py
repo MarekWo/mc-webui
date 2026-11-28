@@ -7,7 +7,7 @@ repeaters is the repeater service's (R8); this is the console's
 import logging
 from typing import Any, Dict
 
-from app.radio.commands import RadioError, RadioTimeout
+from app.radio.commands import RadioError, RadioTimeout, check
 from app.services.base import RadioService
 
 logger = logging.getLogger(__name__)
@@ -21,7 +21,7 @@ class TelemetryService(RadioService):
     def self_telemetry(self) -> Dict:
         """The companion's own TELEMETRY_RESPONSE payload ({'lpp': [...]} etc.)."""
         self._require_connected()
-        event = self._run('get_self_telemetry', lambda: self.mc.commands.get_self_telemetry(), 5)
+        event = check(self._run('get_self_telemetry', lambda: self.mc.commands.get_self_telemetry(), 5))
         if event and hasattr(event, 'payload'):
             return event.payload
         raise RadioError('No telemetry response')

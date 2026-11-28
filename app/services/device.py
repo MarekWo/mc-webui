@@ -12,7 +12,7 @@ They keep the 2.x result dicts; /api/v1 gets typed setters (R16).
 import logging
 from typing import Dict, Optional
 
-from app.radio.commands import RadioError, _event_error_text, _event_failed
+from app.radio.commands import RadioError, _event_error_text, _event_failed, check
 from app.redact import redact_command
 from app.services.base import RadioService, NOT_CONNECTED
 
@@ -74,7 +74,7 @@ class DeviceService(RadioService):
     def query(self) -> Dict:
         """DEVICE_INFO (firmware version, hardware)."""
         self._require_connected()
-        event = self._run('query_device', lambda: self.mc.commands.send_device_query(), 5)
+        event = check(self._run('query_device', lambda: self.mc.commands.send_device_query(), 5))
         if event and hasattr(event, 'payload'):
             return event.payload
         raise RadioError('No device query response')
@@ -207,7 +207,7 @@ class DeviceService(RadioService):
                 stats = self.stats()
                 return {'success': True, 'data': stats}
             elif param == 'custom':
-                event = self._radio.execute(self.mc.commands.get_custom_vars(), timeout=5)
+                event = check(self._radio.execute(self.mc.commands.get_custom_vars(), timeout=5))
                 if event and hasattr(event, 'payload'):
                     return {'success': True, 'data': event.payload}
                 return {'success': False, 'error': 'No custom vars response'}
@@ -229,8 +229,11 @@ class DeviceService(RadioService):
         """Set a device parameter."""
         if not self._radio.is_connected:
             return {'success': False, 'error': NOT_CONNECTED}
-        execute = self._radio.execute
         commands = self.mc.commands
+
+        def execute(command, timeout):
+            # An ERROR reply is a failure, not a success (R7)
+            return check(self._radio.execute(command, timeout=timeout))
         # Invalidate cached self_info so next get_param reads fresh data
         self.self_info = None
         try:

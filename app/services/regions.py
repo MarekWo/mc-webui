@@ -43,7 +43,7 @@ class RegionsService(RadioService):
     def set_flood_scope(self, scope: str) -> None:
         """Console `scope <name>`: the library's name-based scope command."""
         self._require_connected()
-        self._run('set_flood_scope', lambda: self.mc.commands.set_flood_scope(scope), 5)
+        check(self._run('set_flood_scope', lambda: self.mc.commands.set_flood_scope(scope), 5))
 
     def set_flood_scope_key(self, key_hex: Optional[str]) -> None:
         """Set the volatile per-send flood scope by raw 16-byte key (CMD 54).

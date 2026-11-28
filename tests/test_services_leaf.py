@@ -166,3 +166,38 @@ class TestTelemetry:
         device.commands.reply('get_self_telemetry',
                               Event(EventType.TELEMETRY_RESPONSE, {'lpp': self.LPP}))
         assert device.dm.get_self_telemetry() == {'success': True, 'data': {'lpp': self.LPP}}
+
+
+class TestErrorRepliesAreFailures:
+    """R7: these used to report success on an ERROR reply (lost or refused)."""
+
+    @pytest.mark.parametrize('reply, text', [(LOST, 'no_event_received'),
+                                             (REFUSED, 'ERR_CODE_NOT_FOUND')],
+                             ids=['lost', 'refused'])
+    @pytest.mark.parametrize('call, command', [
+        (lambda dm: dm.get_clock(), 'get_time'),
+        (lambda dm: dm.set_clock(1234), 'set_time'),
+        (lambda dm: dm.query_device(), 'send_device_query'),
+        (lambda dm: dm.get_self_telemetry(), 'get_self_telemetry'),
+        (lambda dm: dm.set_flood_scope('#waw'), 'set_flood_scope'),
+        (lambda dm: dm.set_param('tx', '10'), 'set_tx_power'),
+        (lambda dm: dm.set_param('coords', '52.1,21.0'), 'set_coords'),
+        (lambda dm: dm.set_param('radio', '869.5,62.5,8,8'), 'set_radio'),
+        (lambda dm: dm.set_param('path_hash_mode', '1'), 'set_path_hash_mode'),
+        (lambda dm: dm.set_param('some.var', 'x'), 'set_custom_var'),
+        (lambda dm: dm.get_param('custom'), 'get_custom_vars'),
+    ], ids=['get_clock', 'set_clock', 'query', 'self_telemetry', 'scope', 'tx', 'coords',
+            'radio', 'path_hash_mode', 'custom_var', 'get_custom'])
+    def test_error_reply(self, device, call, command, reply, text):
+        device.commands.reply(command, reply)
+        assert call(device.dm) == {'success': False, 'error': text}
+
+    def test_refused_path_hash_mode_keeps_the_cached_mode(self, device):
+        device.commands.reply('set_path_hash_mode', REFUSED)
+        device.dm.set_param('path_hash_mode', '2')
+        assert device.dm._path_hash_mode == 0
+
+    def test_reboot_still_succeeds_without_a_reply(self, device):
+        # the firmware drops the link instead of answering
+        device.commands.reply('reboot', LOST)
+        assert device.dm.reboot_device() == {'success': True, 'message': 'Device rebooting...'}
