@@ -317,8 +317,15 @@ function openPasswordModal(mode, pubkey, errorHint = '') {
         title.textContent = `${t('repeaters.password.login_title')} — ${name}`;
         // errorHint comes from the backend and stays English; only the advice around it
         // is translated.
+        // A repeater with a saved password: the failure is most likely a
+        // connection problem (a wrong stored password and an unreachable
+        // repeater look identical), so the retry does not ask for it again.
+        // Leaving the field empty makes the server log in with the saved one.
+        const retryHint = r.password_set
+            ? tHtml('repeaters.password.retry_saved_hint')
+            : tHtml('repeaters.password.retry_hint');
         info.innerHTML = errorHint
-            ? `<span class="text-danger">${esc(errorHint)}</span><br>${tHtml('repeaters.password.retry_hint')}`
+            ? `<span class="text-danger">${esc(errorHint)}</span><br>${retryHint}`
             : tHtml('repeaters.password.login_info');
         submitBtn.textContent = t('repeaters.password.login_btn');
         saveWrap.style.display = '';
@@ -326,23 +333,9 @@ function openPasswordModal(mode, pubkey, errorHint = '') {
     }
     input.value = '';
     input.type = 'password';
-
-    // Login retry for a repeater with a saved password: the failure is most
-    // likely a connection problem (a wrong stored password and an unreachable
-    // repeater look identical), so prefill the saved password rather than make
-    // the user retype a correct one.
-    if (mode === 'login' && r.password_set) {
-        fetch(`/api/repeaters/${encodeURIComponent(pubkey)}/password`)
-            .then(resp => resp.json())
-            .then(data => {
-                if (data && data.success && data.password
-                        && _passwordCtx && _passwordCtx.mode === 'login'
-                        && _passwordCtx.pubkey === pubkey) {
-                    input.value = data.password;
-                }
-            })
-            .catch(() => {});
-    }
+    input.placeholder = (mode === 'login' && r.password_set)
+        ? t('repeaters.password.saved_ph')
+        : t('repeaters.password.input_ph');
 
     _passwordModal.show();
     setTimeout(() => input.focus(), 300);
@@ -355,7 +348,11 @@ async function submitPasswordModal() {
     const saveCheck = document.getElementById('savePasswordCheck');
     const password = input.value;
 
-    if (!password) {
+    // An empty field is a valid answer only when logging in to a repeater
+    // that has a saved password: the server then uses that one.
+    const r = findRepeater(pubkey);
+    const useSaved = mode === 'login' && !password && r && r.password_set;
+    if (!password && !useSaved) {
         showNotification(t('repeaters.toast.password_empty'), 'warning');
         return;
     }

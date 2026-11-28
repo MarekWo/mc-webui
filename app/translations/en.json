@@ -835,6 +835,8 @@
   "repeaters.password.login_title": "Log in",
   "repeaters.password.remember": "Remember password (stored in the app database)",
   "repeaters.password.retry_hint": "Check the password and try again.",
+  "repeaters.password.retry_saved_hint": "Leave the field empty to try again with the saved password, or type a different one.",
+  "repeaters.password.saved_ph": "Leave empty to use the saved password",
   "repeaters.password.set_info": "The password is stored in the app database and used to log in to this repeater without asking again.",
   "repeaters.password.set_title": "Set password",
   "repeaters.password.toggle_title": "Show/hide password",
@@ -1505,6 +1507,7 @@
   "update.toast.check_error": "Network error checking for updates",
   "update.toast.check_failed": "Failed to check for updates",
   "update.toast.latest": "You are running the latest version",
+  "update.updater_outdated": "The update service on this host is out of date and answers anyone on your network. Run its installer again to refresh it (README, Remote updates from web GUI).",
   "update.updating": "Updating...",
   "update.waiting": "Update started. Waiting for server to restart...",
   "update.whats_new": "What's new?"

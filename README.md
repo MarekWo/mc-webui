@@ -449,11 +449,22 @@ sudo ~/mc-webui/scripts/updater/install.sh --uninstall
 curl -fsSL https://raw.githubusercontent.com/MarekWo/mc-webui/main/scripts/updater/install.sh | sudo bash -s -- --uninstall
 ```
 
-**Security note:** The webhook listens on port 5050 on all interfaces — the
-Docker container reaches it over the Docker bridge, which rules out binding to
-localhost only — and it has no authentication. Anyone who can reach port 5050
-can trigger a rebuild. Install it only on a trusted network, or block the port
-at your firewall.
+**Security note:** The webhook listens on port 5050 on all interfaces, because
+the Docker container reaches it over the Docker bridge. It answers only
+requests that come from the host itself or from a container on one of the
+host's Docker networks; anything else, including other machines on your LAN, is
+refused and logged with its address (`journalctl -u mc-webui-updater`). It has
+no password, so other containers on the same host can still trigger an update.
+This closes port 5050 only: mc-webui itself has no login, so anyone who can
+open the web interface can still press **Update now** there.
+If your container sits on a network the service does not recognise (the log
+line names the refused address), add it with `Environment=UPDATER_ALLOW_NETS=<cidr>`
+in `/etc/systemd/system/mc-webui-updater.service` and restart the service.
+
+**Refreshing the service itself:** a git checkout restarts the service on its
+own when an update brings a newer `updater.py`. A Docker Hub installation does
+not: run the installer line above again. The update window tells you when that
+is needed.
 
 ---
 

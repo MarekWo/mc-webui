@@ -5646,6 +5646,12 @@ async function checkForAppUpdates() {
                 // Check if remote update is available
                 const updaterStatus = await fetch('/api/updater/status').then(r => r.json()).catch(() => ({ available: false }));
 
+                // A Docker Hub install refreshes its update service only when
+                // the installer is run again; a git checkout restarts it on
+                // its own (scripts/update.sh), so only the first is told.
+                updaterNeedsReinstall = !!(updaterStatus.available
+                    && updaterStatus.updater_outdated && updaterStatus.mode === 'image');
+
                 const updateLinkContainer = document.getElementById('updateLinkContainer');
                 const newVersion = `${data.latest_date}+${data.latest_commit}`;
                 const githubUrl = data.github_url;
@@ -5695,6 +5701,9 @@ async function checkForAppUpdates() {
 
 // Store update info for modal
 let pendingUpdateVersion = null;
+// True when the host's update service predates its access checks and has to
+// be refreshed by hand (set by the update check, shown in the modal)
+let updaterNeedsReinstall = false;
 
 /**
  * Open update modal and prepare for remote update
@@ -5722,6 +5731,9 @@ function openUpdateModal(newVersion, githubUrl) {
         if (link) link.href = githubUrl;
         whatsNewEl.classList.remove('d-none');
     }
+
+    const outdatedEl = document.getElementById('updateUpdaterOutdated');
+    if (outdatedEl) outdatedEl.classList.toggle('d-none', !updaterNeedsReinstall);
 
     // Hide spinner, show message
     document.querySelector('#updateStatus .spinner-border').classList.add('d-none');

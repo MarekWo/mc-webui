@@ -4,6 +4,7 @@ SQLite database for mc-webui v2.
 Synchronous wrapper with WAL mode. Thread-safe via connection-per-call pattern.
 """
 
+import json
 import sqlite3
 import shutil
 import logging
@@ -311,6 +312,15 @@ class Database:
         with self._connect() as conn:
             conn.execute("DELETE FROM ignored_contacts WHERE public_key = ?", (pk,))
             conn.execute("DELETE FROM blocked_contacts WHERE public_key = ?", (pk,))
+            # The delete below nulls contact_pubkey on this contact's DMs
+            # (ON DELETE SET NULL). Outgoing rows carry nothing else that says
+            # who they were sent to, so leave the key on them for
+            # relink_orphaned_dms() to find if the contact comes back.
+            conn.execute(
+                """UPDATE direct_messages SET raw_json = ?
+                   WHERE contact_pubkey = ? AND raw_json IS NULL""",
+                (json.dumps({'orphaned_from': pk}), pk)
+            )
             cursor = conn.execute("DELETE FROM contacts WHERE public_key = ?", (pk,))
             return cursor.rowcount > 0
 
@@ -1154,7 +1164,13 @@ class Database:
 
         When a contact is deleted, ON DELETE SET NULL nullifies contact_pubkey.
         When the contact is re-added, re-link those orphaned DMs.
-        Matches by pubkey prefix in raw_json (incoming) or contact name (outgoing).
+        Matches by pubkey prefix in raw_json (the received event of an incoming
+        DM, or the marker hard_delete_contact() leaves on an outgoing one) or
+        by contact name in raw_json.
+
+        A row with no raw_json cannot be attributed to anyone and stays
+        orphaned. Such rows used to be handed to whichever contact was added
+        next, which filed one contact's sent messages under another.
         """
         public_key = public_key.lower()
         prefix = public_key[:12]
@@ -1163,15 +1179,14 @@ class Database:
                 cursor = conn.execute(
                     """UPDATE direct_messages SET contact_pubkey = ?
                        WHERE contact_pubkey IS NULL
-                       AND (raw_json LIKE ? OR raw_json LIKE ?
-                            OR raw_json IS NULL)""",
+                       AND (raw_json LIKE ? OR raw_json LIKE ?)""",
                     (public_key, f'%{prefix}%', f'%"name": "{name}"%')
                 )
             else:
                 cursor = conn.execute(
                     """UPDATE direct_messages SET contact_pubkey = ?
                        WHERE contact_pubkey IS NULL
-                       AND (raw_json LIKE ? OR raw_json IS NULL)""",
+                       AND raw_json LIKE ?""",
                     (public_key, f'%{prefix}%')
                 )
             if cursor.rowcount > 0:

@@ -19,6 +19,7 @@ from typing import Optional, Any, Dict, List, Tuple
 from urllib.parse import urlparse, parse_qs
 
 from app.meshcore.regions import PAYLOAD_TYPE_GRP_TXT, calc_transport_code
+from app.redact import redact_command
 
 from Crypto.Cipher import AES
 
@@ -195,6 +196,27 @@ def _event_error_text(event) -> str:
     return err or 'unknown error'
 
 
+def _event_failed(event) -> bool:
+    """True when a command's reply is not a success.
+
+    meshcore does not raise on a failed command: it returns an Event of type
+    ERROR (a device ERR frame, or {'reason': 'no_event_received'} when the
+    reply never came). A caller that only catches exceptions therefore reads
+    every failure as success.
+    """
+    if event is None:
+        return True
+    return getattr(getattr(event, 'type', None), 'name', None) == 'ERROR'
+
+
+def _reply_was_lost(event) -> bool:
+    """True when the failure is a missing reply rather than a refusal."""
+    if event is None:
+        return True
+    payload = getattr(event, 'payload', None) or {}
+    return payload.get('reason') in ('no_event_received', 'timeout')
+
+
 # Contact flag bits (firmware ContactInfo.h). 0x10 is new in firmware 1.18: a
 # contact holding it may run ANY companion CLI command on our node over the
 # mesh (reboot, radio settings, `get wifi.pwd`), and the app never sees them.
@@ -317,6 +339,9 @@ class DeviceManager:
         self.socketio = socketio
         self.observer = observer    # ObserverManager (packet capture -> MQTT)
         self.diagnostics = diagnostics  # DiagnosticsManager (support capture; usually idle)
+        # callable(public_key), run at connect before anything is written to
+        # the database. main.py uses it to pick the file that belongs to this radio.
+        self.on_device_identity = None
         self.mc = None              # meshcore.MeshCore instance
         self._loop = None           # asyncio event loop (in background thread)
         self._thread = None         # background thread
@@ -489,6 +514,26 @@ class DeviceManager:
         except Exception as e:
             logger.debug(f"BLE force-disconnect check skipped: {e}")
 
+    def _store_device_identity(self):
+        """Record the connected radio in the database that belongs to it.
+
+        on_device_identity runs first and may point self.db at another file:
+        the database opened at startup is simply the newest one on disk, which
+        after a radio swap is the previous radio's. Writing this radio's key
+        into it first would erase the only evidence of whose history it holds.
+        """
+        public_key = self._self_info.get('public_key', '')
+        if self.on_device_identity and public_key:
+            try:
+                self.on_device_identity(public_key)
+            except Exception as e:
+                logger.error(f"Database selection for {public_key[:8]} failed: {e}")
+        self.db.set_device_info(
+            public_key=public_key,
+            name=self._device_name,
+            self_info=json.dumps(self._self_info, default=str)
+        )
+
     async def _connect(self):
         """Connect to device via BLE, TCP, or serial and subscribe to events."""
         from meshcore import MeshCore
@@ -534,14 +579,13 @@ class DeviceManager:
             # as it sees the connection. Also keeps the navbar/templates right
             # when connecting took longer than the startup wait timeout.
             self._set_device_name(self._self_info.get('name', self.config.MC_DEVICE_NAME))
-            self._connected = True
 
-            # Store device info in database
-            self.db.set_device_info(
-                public_key=self._self_info.get('public_key', ''),
-                name=self._device_name,
-                self_info=json.dumps(self._self_info, default=str)
-            )
+            # Store device info in database. Also before _connected: this may
+            # switch or rename the database file, and both the startup thread
+            # and request threads start using the database once they see the
+            # connection.
+            self._store_device_identity()
+            self._connected = True
 
             # Fetch device_info for max_channels and FIRMWARE_VER_CODE.
             # fw_ver_code gates feature support: CMD_SEND_RAW_PACKET needs ≥13
@@ -644,53 +688,58 @@ class DeviceManager:
         # "secret" on an empty slot is not reliable — some firmwares send all
         # zeros, others send SHA256("")[:16] — so we anchor on name presence.
         EMPTY_SECRET = '0' * 32
-        consecutive_empty = 0
+        # Removing a channel empties its slot in place, so configured channels
+        # can sit behind any number of empty slots: every slot is read. Only a
+        # run of failed reads (lost replies, a dead link) ends the scan early.
+        consecutive_errors = 0
         valid_channel_indices = set()
+        empty_indices = set()   # slots the device itself reported as empty
         try:
             for idx in range(self._max_channels):
                 try:
                     event = await self.mc.commands.get_channel(idx)
                 except Exception:
-                    consecutive_empty += 1
-                    if consecutive_empty >= 3:
-                        break  # likely past last configured channel
+                    event = None
+                if _event_failed(event):
+                    consecutive_errors += 1
+                    if consecutive_errors >= 3:
+                        logger.warning(
+                            f"Channel scan stopped at slot {idx} after 3 failed reads")
+                        break
                     continue
-                if event:
-                    data = getattr(event, 'payload', None) or {}
-                    secret = data.get('channel_secret', data.get('secret', b''))
-                    if isinstance(secret, bytes):
-                        secret = secret.hex()
-                    name = data.get('channel_name', data.get('name', ''))
-                    if isinstance(name, str):
-                        name = name.strip('\x00').strip()
-                    secret_valid = (
-                        isinstance(secret, str)
-                        and len(secret) == 32
-                        and secret != EMPTY_SECRET
-                    )
-                    if name and secret_valid:
-                        self._channel_secrets[idx] = secret
-                        # Persist to DB so API endpoints can read without device calls
-                        self.db.upsert_channel(idx, name, secret)
-                        valid_channel_indices.add(idx)
-                        consecutive_empty = 0
-                    elif name:
-                        # Channel exists but has no secret (e.g. Public)
-                        self.db.upsert_channel(idx, name, None)
-                        valid_channel_indices.add(idx)
-                        consecutive_empty = 0
-                    else:
-                        consecutive_empty += 1
-                else:
-                    consecutive_empty += 1
-                if consecutive_empty >= 3:
-                    break  # stop after 3 consecutive empty channels
+                consecutive_errors = 0
 
-            # Remove stale channels from DB that no longer exist on the device
+                data = getattr(event, 'payload', None) or {}
+                secret = data.get('channel_secret', data.get('secret', b''))
+                if isinstance(secret, bytes):
+                    secret = secret.hex()
+                name = data.get('channel_name', data.get('name', ''))
+                if isinstance(name, str):
+                    name = name.strip('\x00').strip()
+                secret_valid = (
+                    isinstance(secret, str)
+                    and len(secret) == 32
+                    and secret != EMPTY_SECRET
+                )
+                if name and secret_valid:
+                    self._channel_secrets[idx] = secret
+                    # Persist to DB so API endpoints can read without device calls
+                    self.db.upsert_channel(idx, name, secret)
+                    valid_channel_indices.add(idx)
+                elif name:
+                    # Channel exists but has no secret (e.g. Public)
+                    self.db.upsert_channel(idx, name, None)
+                    valid_channel_indices.add(idx)
+                else:
+                    empty_indices.add(idx)
+
+            # Remove stale channels from DB that no longer exist on the device.
+            # Only slots the device answered as empty: a slot that was not
+            # read, or whose read failed, says nothing about the channel.
             if valid_channel_indices:
                 db_channels = self.db.get_channels()
                 for ch in db_channels:
-                    if ch['idx'] not in valid_channel_indices:
+                    if ch['idx'] in empty_indices:
                         self.db.delete_channel(ch['idx'])
                         logger.debug(f"Removed stale channel {ch['idx']} ({ch['name']}) from DB")
 
@@ -2101,6 +2150,14 @@ class DeviceManager:
                 # waits for this lock, so it cannot change before it is read.
                 sender = self.device_name
 
+            # An ERROR reply means the firmware did not take the message (or
+            # never answered). Storing it would show a send that did not happen.
+            if _event_failed(event):
+                reason = _event_error_text(event) if event is not None else 'no reply'
+                logger.error(f"send_chan_msg on channel {channel_idx} failed: {reason}")
+                return {'success': False,
+                        'error': f'Device did not accept the message: {reason}'}
+
             # Store the sent message in database
             ts = int(time.time())
             msg_id = self.db.insert_channel_message(
@@ -3032,7 +3089,11 @@ class DeviceManager:
 
         try:
             # Set channel with empty name removes it
-            self.execute(self.mc.commands.set_channel(idx, '', None))
+            event = self.execute(self.mc.commands.set_channel(idx, '', None))
+            if _event_failed(event):
+                reason = _event_error_text(event) if event is not None else 'no reply'
+                logger.error(f"Device did not remove channel {idx}: {reason}")
+                return {'success': False, 'error': f'Device did not remove the channel: {reason}'}
             self.db.delete_channel(idx)
             self._channel_secrets.pop(idx, None)
             return {'success': True, 'message': f'Channel {idx} removed'}
@@ -3280,9 +3341,10 @@ class DeviceManager:
 
         try:
             event = self.execute(self.mc.commands.get_bat(), timeout=5)
-            if event and hasattr(event, 'data'):
+            payload = getattr(event, 'payload', None)
+            if not _event_failed(event) and payload:
                 self._consecutive_stats_failures = 0
-                return getattr(event, 'payload', {})
+                return payload
         except Exception as e:
             self._consecutive_stats_failures += 1
             logger.error(f"Failed to get battery: {e}")
@@ -4010,7 +4072,7 @@ class DeviceManager:
         try:
             event = self.execute(self.mc.commands.run_cli_command(command), timeout=20)
         except Exception as e:
-            logger.error(f"device CLI '{command}' failed: {e}")
+            logger.error(f"device CLI '{redact_command(command)}' failed: {e}")
             return {'success': False, 'error': str(e)}
         if event is None or getattr(event, 'type', None) == EventType.ERROR:
             return {'success': False, 'error': _event_error_text(event)}
@@ -4048,7 +4110,23 @@ class DeviceManager:
                 key_bytes = bytes.fromhex(key_hex)
                 if len(key_bytes) != 16:
                     return {'success': False, 'error': 'Scope key must be 16 bytes (32 hex chars)'}
-            self.execute(self.mc.commands.set_flood_scope(key_bytes), timeout=5)
+            event = self.execute(self.mc.commands.set_flood_scope(key_bytes), timeout=5)
+            if _event_failed(event):
+                if _reply_was_lost(event):
+                    # Same condition as the FuturesTimeoutError below, reported
+                    # by meshcore as an event instead of an exception.
+                    logger.error("set_flood_scope_key got no reply — device connection likely degraded")
+                    return {'success': False, 'error': 'Device not responding (timeout)',
+                            'timed_out': True}
+                if not key_hex:
+                    # Firmware without scope support refuses the command. There
+                    # is then no scope to clear, which is all that was asked.
+                    logger.debug(f"set_flood_scope_key: clear refused ({_event_error_text(event)}), "
+                                 "treating as no scope set")
+                    return {'success': True}
+                logger.error(f"set_flood_scope_key refused: {_event_error_text(event)}")
+                return {'success': False,
+                        'error': f'Device refused the region scope: {_event_error_text(event)}'}
             return {'success': True}
         except FuturesTimeoutError:
             logger.error("set_flood_scope_key timed out — device connection likely degraded")
@@ -4232,13 +4310,22 @@ class DeviceManager:
                 self.execute(self.mc.commands.set_coords(lat, lon), timeout=5)
                 return {'success': True, 'message': f'Coords set to: {lat}, {lon}'}
             elif param == 'lat':
+                # The firmware takes both coordinates at once, so the other
+                # one is read back first. Without it there is nothing safe to
+                # send: 0 would move the node, not keep it where it is.
                 info = self.get_device_info()
-                lon = info.get('adv_lon', 0)
+                if info.get('adv_lon') is None:
+                    return {'success': False,
+                            'error': 'Could not read the current longitude from the device'}
+                lon = info['adv_lon']
                 self.execute(self.mc.commands.set_coords(float(value), lon), timeout=5)
                 return {'success': True, 'message': f'Lat set to: {value}'}
             elif param == 'lon':
                 info = self.get_device_info()
-                lat = info.get('adv_lat', 0)
+                if info.get('adv_lat') is None:
+                    return {'success': False,
+                            'error': 'Could not read the current latitude from the device'}
+                lat = info['adv_lat']
                 self.execute(self.mc.commands.set_coords(lat, float(value)), timeout=5)
                 return {'success': True, 'message': f'Lon set to: {value}'}
             elif param == 'radio':

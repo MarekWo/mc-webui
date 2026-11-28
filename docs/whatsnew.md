@@ -10,6 +10,47 @@ For deep technical notes, see [architecture.md](architecture.md). For the full g
 
 ## Unreleased
 
+### Fixes
+
+- **A channel message the radio did not take is no longer shown as sent.** When the radio refused a message, or never answered, the message was still stored and displayed as sent. The same happened one step earlier with the region: if the radio did not confirm the region for the channel, the message went out anyway, under whatever region the previous message had used. Both cases now end with an error and nothing is stored, so the conversation shows what actually left the radio.
+
+- **Channels no longer disappear after a restart when earlier channels were removed.** Removing a channel leaves its slot on the radio empty. With three or more empty slots in a row, the app stopped reading the channel list there on the next connection and then forgot every channel further down, even though the radio still had them. It now reads every slot, and forgets a channel only when the radio itself reports that slot as empty.
+
+- **A channel's history is deleted only when the channel really is removed.** Removing a channel deleted its messages first and asked the radio second, so a removal the radio did not carry out, or never answered, still cost the whole history. A direct request to remove the Public channel wiped its history and then failed, because that channel cannot be removed. The radio is now asked first, the history goes only after it confirms, and the Public channel is refused before anything is touched.
+
+- **Sent direct messages no longer move to another contact.** When a contact was deleted from the cache, the direct messages you had sent it were left without an owner, and the next contact you added, whoever it was, received all of them in its conversation. Sent messages now return only to the contact they were sent to, if it is added again. Messages that lost their owner before this fix cannot be attributed to anyone and stay hidden rather than appear under the wrong name.
+
+- **A different radio no longer takes over the previous radio's history.** Each radio has its own database file. When you connected a radio the installation had not seen before, the app renamed the previous radio's file to the new radio's name, so the new radio started with the old one's messages, contacts and settings mixed into its own. A radio that is new to the installation now starts with an empty database, and the previous radio's file is left untouched for when that radio returns. The log says which file was set aside and which one was started.
+
+- **Power off works for repeaters (My Repeaters → Actions).** The confirmation asks you to type the repeater's name, and the server then compared what you typed with a name it never had, so every attempt ended with *Type the repeater name to confirm this action*. It now compares with the name shown on the page.
+
+- **A repeater's neighbour list can no longer be cleared by accident.** A removal request that named no neighbour, such as an empty or malformed one, was passed on to the repeater, which reads it as "remove them all". Clearing the whole list now has to be asked for explicitly, which is what **Remove all** does; anything else without a neighbour is refused.
+
+- **Changing only the latitude or only the longitude no longer zeroes the other one.** A settings request that carried one coordinate set the missing one to 0, moving the radio's advertised position to the equator or the prime meridian. The other coordinate is now kept as it is on the radio. The console's `set lat` and `set lon` are safer in the same way: if the current position cannot be read back from the radio, they report it instead of sending 0.
+
+- **Contact cleanup removes exactly the contacts it listed.** Cleanup deleted each matched contact by its name. With two contacts sharing a name, the wrong one could be removed, for example a companion instead of the repeater the filter had selected. Contacts are now deleted by their key.
+
+- **Passwords typed into the console are no longer written to the log or the command history.** A line such as `login <name> <password>`, `set pin <pin>` or `cmd <name> password <new>` was logged whole, which put the password into the log viewer, `docker logs` and any diagnostics capture, and it was saved in the console's command history and transcript. The log and the transcript now show `***` in its place, and the history keeps the command without the password, so recalling it asks you to type the password again. History and transcript files written by earlier versions are cleaned the first time they are read.
+
+- **A saved repeater password can no longer be read back from the server.** To spare you retyping after a failed login, the login prompt under **My Repeaters** used to fetch the saved admin password and fill it in, which meant anyone who could reach the interface could ask the server for it too. The server no longer hands it out. After a failed login to a repeater with a saved password, leave the field empty and press **Log in** to try again with the saved one, or type a different password. One thing is lost with this: the eye button can no longer reveal a password you saved earlier.
+
+- **Demo mode no longer hands channel keys to visitors or lets them use your repeater logins.** On an instance running with `MC_DEMO=true`, a visitor who had not unlocked it could still read every channel's shared key, from the channel list and from the channel's QR code, and could query any repeater you were logged in to (status, telemetry, settings, regions, neighbours, clock), each request going out over the radio under your login. While locked, the channel list now comes without keys, and the QR code and those repeater requests are refused. Nothing changes once the instance is unlocked, or on installations that do not use demo mode.
+
+- **The update service's own port no longer takes orders from your whole network.** The optional update service (the one behind **Update now**, port 5050 on the host) started an update, as root, for anyone who could reach that port, and a web page open in a browser on the same network could trigger it too. The port now answers only the host itself and the containers running on it, ignores requests that come from a web page, and writes every refused request to its log with the address it came from (`journalctl -u mc-webui-updater`). The **Update now** button in the web interface works as before, for anyone who can open the interface.
+
+- **The console shows the battery again.** `bat` always answered *Battery info unavailable* and `status` showed no voltage, because the radio's reply was read the wrong way. Both now show what the radio reports.
+
+### Deploy notes
+
+- The update service keeps running its old code until it is restarted, so the protection above is not active the moment this version is installed.
+  - **Installed from source (git checkout):** restart it once after updating:
+    ```bash
+    sudo systemctl restart mc-webui-updater
+    ```
+    From the next update on, the update script does this by itself whenever the service is older than the checkout.
+  - **Installed from Docker Hub:** run the installer line from the README (*Remote updates from web GUI*) again. Until you do, the update window shows a reminder.
+- If **Update now** stops working after the service was refreshed, look at `journalctl -u mc-webui-updater`: a refused request is logged with its address, and a container on a network the service does not recognise can be allowed with `UPDATER_ALLOW_NETS` (see the README).
+
 ---
 
 ## 2.19.0 — 2026-10-31

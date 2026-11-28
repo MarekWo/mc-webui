@@ -31,6 +31,7 @@ from app.archiver import manager as archive_manager
 from app.contacts_cache import get_all_names, get_all_contacts
 from app.geo import sanitize_latlon, scrub_geo
 from app import demo_guard
+from app.redact import command_for_history, redact_command, redact_reply
 
 logger = logging.getLogger(__name__)
 
@@ -1458,7 +1459,9 @@ def cleanup_contacts():
 
         for contact in filtered_contacts:
             contact_name = contact['name']
-            success, message = cli.delete_contact(contact_name)
+            # By public key: names are not unique, and deleting by name would
+            # remove whichever contact the lookup happens to find first.
+            success, message = cli.delete_contact(contact['public_key'])
 
             if success:
                 deleted_count += 1
@@ -1578,12 +1581,21 @@ def update_device_config():
                 errors.append(f"name: {result.get('error')}")
 
         # Coordinates
-        if 'lat' in data or 'lon' in data:
-            lat = float(data.get('lat', 0))
-            lon = float(data.get('lon', 0))
+        # Coordinates. A request carrying only one of them changes only that
+        # one: set_param('lat'/'lon') keeps the device's other coordinate,
+        # where filling in 0 would silently move the node to the equator or
+        # the prime meridian.
+        if 'lat' in data and 'lon' in data:
+            lat = float(data['lat'])
+            lon = float(data['lon'])
             result = dm.set_param('coords', f"{lat},{lon}")
             if not result.get('success'):
                 errors.append(f"coords: {result.get('error')}")
+        elif 'lat' in data or 'lon' in data:
+            axis = 'lat' if 'lat' in data else 'lon'
+            result = dm.set_param(axis, str(float(data[axis])))
+            if not result.get('success'):
+                errors.append(f"{axis}: {result.get('error')}")
 
         # Advert location policy
         if 'advert_loc_policy' in data:
@@ -1898,6 +1910,10 @@ def get_channels():
         success, channels = get_channels_cached()
 
         if success:
+            # Demo mode: a visitor needs the list to chat, not the shared keys.
+            # A new list, because `channels` is the cache every caller shares.
+            if not demo_guard.is_unlocked(request):
+                channels = [{**ch, 'key': ''} for ch in channels]
             return jsonify({
                 'success': True,
                 'channels': channels,
@@ -2147,20 +2163,26 @@ def delete_channel(index):
     Returns:
         JSON with result
     """
-    try:
-        # First, delete all messages for this channel
-        db = _get_db()
-        if db:
-            db.delete_channel_messages(index)
-        else:
-            messages_deleted = parser.delete_channel_messages(index)
-            if not messages_deleted:
-                logger.warning(f"Failed to delete messages for channel {index}, continuing with channel removal")
+    # The Public channel cannot be removed. Refused before anything is touched.
+    if index == 0:
+        return jsonify({
+            'success': False,
+            'error': 'Cannot remove Public channel (channel 0)'
+        }), 400
 
-        # Then remove the channel itself
+    try:
+        # The device goes first: the history is deleted only once the channel
+        # is really gone, so a failed removal loses nothing.
         success, message = cli.remove_channel(index)
 
         if success:
+            db = _get_db()
+            if db:
+                db.delete_channel_messages(index)
+            else:
+                messages_deleted = parser.delete_channel_messages(index)
+                if not messages_deleted:
+                    logger.warning(f"Failed to delete messages for channel {index}")
             invalidate_channels_cache()  # Clear cache to force refresh
             return jsonify({
                 'success': True,
@@ -5560,6 +5582,10 @@ UPDATER_URLS = [
 ]
 
 
+# Must match REQUEST_HEADER in scripts/updater/updater.py
+UPDATER_HEADERS = {'X-MC-Updater': '1'}
+
+
 def get_updater_url():
     """Find working updater webhook URL."""
     for url in UPDATER_URLS:
@@ -5626,6 +5652,9 @@ def updater_status():
             'update_in_progress': data.get('update_in_progress', False),
             'mcwebui_dir': data.get('mcwebui_dir', ''),
             'mode': data.get('mode', 'unknown'),
+            # An updater that reports no version predates the access checks
+            # (it answers anyone on the network). The update dialog says so.
+            'updater_outdated': data.get('updater_version') is None,
             'last_update_result': last_result,
             'last_update_time': data.get('last_update_time')
         }), 200
@@ -5665,8 +5694,9 @@ def updater_trigger():
                 'error': 'Update webhook not available. Install it first.'
             }), 503
 
-        # Trigger update
-        response = requests.post(f"{url}/update", timeout=10)
+        # Trigger update. The header is what the updater asks for to tell
+        # this server from a web page: a browser cannot send it cross-origin.
+        response = requests.post(f"{url}/update", headers=UPDATER_HEADERS, timeout=10)
         data = response.json()
 
         if response.status_code == 200 and data.get('success'):
@@ -6042,13 +6072,26 @@ def _get_console_history_path():
 
 
 def _load_console_history():
-    """Load console history from file"""
+    """Load console history from file.
+
+    Entries are passed through command_for_history() on the way in, so a file
+    written before passwords were kept out of it is cleaned the first time it
+    is read.
+    """
     history_path = _get_console_history_path()
     try:
         if history_path.exists():
             with open(history_path, 'r', encoding='utf-8') as f:
                 data = json.load(f)
-                return data.get('commands', [])
+            commands = data.get('commands', [])
+            cleaned = []
+            for command in commands:
+                command = command_for_history(command)
+                if command and command not in cleaned:
+                    cleaned.append(command)
+            if cleaned != commands:
+                _save_console_history(cleaned)
+            return cleaned
     except Exception as e:
         logger.error(f"Error loading console history: {e}")
     return []
@@ -6102,6 +6145,10 @@ def add_console_history():
                 'success': False,
                 'error': 'Empty command'
             }), 400
+
+        # Stored without its password: the file is plain JSON, and the
+        # history is handed to every page that opens the console.
+        command = command_for_history(command)
 
         # Load existing history
         commands = _load_console_history()
@@ -6203,13 +6250,30 @@ def _get_console_output_path():
     return Path(config.MC_CONFIG_DIR) / CONSOLE_OUTPUT_FILE
 
 
+def _redact_console_entry(entry):
+    """A transcript entry with its password masked: the one typed in a
+    command, or the one the firmware repeats in its reply to `password`."""
+    if not isinstance(entry, dict):
+        return entry
+    clean = redact_command if entry.get('type') == 'command' else redact_reply
+    text = clean(entry.get('text'))
+    if text != entry.get('text'):
+        return {**entry, 'text': text}
+    return entry
+
+
 def _load_console_output():
     path = _get_console_output_path()
     try:
         if path.exists():
             with open(path, 'r', encoding='utf-8') as f:
                 data = json.load(f)
-                return data.get('entries', [])
+            entries = data.get('entries', [])
+            # Cleans a transcript written before commands were redacted
+            cleaned = [_redact_console_entry(e) for e in entries]
+            if cleaned != entries:
+                _save_console_output(cleaned)
+            return cleaned
     except Exception as e:
         logger.error(f"Error loading console output history: {e}")
     return []
@@ -6250,11 +6314,11 @@ def add_console_output():
             return jsonify({'success': False, 'error': 'Empty text'}), 400
 
         entries = _load_console_output()
-        entries.append({
+        entries.append(_redact_console_entry({
             'ts': datetime.now().isoformat(timespec='seconds'),
             'type': entry_type,
             'text': text,
-        })
+        }))
         if len(entries) > CONSOLE_OUTPUT_MAX_ENTRIES:
             entries = entries[-CONSOLE_OUTPUT_MAX_ENTRIES:]
 
@@ -7283,9 +7347,17 @@ def repeater_action(public_key):
     if not spec:
         return jsonify({'success': False, 'error': f'Unknown action: {action}'}), 400
     if spec.get('confirm_name'):
+        # The name the page shows, and so the one the user was asked to type:
+        # the repeater's contact record on the device. The `repeaters` table
+        # has no name column.
+        expected = ''
         db = _get_db()
         row = db.get_repeater(pk) if db else None
-        expected = ((row or {}).get('name') or '').strip()
+        if row:
+            success, contacts_detailed, _error = get_contacts_detailed_cached()
+            device_by_key = ({k.lower(): v for k, v in contacts_detailed.items()}
+                             if success and contacts_detailed else {})
+            expected = (_merged_repeater_entry(row, device_by_key)['name'] or '').strip()
         supplied = (data.get('confirm_name') or '').strip()
         if not expected or supplied.casefold() != expected.casefold():
             return jsonify({'success': False,
@@ -7386,7 +7458,11 @@ _NEIGHBOUR_PREFIX_RE = re.compile(r'^[0-9a-fA-F]*$')
 def repeater_neighbours_remove(public_key):
     """Drop one neighbour (by pubkey prefix) or the whole list from a repeater.
 
-    Body: {'prefix': '<hex>'} — an empty or absent prefix clears every entry.
+    Body: {'prefix': '<hex>'} drops the matching entries; {'all': true} clears
+    the whole list. An empty prefix is what the firmware takes as "match
+    everything", so it is never sent on its own: a request with no prefix and
+    no explicit `all` (an empty body, a client bug) is refused rather than
+    read as "remove all".
     The firmware derives the byte count as len(hex) // 2, so an odd number of
     hex digits would silently drop half a byte and match a wider set than the
     caller asked for; we reject it instead.
@@ -7401,7 +7477,16 @@ def repeater_neighbours_remove(public_key):
     if auth_error:
         return auth_error
     data = request.get_json(silent=True) or {}
-    prefix = (data.get('prefix') or '').strip()
+    prefix = data.get('prefix') or ''
+    if not isinstance(prefix, str):
+        return jsonify({'success': False, 'error': 'Invalid pubkey prefix'}), 400
+    prefix = prefix.strip()
+    remove_all = data.get('all') is True
+    if remove_all and prefix:
+        return jsonify({'success': False,
+                        'error': 'Send either a pubkey prefix or all, not both'}), 400
+    if not remove_all and not prefix:
+        return jsonify({'success': False, 'error': 'Pubkey prefix is required'}), 400
     if not _NEIGHBOUR_PREFIX_RE.match(prefix) or len(prefix) > 64:
         return jsonify({'success': False, 'error': 'Invalid pubkey prefix'}), 400
     if len(prefix) % 2:
@@ -7415,7 +7500,7 @@ def repeater_neighbours_remove(public_key):
         reply = (result.get('reply') or '').strip()
         return jsonify({'success': True, 'reply': reply,
                         'ok': reply.lower().startswith('ok'),
-                        'removed_all': not prefix,
+                        'removed_all': remove_all,
                         'elapsed_ms': result.get('elapsed_ms')}), 200
     except Exception as e:
         logger.error(f"Error removing repeater neighbour: {e}")
@@ -7505,26 +7590,9 @@ def delete_my_repeater(public_key):
         return jsonify({'success': False, 'error': str(e)}), 500
 
 
-@api_bp.route('/repeaters/<public_key>/password', methods=['GET'])
-def get_my_repeater_password(public_key):
-    """Return the saved password for a repeater (empty string when none).
-
-    Used to prefill the login-retry prompt: a wrong stored password and an
-    unreachable repeater are indistinguishable, so on a failed auto-login we
-    hand the (correct) saved password back to the same trusted local UI rather
-    than force the user to retype it. Passwords are already stored so the app
-    can log in on the user's behalf, so this stays within the local-app scope.
-    """
-    db = _get_db()
-    if not db:
-        return jsonify({'success': False, 'error': 'Database not available'}), 503
-    pk = _normalize_repeater_key(public_key)
-    if not pk:
-        return jsonify({'success': False, 'error': 'Invalid public_key'}), 400
-    row = db.get_repeater(pk)
-    if not row:
-        return jsonify({'success': False, 'error': 'Repeater not in list'}), 404
-    return jsonify({'success': True, 'password': row.get('password') or ''}), 200
+# There is deliberately no route that returns a saved repeater password. The
+# login route below falls back to it server-side, which is all the UI needs:
+# a retry after a failed login posts an empty body.
 
 
 @api_bp.route('/repeaters/<public_key>/login', methods=['POST'])

@@ -95,6 +95,59 @@ if command -v curl &> /dev/null; then
     fi
 fi
 
+# Step 6: Restart the update webhook when it is older than the checkout
+#
+# The webhook (scripts/updater/updater.py) runs as a systemd service straight
+# from this checkout. git pull replaces the file, but the service keeps running
+# the code it started with, so a fix to the webhook would never take effect.
+# The running version (from /health) is compared with the one in the file.
+restart_stale_updater() {
+    local service="mc-webui-updater"
+    local file="$MCWEBUI_DIR/scripts/updater/updater.py"
+    local want have
+
+    [ -f "$file" ] || return 0
+    command -v systemctl > /dev/null 2>&1 || return 0
+    systemctl is-active --quiet "$service" 2> /dev/null || return 0
+    # Only a service that runs this very file. A standalone install under
+    # /opt/mc-webui-updater is refreshed by its installer, not from here.
+    systemctl cat "$service" 2> /dev/null | grep -qF "$file" || return 0
+
+    want="$(grep -m1 -E '^UPDATER_VERSION *= *[0-9]+' "$file" | grep -oE '[0-9]+' | head -n1)"
+    [ -n "$want" ] || return 0
+    have="$(python3 -c "
+import json, urllib.request
+try:
+    print(json.load(urllib.request.urlopen('http://127.0.0.1:5050/health', timeout=3)).get('updater_version') or '')
+except Exception:
+    print('unreachable')
+" 2> /dev/null)"
+    # No answer says nothing about the version; leave the service alone.
+    [ "$have" != "unreachable" ] || return 0
+    [ "$want" != "$have" ] || return 0
+
+    info "Update webhook is out of date (running: ${have:-1}, installed: $want) - restarting it..."
+    if [ "$EUID" -eq 0 ]; then
+        # Delayed and detached: when the webhook itself started this script, a
+        # plain restart would kill the script along with it, and the web UI
+        # still has to read this run's result from the old process.
+        if systemd-run --quiet --on-active=45 systemctl restart "$service" 2> /dev/null; then
+            success "Update webhook will restart in 45 seconds"
+        else
+            warn "Could not schedule the restart. Run: sudo systemctl restart $service"
+        fi
+    elif sudo -n true 2> /dev/null; then
+        if sudo -n systemctl restart "$service"; then
+            success "Update webhook restarted"
+        else
+            warn "Restart failed. Run: sudo systemctl restart $service"
+        fi
+    else
+        warn "Restart it to finish the update: sudo systemctl restart $service"
+    fi
+}
+restart_stale_updater || true
+
 echo ""
 if [ "$CHANGED" == "true" ]; then
     echo -e "${GREEN}Update complete!${NC}"

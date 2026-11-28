@@ -19,6 +19,7 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 from app import i18n
 from app.config import config, runtime_config
 from app import demo_guard
+from app.redact import redact_command, install_library_log_filter
 from app.database import Database
 from app.device_manager import (
     CONTACT_FLAG_BITS, CONTACT_FLAG_REMOTE_CLI, DeviceManager, describe_contact_flags,
@@ -37,6 +38,8 @@ logging.basicConfig(
     level=getattr(logging, config.MC_LOG_LEVEL, logging.INFO),
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
 )
+# The meshcore library logs PINs and remote commands in clear at DEBUG
+install_library_log_filter()
 
 logger = logging.getLogger(__name__)
 
@@ -193,6 +196,22 @@ def _migrate_db_to_pubkey(db, public_key: str):
         logger.info(f"Switched to existing database: {target.name}")
         return
 
+    # The file opened at startup is the newest one on disk. If it already
+    # belongs to a different radio, renaming it would hand that radio's whole
+    # history to this one. Leave it where it is and start a new file.
+    stored_key = _read_pubkey_from_db(current)
+    if stored_key and stored_key.lower() != public_key.lower():
+        logger.warning(
+            f"Database {current.name} belongs to another radio "
+            f"({stored_key[:8].lower()}...); the connected radio is "
+            f"{public_key[:8].lower()}.... Leaving {current.name} untouched and "
+            f"starting a new database: {target.name}"
+        )
+        db.db_path = target
+        db._init_db()
+        db.seed_default_analyzers()
+        return
+
     # Checkpoint WAL to merge pending writes before rename
     try:
         with db._connect() as conn:
@@ -342,6 +361,10 @@ def create_app():
     diagnostics.device_manager = device_manager
     observer_manager.start_advert_scheduler()
 
+    # Pick the database file that belongs to the connected radio before the
+    # connect sequence writes anything (device row, channels) into it.
+    device_manager.on_device_identity = lambda public_key: _migrate_db_to_pubkey(db, public_key)
+
     # Start device connection in background (non-blocking)
     device_manager.start()
 
@@ -355,19 +378,24 @@ def create_app():
                 runtime_config.set_device_name(dev_name, "device")
                 logger.info(f"Device name resolved: {dev_name}")
 
-                # Ensure device info is stored in current DB
                 pubkey = ''
                 if device_manager.self_info:
                     pubkey = device_manager.self_info.get('public_key', '')
+
+                # Rename DB to pubkey-based name (e.g. mc-webui.db -> mc_9cebbd27.db).
+                # DeviceManager already did this at connect; repeated here in case
+                # that attempt failed. It must come before the device row is
+                # written: the check for a swapped radio reads that row.
+                if pubkey:
+                    _migrate_db_to_pubkey(db, pubkey)
+
+                # Ensure device info is stored in current DB
+                if device_manager.self_info:
                     db.set_device_info(
                         public_key=pubkey,
                         name=dev_name,
                         self_info=json.dumps(device_manager.self_info, default=str)
                     )
-
-                # Rename DB to pubkey-based name (e.g. mc-webui.db -> mc_9cebbd27.db)
-                if pubkey:
-                    _migrate_db_to_pubkey(db, pubkey)
 
                 # Auto-migrate v1 data if .msgs file exists and DB is empty
                 try:
@@ -454,7 +482,7 @@ def handle_send_command(data):
     # rather than through the /api blueprint — so the HTTP guard never sees it.
     # Read-only commands still run, so the console remains worth demonstrating.
     if demo_guard.console_command_is_blocked(command) and not demo_guard.is_unlocked(flask_request):
-        logger.info(f"Demo mode: refused console command: {command}")
+        logger.info(f"Demo mode: refused console command: {redact_command(command)}")
         emit('command_response', {
             'success': False,
             'command': command,
@@ -465,7 +493,9 @@ def handle_send_command(data):
         })
         return
 
-    logger.info(f"Console command received: {command}")
+    # Redacted: `login <name> <password>` and friends would otherwise put the
+    # password in the log ring, the /logs stream and any diagnostics capture.
+    logger.info(f"Console command received: {redact_command(command)}")
 
     def execute_and_respond():
         try:
@@ -656,7 +686,9 @@ def _execute_console_command(args: list) -> str:
         info = device_manager.get_device_info()
         name = info.get('name', info.get('adv_name', 'Unknown')) if info else 'Unknown'
         bat = device_manager.get_battery()
-        bat_str = f"{bat.get('voltage', '?')}V" if bat and isinstance(bat, dict) else str(bat) if bat else 'N/A'
+        # get_bat reports the battery as 'level' in millivolts
+        level = bat.get('level') if isinstance(bat, dict) else None
+        bat_str = f"{level / 1000:.2f}V" if isinstance(level, (int, float)) else 'N/A'
         contacts_count = len(device_manager.db.get_contacts()) if device_manager.db else 0
         return (
             f"Device Status:\n"

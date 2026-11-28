@@ -12,10 +12,22 @@ Two kinds of installation are supported, told apart at request time:
 
 Security:
 - Listens on all interfaces: the mc-webui container reaches this over the
-  Docker bridge, so binding to loopback would put it out of reach
-- Token authentication is available via UPDATER_TOKEN but off by default,
-  and the web UI does not send one - anyone who can reach port 5050 can
-  trigger an update, so keep the port off untrusted networks
+  Docker bridge, so binding to loopback would put it out of reach. Binding
+  to the bridge address would not help either - Linux accepts a packet for
+  that address on any interface
+- Instead every request is checked by where it comes from: this host itself,
+  or a container on one of its Docker bridge networks. Anything else (the
+  LAN, the internet) is refused and logged with its address. Unusual setups
+  can add networks with UPDATER_ALLOW_NETS (comma-separated CIDRs)
+- This protects port 5050 only. The mc-webui server itself has no login, so
+  whoever can reach its port can still press "Update now" there
+- POST /update also needs the X-MC-Updater header, which the mc-webui server
+  sends, and is refused when it carries an Origin header. A web page cannot
+  send that header to another origin, so a page open in a browser on this
+  host cannot start an update behind the user's back. No CORS headers are
+  sent for the same reason: nothing in a browser talks to this port
+- Token authentication via UPDATER_TOKEN still works on top of this but is
+  off by default, and the web UI does not send one
 
 Endpoints:
 - GET  /health  - Check if webhook is running
@@ -24,8 +36,10 @@ Endpoints:
 """
 
 import os
+import re
 import sys
 import json
+import ipaddress
 import subprocess
 import threading
 import time
@@ -40,6 +54,28 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 SOURCE_UPDATE_SCRIPT = os.path.join(MCWEBUI_DIR, 'scripts', 'update.sh')
 IMAGE_UPDATE_SCRIPT = os.path.join(SCRIPT_DIR, 'update-image.sh')
 AUTH_TOKEN = os.environ.get('UPDATER_TOKEN', '')  # Optional token
+
+# Reported by /health. Bump it when the behaviour of this file changes in a
+# way the server or update.sh needs to know about: the web UI uses its absence
+# to spot an updater that predates the access checks, and update.sh compares
+# it with the file on disk to see whether the running service is stale.
+UPDATER_VERSION = 2
+
+# Header the mc-webui server sends with POST /update. Its value is not a
+# secret; what matters is that a browser cannot attach a custom header to a
+# cross-origin request without asking first, and that question (the CORS
+# preflight) is never answered here.
+REQUEST_HEADER = 'X-MC-Updater'
+
+# Interfaces whose networks hold containers: the default Docker bridge, the
+# per-project bridges (br-<12 hex digits>), and the Podman equivalents. The
+# pattern is deliberately narrow: an ordinary LAN bridge is often called
+# br-lan or br0, and matching it would let the whole LAN in.
+CONTAINER_BRIDGE_RE = re.compile(r'^(docker\d+|br-[0-9a-f]{12}|podman\d+|cni-podman\d+)$')
+
+# Used only when the interfaces cannot be read: the range Docker allocates
+# its bridge networks from by default.
+FALLBACK_NETS = ('172.16.0.0/12',)
 
 # Global state
 update_in_progress = False
@@ -67,6 +103,119 @@ def detect_mode():
     return 'unknown'
 
 
+# ================================================================
+# Who may talk to this service
+# ================================================================
+
+def parse_interfaces(ip_json):
+    """Split `ip -j -4 addr` output into (own addresses, container networks).
+
+    own addresses: every IPv4 address of this host - a connection from one of
+    them was made on this machine.
+    container networks: the subnets of the bridge interfaces.
+    """
+    own, nets = set(), []
+    for iface in json.loads(ip_json or '[]'):
+        name = iface.get('ifname', '')
+        for info in iface.get('addr_info', []):
+            if info.get('family') != 'inet' or not info.get('local'):
+                continue
+            try:
+                own.add(ipaddress.ip_address(info['local']))
+                if CONTAINER_BRIDGE_RE.match(name):
+                    nets.append(ipaddress.ip_network(
+                        f"{info['local']}/{info.get('prefixlen', 32)}", strict=False))
+            except ValueError:
+                continue
+    return own, nets
+
+
+def parse_extra_nets(raw):
+    """Parse UPDATER_ALLOW_NETS, skipping (and reporting) bad entries."""
+    nets = []
+    for chunk in (raw or '').split(','):
+        chunk = chunk.strip()
+        if not chunk:
+            continue
+        try:
+            nets.append(ipaddress.ip_network(chunk, strict=False))
+        except ValueError:
+            print(f"[ACCESS] UPDATER_ALLOW_NETS: ignoring unparseable entry {chunk!r}")
+    return nets
+
+
+def source_is_allowed(address, own, nets):
+    """True when `address` is this host or sits in an allowed network."""
+    try:
+        ip = ipaddress.ip_address((address or '').split('%')[0])
+    except ValueError:
+        return False
+    if getattr(ip, 'ipv4_mapped', None):
+        ip = ip.ipv4_mapped
+    return ip.is_loopback or ip in own or any(ip in net for net in nets)
+
+
+class AccessList:
+    """The addresses allowed in, re-read from the interfaces when needed.
+
+    A compose project started after this service gets a bridge that did not
+    exist at startup, so an address that is refused triggers one fresh read
+    (at most every REFRESH_SECONDS) before the refusal stands.
+    """
+
+    REFRESH_SECONDS = 5
+
+    def __init__(self):
+        self.own = set()
+        self.nets = []
+        self.extra = parse_extra_nets(os.environ.get('UPDATER_ALLOW_NETS', ''))
+        self._read_at = 0.0
+        self._lock = threading.Lock()
+
+    def read_interfaces(self):
+        """Return `ip -j -4 addr` output, or None when it cannot be had."""
+        try:
+            return subprocess.run(
+                ['ip', '-j', '-4', 'addr'], capture_output=True, text=True, timeout=5,
+                check=True
+            ).stdout
+        except Exception as e:
+            print(f"[ACCESS] Could not read network interfaces: {e}")
+            return None
+
+    def refresh(self):
+        with self._lock:
+            self._read_at = time.time()
+            raw = self.read_interfaces()
+            if raw is None:
+                # Not knowing the bridges must not lock the web UI out of
+                # updating; fall back to the default Docker address pool.
+                self.own = set()
+                self.nets = [ipaddress.ip_network(n) for n in FALLBACK_NETS]
+                return
+            try:
+                self.own, self.nets = parse_interfaces(raw)
+            except Exception as e:
+                print(f"[ACCESS] Could not parse network interfaces: {e}")
+
+    def allows(self, address):
+        if not self._read_at:
+            self.refresh()
+        if source_is_allowed(address, self.own, self.nets + self.extra):
+            return True
+        if time.time() - self._read_at >= self.REFRESH_SECONDS:
+            self.refresh()
+            return source_is_allowed(address, self.own, self.nets + self.extra)
+        return False
+
+    def describe(self):
+        nets = ', '.join(str(n) for n in self.nets + self.extra) or '(none)'
+        return f"this host, and containers in {nets}"
+
+
+access_list = AccessList()
+
+
 def resolve_update_script():
     """Return (mode, script_path); script_path is None when there is none."""
     mode = detect_mode()
@@ -88,9 +237,43 @@ class UpdateHandler(BaseHTTPRequestHandler):
         """Send JSON response."""
         self.send_response(status)
         self.send_header('Content-Type', 'application/json')
-        self.send_header('Access-Control-Allow-Origin', '*')
         self.end_headers()
         self.wfile.write(json.dumps(data).encode())
+
+    def check_source(self):
+        """Refuse (and log) a request that does not come from this host or
+        one of its containers. Returns True when the request may go on."""
+        address = self.client_address[0]
+        if access_list.allows(address):
+            return True
+        # One clear line: this is what someone reads in journalctl when the
+        # Update button stops working after a network change.
+        print(f"[ACCESS] Refused {self.command} {self.path} from {address}: "
+              f"not this host or one of its Docker networks. Allowed: "
+              f"{access_list.describe()}. Add a network with "
+              f"UPDATER_ALLOW_NETS=<cidr> in the service file if this address "
+              f"is your mc-webui container.")
+        self.send_json({'error': 'Forbidden'}, 403)
+        return False
+
+    def check_request_header(self):
+        """Refuse (and log) an update request a browser could have forged."""
+        address = self.client_address[0]
+        if self.headers.get('Origin'):
+            print(f"[ACCESS] Refused {self.command} {self.path} from {address}: "
+                  f"sent by a web page (Origin: {self.headers.get('Origin')})")
+            self.send_json({'error': 'Forbidden'}, 403)
+            return False
+        if not self.headers.get(REQUEST_HEADER):
+            print(f"[ACCESS] Refused {self.command} {self.path} from {address}: "
+                  f"missing {REQUEST_HEADER} header. An mc-webui older than this "
+                  f"updater does not send it - update mc-webui by hand once.")
+            self.send_json({
+                'error': f'Missing {REQUEST_HEADER} header (mc-webui is older than '
+                         'this updater; update it by hand once)'
+            }, 403)
+            return False
+        return True
 
     def check_auth(self):
         """Check authorization token if configured."""
@@ -108,16 +291,10 @@ class UpdateHandler(BaseHTTPRequestHandler):
         token = params.get('token', [''])[0]
         return token == AUTH_TOKEN
 
-    def do_OPTIONS(self):
-        """Handle CORS preflight."""
-        self.send_response(200)
-        self.send_header('Access-Control-Allow-Origin', '*')
-        self.send_header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
-        self.send_header('Access-Control-Allow-Headers', 'Authorization, Content-Type')
-        self.end_headers()
-
     def do_GET(self):
         """Handle GET requests."""
+        if not self.check_source():
+            return
         parsed = urlparse(self.path)
         path = parsed.path
 
@@ -130,6 +307,8 @@ class UpdateHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         """Handle POST requests."""
+        if not self.check_source() or not self.check_request_header():
+            return
         parsed = urlparse(self.path)
         path = parsed.path
 
@@ -144,6 +323,7 @@ class UpdateHandler(BaseHTTPRequestHandler):
         self.send_json({
             'status': 'ok',
             'service': 'mc-webui-updater',
+            'updater_version': UPDATER_VERSION,
             'update_in_progress': update_in_progress,
             'mcwebui_dir': MCWEBUI_DIR,
             'mode': mode,
@@ -292,6 +472,8 @@ def main():
     print(f"  Install mode: {mode}")
     print(f"  Update script: {script or '(none)'}")
     print(f"  Auth token: {'configured' if AUTH_TOKEN else 'disabled'}")
+    access_list.refresh()
+    print(f"  Accepting requests from: {access_list.describe()}")
     print()
 
     if not os.path.exists(MCWEBUI_DIR):

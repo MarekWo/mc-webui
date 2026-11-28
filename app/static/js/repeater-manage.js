@@ -923,7 +923,9 @@ async function removeNeighbors(prefix, successMsg) {
         data = await fetchJson(`/api/repeaters/${encodeURIComponent(_pubkey)}/neighbours/remove`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ prefix })
+            // The server refuses an empty prefix: clearing the whole list has
+            // to be asked for by name.
+            body: JSON.stringify(prefix ? { prefix } : { all: true })
         });
     } catch (e) {
         data = { success: false, error: t('rptmgmt.request_failed') };
