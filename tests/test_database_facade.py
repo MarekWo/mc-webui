@@ -120,6 +120,11 @@ PUBLIC_METHODS = {
     'upsert_channel',
     'upsert_contact',
     'vacuum',
+    # R11: DM retry state
+    'insert_dm_with_retry', 'dm_retry_set_attempt', 'dm_retry_add_code',
+    'dm_retry_set_path_rotated', 'dm_retry_finish', 'dm_retry_confirm', 'get_dm_retry',
+    'dm_retry_lookup_code', 'dm_retry_oldest_open_for_contact', 'dm_retry_left_over',
+    'dm_retry_open_codes',
 }
 
 

@@ -161,6 +161,15 @@ class MaintenanceRepository:
                     "DELETE FROM acks WHERE received_at < ?", (diag_cutoff,)
                 )
                 result['acks'] = cursor.rowcount
+                # Finished DM retries (R11), on the same window as their acks.
+                # Not reported in the result: its keys are part of the 2.x API.
+                retry_cutoff = _cutoff_unix(diag_days)
+                conn.execute(
+                    """DELETE FROM dm_ack_codes WHERE dm_id IN (SELECT dm_id FROM dm_retries
+                       WHERE state != 'active' AND finished_at < ?)""", (retry_cutoff,))
+                conn.execute(
+                    "DELETE FROM dm_retries WHERE state != 'active' AND finished_at < ?",
+                    (retry_cutoff,))
 
         return result
 

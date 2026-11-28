@@ -13,6 +13,7 @@ from app.storage.writer import DatabaseWriter
 from app.storage.radio_db.maintenance import MaintenanceRepository
 from app.storage.radio_db.echoes import EchoRepository
 from app.storage.radio_db.direct_messages import DirectMessageRepository
+from app.storage.radio_db.dm_retries import DmRetryRepository
 from app.storage.radio_db.channel_messages import ChannelMessageRepository
 from app.storage.radio_db.contact_paths import ContactPathRepository
 from app.storage.radio_db.contacts import ContactRepository
@@ -50,6 +51,7 @@ class Database:
         self.maintenance_repo = MaintenanceRepository(self._provider)
         self.echo_repo = EchoRepository(self._provider)
         self.direct_message_repo = DirectMessageRepository(self._provider)
+        self.dm_retry_repo = DmRetryRepository(self._provider)
         self.channel_message_repo = ChannelMessageRepository(self._provider)
         self.contact_path_repo = ContactPathRepository(self._provider)
         self.contact_repo = ContactRepository(self._provider)
@@ -430,6 +432,46 @@ class Database:
 
     def insert_direct_message(self, *args, **kwargs):
         return self._writer.call(self.direct_message_repo.insert_direct_message, *args, **kwargs)
+
+    # -- DM retry state (R11): writes on the writer, reads on short connections
+
+    def insert_dm_with_retry(self, dm: dict, retry: dict) -> int:
+        """Insert an outgoing DM and open its retry, in one writer job."""
+        def job():
+            dm_id = self.direct_message_repo.insert_direct_message(**dm)
+            self.dm_retry_repo.start(dm_id, **retry)
+            return dm_id
+        return self._writer.call(job)
+
+    def dm_retry_set_attempt(self, *args, **kwargs):
+        return self._writer.call(self.dm_retry_repo.set_attempt, *args, **kwargs)
+
+    def dm_retry_add_code(self, *args, **kwargs):
+        return self._writer.call(self.dm_retry_repo.add_code, *args, **kwargs)
+
+    def dm_retry_set_path_rotated(self, *args, **kwargs):
+        return self._writer.call(self.dm_retry_repo.set_path_rotated, *args, **kwargs)
+
+    def dm_retry_finish(self, *args, **kwargs):
+        return self._writer.call(self.dm_retry_repo.finish, *args, **kwargs)
+
+    def dm_retry_confirm(self, *args, **kwargs):
+        return self._writer.call(self.dm_retry_repo.confirm, *args, **kwargs)
+
+    def get_dm_retry(self, *args, **kwargs):
+        return self.dm_retry_repo.get(*args, **kwargs)
+
+    def dm_retry_lookup_code(self, *args, **kwargs):
+        return self.dm_retry_repo.lookup_code(*args, **kwargs)
+
+    def dm_retry_oldest_open_for_contact(self, *args, **kwargs):
+        return self.dm_retry_repo.oldest_open_for_contact(*args, **kwargs)
+
+    def dm_retry_left_over(self, *args, **kwargs):
+        return self.dm_retry_repo.left_over(*args, **kwargs)
+
+    def dm_retry_open_codes(self, *args, **kwargs):
+        return self.dm_retry_repo.open_codes(*args, **kwargs)
 
     def get_dm_messages(self, *args, **kwargs):
         return self.direct_message_repo.get_dm_messages(*args, **kwargs)
