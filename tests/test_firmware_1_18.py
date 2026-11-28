@@ -374,7 +374,7 @@ def test_device_cli_refuses_poweroff(dm, commands):
 
 def test_device_cli_set_name_goes_through_set_param(dm, commands, monkeypatch):
     calls = []
-    monkeypatch.setattr(dm, 'set_param', lambda param, value: calls.append((param, value))
+    monkeypatch.setattr(dm.device, 'set_param', lambda param, value: calls.append((param, value))
                         or {'success': True, 'message': 'renamed'})
 
     assert dm.run_device_cli('set name New Name')['success']

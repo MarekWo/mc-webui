@@ -64,6 +64,7 @@ def configure_logging():
     # diagnostics even though the root level is INFO.
     logging.getLogger('app.device_manager').setLevel(logging.DEBUG)
     logging.getLogger('app.radio').setLevel(logging.DEBUG)
+    logging.getLogger('app.services').setLevel(logging.DEBUG)
 
 # Initialize SocketIO globally
 socketio = SocketIO()

@@ -34,6 +34,8 @@ from app.radio.commands import (
     _event_error_text, _event_failed, _reply_was_lost, check,
 )
 from app.redact import redact_command
+from app.services.device import DeviceService
+from app.services.legacy import failure
 
 # Forced to DEBUG by app.main.configure_logging() at startup, not here at import.
 logger = logging.getLogger(__name__)
@@ -66,7 +68,6 @@ CONTACT_FLAG_BITS = (
 TXT_TYPE_CLI_COMMAND = 3
 
 # Companion CLI over the app link (CMD_RUN_CLI_COMMAND) needs firmware 1.18.
-_MIN_FW_VER_DEVICE_CLI = 14
 
 
 def describe_contact_flags(flags: int) -> str:
@@ -187,12 +188,8 @@ class DeviceManager:
             config_source=lambda: self.config,
         )
         self._device_name = None
-        self._self_info = None
         self._subscriptions = []    # active event subscriptions
         self._channel_secrets = {}  # {channel_idx: secret_hex} for pkt_payload
-        self._max_channels = 8     # updated from device_info at connect
-        self._fw_ver_code = None    # FIRMWARE_VER_CODE from DEVICE_INFO; gates feature support
-        self._path_hash_mode = 0    # 0=1B, 1=2B, 2=3B per hop hash; refreshed on set_param
         self._pending_echoes = []   # [{'timestamp','channel_idx','msg_id','pkt_payload','expected_payloads','guess_pkt_payload'}]
         self._echo_lock = threading.Lock()
         self._send_lock = threading.Lock()  # serialize set-scope + send-channel-message pair (used in PR #4)
@@ -200,9 +197,6 @@ class DeviceManager:
         self._retry_tasks = {}      # {dm_id: asyncio.Task} — active retry coroutines
         self._retry_context = {}    # {dm_id: {attempt, max_attempts, path}} — for _on_ack
         self._clock_sync_task = None      # asyncio.Task for periodic device-clock sync
-
-        # Liveness telemetry for /health/strict and the watchdog
-        self._consecutive_stats_failures: int = 0  # incremented on get_stats_* / get_bat failures
 
         # Repeater administration (My Repeaters panel + console commands).
         # The companion firmware tracks a single pending remote request, so
@@ -212,6 +206,11 @@ class DeviceManager:
         # Single-slot waiter for a repeater CLI text reply (guarded by
         # _repeater_lock: only one remote command is ever in flight).
         self._cli_waiter = None  # {'prefix': 12-hex, 'event': threading.Event, 'reply': str|None}
+
+        # Services (stage 3, R7+). They reach the radio through this facade,
+        # so tests that swap dm.mc or dm.execute reach them too.
+        self.device = DeviceService(self, send_lock=self._send_lock,
+                                    on_name_adopted=self._adopt_renamed)
 
 
     # -- state owned by the gateway, under the old names ---------------------
@@ -311,6 +310,48 @@ class DeviceManager:
     @_intentional_disconnect.setter
     def _intentional_disconnect(self, value):
         self._gateway._intentional_disconnect = value
+
+    # -- state owned by services, under the old names ----------------------
+
+    @property
+    def _self_info(self):
+        return self.device.self_info
+
+    @_self_info.setter
+    def _self_info(self, value):
+        self.device.self_info = value
+
+    @property
+    def _max_channels(self):
+        return self.device.max_channels
+
+    @_max_channels.setter
+    def _max_channels(self, value):
+        self.device.max_channels = value
+
+    @property
+    def _fw_ver_code(self):
+        return self.device.fw_ver_code
+
+    @_fw_ver_code.setter
+    def _fw_ver_code(self, value):
+        self.device.fw_ver_code = value
+
+    @property
+    def _path_hash_mode(self):
+        return self.device.path_hash_mode
+
+    @_path_hash_mode.setter
+    def _path_hash_mode(self, value):
+        self.device.path_hash_mode = value
+
+    @property
+    def _consecutive_stats_failures(self):
+        return self.device.consecutive_stats_failures
+
+    @_consecutive_stats_failures.setter
+    def _consecutive_stats_failures(self, value):
+        self.device.consecutive_stats_failures = value
 
     @property
     def is_connected(self) -> bool:
@@ -2909,30 +2950,11 @@ class DeviceManager:
             return {'success': False, 'error': str(e)}
 
     def get_device_info(self) -> Dict:
-        """Get device info. Returns info dict or empty dict."""
-        if self._self_info:
-            return dict(self._self_info)
-
-        if not self.is_connected:
-            return {}
-
-        return self._read_self_info()
+        """Get device info. Returns info dict or empty dict (DeviceService)."""
+        return self.device.info()
 
     def _read_self_info(self, timeout: float = 30) -> Dict:
-        """Ask the device for SELF_INFO and cache it. Returns {} without an answer."""
-        try:
-            event = self.execute(self.mc.commands.send_appstart(), timeout=timeout)
-        except Exception as e:
-            logger.error(f"Failed to get device info: {str(e) or type(e).__name__}")
-            return {}
-        payload = getattr(event, 'payload', None)
-        # An ERROR event carries a payload too ({'reason': 'no_event_received'}
-        # when the reply was lost). Cached, it blanked the name and position in
-        # Settings until the next set_param.
-        if not isinstance(payload, dict) or not payload.get('public_key'):
-            return {}
-        self._self_info = payload
-        return dict(payload)
+        return self.device.read_self_info(timeout)
 
     def get_channel_info(self, idx: int, timeout: float = 3) -> Optional[Dict]:
         """Get info for a specific channel.
@@ -3250,58 +3272,12 @@ class DeviceManager:
             return {'success': False, 'error': str(e)}
 
     def get_battery(self) -> Optional[Dict]:
-        """Get battery status."""
-        if not self.is_connected:
-            return None
-
-        try:
-            event = self.execute(self.mc.commands.get_bat(), timeout=5)
-            payload = getattr(event, 'payload', None)
-            if not _event_failed(event) and payload:
-                self._consecutive_stats_failures = 0
-                return payload
-        except Exception as e:
-            self._consecutive_stats_failures += 1
-            logger.error(f"Failed to get battery: {e}")
-        return None
+        """Get battery status (DeviceService)."""
+        return self.device.battery()
 
     def get_device_stats(self) -> Dict:
-        """Get combined device statistics (core + radio + packets)."""
-        if not self.is_connected:
-            return {}
-
-        stats = {}
-        any_success = False
-        try:
-            event = self.execute(self.mc.commands.get_stats_core(), timeout=5)
-            if event and hasattr(event, 'payload'):
-                stats['core'] = event.payload
-                any_success = True
-        except Exception as e:
-            logger.debug(f"get_stats_core failed: {e}")
-
-        try:
-            event = self.execute(self.mc.commands.get_stats_radio(), timeout=5)
-            if event and hasattr(event, 'payload'):
-                stats['radio'] = event.payload
-                any_success = True
-        except Exception as e:
-            logger.debug(f"get_stats_radio failed: {e}")
-
-        try:
-            event = self.execute(self.mc.commands.get_stats_packets(), timeout=5)
-            if event and hasattr(event, 'payload'):
-                stats['packets'] = event.payload
-                any_success = True
-        except Exception as e:
-            logger.debug(f"get_stats_packets failed: {e}")
-
-        if any_success:
-            self._consecutive_stats_failures = 0
-        else:
-            self._consecutive_stats_failures += 1
-
-        return stats
+        """Get combined device statistics (DeviceService)."""
+        return self.device.stats()
 
     def request_telemetry(self, contact_name: str) -> Optional[Dict]:
         """Request telemetry data from a remote sensor node."""
@@ -3907,17 +3883,11 @@ class DeviceManager:
     # ── Device Management ────────────────────────────────────────
 
     def query_device(self) -> Dict:
-        """Query device for firmware version and hardware info."""
-        if not self.is_connected:
-            return {'success': False, 'error': 'Device not connected'}
+        """Query device for firmware version and hardware info (DeviceService)."""
         try:
-            event = self.execute(self.mc.commands.send_device_query(), timeout=5)
-            if event and hasattr(event, 'payload'):
-                return {'success': True, 'data': event.payload}
-            return {'success': False, 'error': 'No device query response'}
+            return {'success': True, 'data': self.device.query()}
         except Exception as e:
-            logger.error(f"query_device failed: {e}")
-            return {'success': False, 'error': str(e)}
+            return failure(e)
 
     def get_clock(self) -> Dict:
         """Get device clock time."""
@@ -3944,63 +3914,12 @@ class DeviceManager:
             return {'success': False, 'error': str(e)}
 
     def reboot_device(self) -> Dict:
-        """Reboot the device."""
-        if not self.is_connected:
-            return {'success': False, 'error': 'Device not connected'}
-        try:
-            self.execute(self.mc.commands.reboot(), timeout=5)
-            return {'success': True, 'message': 'Device rebooting...'}
-        except Exception as e:
-            logger.error(f"reboot failed: {e}")
-            return {'success': False, 'error': str(e)}
-
-    # CLI settings mc-webui also caches go through set_param so the cache
-    # follows; a bare CLI `set name` would bring back the stale-sender-name
-    # bug fixed in 2.18.1.
-    _DEVICE_CLI_SET_VIA_PARAM = {'name': 'name', 'path.hash.mode': 'path_hash_mode'}
+        """Reboot the device (DeviceService)."""
+        return self.device.reboot_result()
 
     def run_device_cli(self, command: str) -> Dict:
-        """Run a CLI command on the connected companion (CMD_RUN_CLI_COMMAND).
-
-        Firmware 1.18 serves its own CLI over the app link, which reaches
-        settings that had no protocol command before (cad, int.thresh,
-        txdelay, af, tz.offset, Wi-Fi on Wi-Fi builds).
-        """
-        if not self.is_connected:
-            return {'success': False, 'error': 'Device not connected'}
-        if (self._fw_ver_code or 0) < _MIN_FW_VER_DEVICE_CLI:
-            return {'success': False,
-                    'error': 'Needs companion firmware 1.18 or newer '
-                             f'(device reports fw_ver_code={self._fw_ver_code})'}
-        if not hasattr(self.mc.commands, 'run_cli_command'):
-            return {'success': False,
-                    'error': 'The installed meshcore library is too old (needs 2.3.9 or newer)'}
-
-        command = command.strip()
-        parts = command.split(None, 2)
-        if len(command) < 2:  # the firmware rejects shorter frames as an unknown command code
-            return {'success': False, 'error': 'Command too short'}
-        verb = parts[0].lower()
-        if verb in ('poweroff', 'shutdown'):
-            return {'success': False,
-                    'error': f"'{verb}' is refused here: it switches the radio off "
-                             "and only physical access brings it back"}
-        if verb == 'reboot':
-            return self.reboot_device()  # the CLI reboot never replies
-        if verb == 'set' and len(parts) == 3 and parts[1].lower() in self._DEVICE_CLI_SET_VIA_PARAM:
-            return self.set_param(self._DEVICE_CLI_SET_VIA_PARAM[parts[1].lower()], parts[2])
-
-        from meshcore.events import EventType
-        try:
-            event = self.execute(self.mc.commands.run_cli_command(command), timeout=20)
-        except Exception as e:
-            logger.error(f"device CLI '{redact_command(command)}' failed: {e}")
-            return {'success': False, 'error': str(e)}
-        if event is None or getattr(event, 'type', None) == EventType.ERROR:
-            return {'success': False, 'error': _event_error_text(event)}
-        if verb == 'set':
-            self._self_info = None  # cached device settings may have changed
-        return {'success': True, 'reply': (event.payload or {}).get('text', '')}
+        """Run a CLI command on the connected companion (DeviceService)."""
+        return self.device.run_device_cli(command)
 
     def set_flood_scope(self, scope: str) -> Dict:
         """Set flood message scope."""
@@ -4124,187 +4043,27 @@ class DeviceManager:
             return {'success': False, 'error': str(e)}
 
     def get_param(self, param: str) -> Dict:
-        """Get a device parameter."""
-        if not self.is_connected:
-            return {'success': False, 'error': 'Device not connected'}
-        try:
-            info = self.get_device_info()
-            if param == 'name':
-                return {'success': True, 'data': {'name': info.get('name', info.get('adv_name', '?'))}}
-            elif param == 'tx':
-                return {'success': True, 'data': {'tx': info.get('tx_power', '?')}}
-            elif param in ('coords', 'lat', 'lon'):
-                return {'success': True, 'data': {'lat': info.get('adv_lat', 0), 'lon': info.get('adv_lon', 0)}}
-            elif param == 'bat':
-                bat = self.get_battery()
-                return {'success': True, 'data': bat or {}}
-            elif param == 'radio':
-                return {'success': True, 'data': {
-                    'freq': info.get('radio_freq', '?'),
-                    'bw': info.get('radio_bw', '?'),
-                    'sf': info.get('radio_sf', '?'),
-                    'cr': info.get('radio_cr', '?'),
-                }}
-            elif param == 'stats':
-                stats = self.get_device_stats()
-                return {'success': True, 'data': stats}
-            elif param == 'custom':
-                event = self.execute(self.mc.commands.get_custom_vars(), timeout=5)
-                if event and hasattr(event, 'payload'):
-                    return {'success': True, 'data': event.payload}
-                return {'success': False, 'error': 'No custom vars response'}
-            elif param == 'advert_loc_policy':
-                return {'success': True, 'data': {'advert_loc_policy': info.get('adv_loc_policy', '?')}}
-            elif param == 'path_hash_mode':
-                # get_path_hash_mode() returns int, not Event
-                value = self.execute(self.mc.commands.get_path_hash_mode(), timeout=5)
-                return {'success': True, 'data': {'path_hash_mode': value}}
-            elif param == 'help':
-                return {'success': True, 'help': 'get'}
-            else:
-                return {'success': False, 'error': f"Unknown param: {param}. Type 'get help' for list."}
-        except Exception as e:
-            logger.error(f"get_param failed: {e}")
-            return {'success': False, 'error': str(e)}
+        """Get a device parameter (DeviceService)."""
+        return self.device.get_param(param)
+
+    def _adopt_renamed(self, adopted: str, info: Dict) -> None:
+        """DeviceService.rename hook: adopt the name the device reports."""
+        self._set_device_name(adopted)
+        if info.get('public_key'):
+            try:
+                self.db.set_device_info(public_key=info['public_key'], name=adopted,
+                                        self_info=json.dumps(info, default=str))
+                if self.observer:
+                    self.observer.set_identity(adopted, info['public_key'])
+            except Exception as e:
+                logger.warning(f"Could not record the new device name: {e}")
 
     def _rename_device(self, value: str) -> Dict:
-        """Rename the device and adopt the name it reports back.
-
-        Our copy has to match the device's name byte for byte (see
-        _set_device_name), so it is read back rather than assumed. That goes
-        for a refused or unanswered command too: a lost reply says nothing
-        about whether the device took the name.
-        """
-        from meshcore.events import EventType
-
-        # The firmware keeps 31 bytes of a name and cuts wherever that lands,
-        # inside a character too, which the lib then drops on read-back. Cut
-        # on a character boundary first, so the device holds what we sent.
-        name = value.strip().encode('utf-8')[:31].decode('utf-8', 'ignore')
-        if not name:
-            return {'success': False, 'error': 'Name cannot be empty'}
-
-        error = None
-        # A message in flight finishes under the name it went out with:
-        # send_channel_message reads the name under the same lock
-        with self._send_lock:
-            try:
-                event = self.execute(self.mc.commands.set_name(name), timeout=5)
-                if event is None or getattr(event, 'type', None) == EventType.ERROR:
-                    error = _event_error_text(event)
-            except FuturesTimeoutError:
-                error = 'no response from device'
-            info = self._read_self_info(timeout=5)
-
-        # Without a read-back, a name the device accepted is the one it holds
-        adopted = info.get('name') or (name if error is None else None)
-        if adopted:
-            self._set_device_name(adopted)
-            if info.get('public_key'):
-                try:
-                    self.db.set_device_info(public_key=info['public_key'], name=adopted,
-                                            self_info=json.dumps(info, default=str))
-                    if self.observer:
-                        self.observer.set_identity(adopted, info['public_key'])
-                except Exception as e:
-                    logger.warning(f"Could not record the new device name: {e}")
-
-        if error:
-            logger.warning(f"set name {name!r} failed: {error}")
-            return {'success': False, 'error': f'Name not set: {error}'}
-        return {'success': True, 'message': f'Name set to: {adopted}', 'name': adopted}
+        return self.device.rename_result(value)
 
     def set_param(self, param: str, value: str) -> Dict:
-        """Set a device parameter."""
-        if not self.is_connected:
-            return {'success': False, 'error': 'Device not connected'}
-        # Invalidate cached self_info so next get_param reads fresh data
-        self._self_info = None
-        try:
-            if param == 'name':
-                return self._rename_device(value)
-            elif param == 'tx':
-                self.execute(self.mc.commands.set_tx_power(value), timeout=5)
-                return {'success': True, 'message': f'TX power set to: {value}'}
-            elif param == 'coords':
-                parts = value.split(',')
-                if len(parts) != 2:
-                    return {'success': False, 'error': 'Format: set coords <lat>,<lon>'}
-                lat, lon = float(parts[0].strip()), float(parts[1].strip())
-                self.execute(self.mc.commands.set_coords(lat, lon), timeout=5)
-                return {'success': True, 'message': f'Coords set to: {lat}, {lon}'}
-            elif param == 'lat':
-                # The firmware takes both coordinates at once, so the other
-                # one is read back first. Without it there is nothing safe to
-                # send: 0 would move the node, not keep it where it is.
-                info = self.get_device_info()
-                if info.get('adv_lon') is None:
-                    return {'success': False,
-                            'error': 'Could not read the current longitude from the device'}
-                lon = info['adv_lon']
-                self.execute(self.mc.commands.set_coords(float(value), lon), timeout=5)
-                return {'success': True, 'message': f'Lat set to: {value}'}
-            elif param == 'lon':
-                info = self.get_device_info()
-                if info.get('adv_lat') is None:
-                    return {'success': False,
-                            'error': 'Could not read the current latitude from the device'}
-                lat = info['adv_lat']
-                self.execute(self.mc.commands.set_coords(lat, float(value)), timeout=5)
-                return {'success': True, 'message': f'Lon set to: {value}'}
-            elif param == 'radio':
-                parts = value.split(',')
-                if len(parts) != 4:
-                    return {'success': False, 'error': 'Format: set radio <freq>,<bw>,<sf>,<cr>'}
-                freq, bw = float(parts[0].strip()), float(parts[1].strip())
-                sf, cr = int(parts[2].strip()), int(parts[3].strip())
-                self.execute(self.mc.commands.set_radio(freq, bw, sf, cr), timeout=5)
-                return {'success': True, 'message': f'Radio set to: freq={freq}, bw={bw}, sf={sf}, cr={cr}'}
-            elif param == 'pin':
-                self.execute(self.mc.commands.set_devicepin(value), timeout=5)
-                return {'success': True, 'message': 'PIN set'}
-            elif param == 'telemetry_mode_base':
-                self.execute(self.mc.commands.set_telemetry_mode_base(int(value)), timeout=5)
-                return {'success': True, 'message': f'Telemetry mode base set to: {value}'}
-            elif param == 'telemetry_mode_loc':
-                self.execute(self.mc.commands.set_telemetry_mode_loc(int(value)), timeout=5)
-                return {'success': True, 'message': f'Telemetry mode loc set to: {value}'}
-            elif param == 'telemetry_mode_env':
-                self.execute(self.mc.commands.set_telemetry_mode_env(int(value)), timeout=5)
-                return {'success': True, 'message': f'Telemetry mode env set to: {value}'}
-            elif param == 'advert_loc_policy':
-                self.execute(self.mc.commands.set_advert_loc_policy(int(value)), timeout=5)
-                return {'success': True, 'message': f'Advert loc policy set to: {value}'}
-            elif param == 'manual_add_contacts':
-                enabled = value.lower() in ('true', '1', 'yes', 'on')
-                self.execute(self.mc.commands.set_manual_add_contacts(enabled), timeout=5)
-                return {'success': True, 'message': f'Manual add contacts: {enabled}'}
-            elif param == 'multi_acks':
-                enabled = value.lower() in ('true', '1', 'yes', 'on')
-                self.execute(self.mc.commands.set_multi_acks(enabled), timeout=5)
-                return {'success': True, 'message': f'Multi acks: {enabled}'}
-            elif param == 'path_hash_mode':
-                # Lib's internal default_timeout is 15s; give the outer wrapper
-                # enough headroom so we don't surface a bare TimeoutError when
-                # the device just needs a moment to acknowledge.
-                phm = int(value)
-                self.execute(self.mc.commands.set_path_hash_mode(phm), timeout=20)
-                # Keep cache in sync so subsequent raw_packet snapshots use
-                # the new hash size without needing a reconnect.
-                self._path_hash_mode = phm
-                return {'success': True, 'message': f'Path hash mode set to: {value}'}
-            elif param == 'help':
-                return {'success': True, 'help': 'set'}
-            else:
-                # Try as custom variable
-                self.execute(self.mc.commands.set_custom_var(param, value), timeout=20)
-                return {'success': True, 'message': f'Custom var {param} set to: {value}'}
-        except Exception as e:
-            # TimeoutError on the outer asyncio future has an empty str(e);
-            # surface the type so the log isn't blank.
-            err_msg = str(e) or type(e).__name__
-            logger.error(f"set_param({param}={value}) failed: {err_msg}")
-            return {'success': False, 'error': err_msg}
+        """Set a device parameter (DeviceService)."""
+        return self.device.set_param(param, value)
 
     def node_discover(self, type_filter: str = None) -> Dict:
         """Discover nodes on the mesh."""

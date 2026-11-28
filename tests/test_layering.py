@@ -109,3 +109,21 @@ def test_only_the_storage_layer_opens_sqlite_connections():
         if 'sqlite3.connect(' in path.read_text(encoding='utf-8'):
             offenders.append(rel)
     assert offenders == []
+
+
+# R7+: services sit under the web layer and above radio/storage/domain/events.
+# They never import Flask (ADR-006 keeps ASGI open), the facade or the app
+# factory, and never meshcore itself: radio-specific code lives in app/radio.
+SERVICES_FORBIDDEN = ('flask', 'flask_socketio', 'flask_sock', 'werkzeug', 'app.routes',
+                      'app.web', 'app.api', 'app.main', 'app.device_manager', 'meshcore')
+
+
+def services_files():
+    return sorted((APP / 'services').rglob('*.py'))
+
+
+@pytest.mark.parametrize('path', services_files(), ids=lambda p: p.name)
+def test_services_do_not_import_web_flask_or_meshcore(path):
+    rel = path.relative_to(APP)
+    package = 'app.' + '.'.join(rel.parent.parts)
+    assert forbidden(path.read_text(encoding='utf-8'), package, SERVICES_FORBIDDEN) == []
