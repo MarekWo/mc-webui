@@ -53,6 +53,8 @@ ERAS = {
     'v2.14.0': [SEED_CORE, SEED_0328, SEED_210],
     'v2.16.0': [SEED_CORE, SEED_0328, SEED_210, SEED_216],
     'v2.19.0': [SEED_CORE, SEED_0328, SEED_210, SEED_216, SEED_218],
+    # v3 development schema (R11 added dm_retries, dm_ack_codes); becomes 3.0.0's
+    'v3.0-dev': [SEED_CORE, SEED_0328, SEED_210, SEED_216, SEED_218],
 }
 LABELS = list(ERAS)
 OLDEST, LATEST = LABELS[0], LABELS[-1]
@@ -238,6 +240,7 @@ class TestUpgradedSchema:
             'v2.14.0': {'read_status'},
             'v2.16.0': set(),
             'v2.19.0': set(),
+            'v3.0-dev': set(),
         }[label]
         differs = {t for t in fresh_shape['order'] if got[t] != fresh_shape['order'][t]}
         assert differs == expected_diff
@@ -247,7 +250,7 @@ class TestUpgradedSchema:
             assert got['channel_messages'][-1] == 'raw_packet'
 
     def test_latest_release_open_is_a_schema_no_op(self, tmp_path):
-        """Opening a v2.19.0 file changes nothing: the current schema is 2.19.0's."""
+        """Opening a file of the newest fixture changes nothing: it is the current schema."""
         path = build_old_file(tmp_path / 'mc_9cebbd27.db', LATEST)
         before = shape(path)
         Database(path)
@@ -564,7 +567,7 @@ class TestMigrationMechanism:
         latest = build_old_file(tmp_path / 'latest.db', LATEST, seed=False)
         b, l = shape(base), shape(latest)
         assert b['columns'] == l['columns'], (
-            'the baseline schema changed since v2.19.0: add a fixture for the new release')
+            'the baseline schema changed since the newest fixture: update or add a fixture')
         assert set(b['indexes']) - {'idx_cp_unique'} == set(l['indexes']) - {'idx_cp_unique'}
         assert RADIO_MIGRATIONS[-1].version == 1, (
             'a migration was added after the baseline: add a fixture for the last released shape')

@@ -145,6 +145,38 @@ CREATE TABLE IF NOT EXISTS acks (
     FOREIGN KEY (dm_id) REFERENCES direct_messages(id) ON DELETE SET NULL
 );
 
+-- DM retry state (v3, R11): one row per DM sent with retries, and every ACK
+-- code any of its attempts can be confirmed by. Survives a restart, so a
+-- retry interrupted by a shutdown is found and closed at the next start.
+CREATE TABLE IF NOT EXISTS dm_retries (
+    dm_id           INTEGER PRIMARY KEY REFERENCES direct_messages(id) ON DELETE CASCADE,
+    state           TEXT NOT NULL CHECK (state IN
+                        ('active', 'delivered', 'failed', 'cancelled', 'interrupted')),
+    boot_id         TEXT NOT NULL,          -- process that owns an active retry
+    attempt         INTEGER NOT NULL DEFAULT 1,
+    max_attempts    INTEGER,
+    path            TEXT,                   -- description of the current attempt's route
+    hash_size       INTEGER DEFAULT 1,
+    path_rotated    INTEGER NOT NULL DEFAULT 0,  -- device path changed, not yet restored
+    confirmed_by    TEXT,                   -- 'ack' | 'wait' | 'path_update'
+    confirmed_code  TEXT,
+    started_at      INTEGER NOT NULL,
+    updated_at      INTEGER NOT NULL,
+    finished_at     INTEGER,
+    accept_until    INTEGER                 -- late ACKs accepted until (after failed/cancelled)
+);
+CREATE INDEX IF NOT EXISTS idx_dm_retries_state ON dm_retries(state);
+
+CREATE TABLE IF NOT EXISTS dm_ack_codes (
+    code            TEXT PRIMARY KEY,
+    dm_id           INTEGER NOT NULL REFERENCES direct_messages(id) ON DELETE CASCADE,
+    attempt         INTEGER NOT NULL,
+    path            TEXT,
+    hash_size       INTEGER,
+    sent_at         INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_dm_ack_codes_dm ON dm_ack_codes(dm_id);
+
 -- Echo tracking (replaces .echoes.jsonl)
 CREATE TABLE IF NOT EXISTS echoes (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
