@@ -28,7 +28,7 @@ from pathlib import Path
 
 import pytest
 
-from app.database import Database, SCHEMA_FILE
+from app.database import Database, RADIO_MIGRATIONS, SCHEMA_FILE
 
 pytestmark = pytest.mark.characterization
 
@@ -533,23 +533,17 @@ class TestMigrationMechanism:
         Database(path)                     # already at v1: no second backup
         assert len(list((tmp_path / 'backups').iterdir())) == 1
 
-    # schema.sql alone does not describe the real schema: these columns exist only as ALTERs
-    @pytest.mark.pinned_bug('audit-8-columns-only-in-code')
-    def test_schema_sql_alone_lacks_alter_only_columns(self, tmp_path, fresh_shape):
+    # Was pinned_bug audit-8-columns-only-in-code: six columns existed only as
+    # ALTERs in code. Since R4 the baseline SQL alone describes the schema
+    # (idx_cp_unique stays a Python step: it needs the path dedupe first).
+    def test_baseline_sql_alone_has_every_column(self, tmp_path, fresh_shape):
         path = tmp_path / 'schema_only.db'
         with contextlib.closing(sqlite3.connect(path)) as conn:
             conn.executescript(SCHEMA_FILE.read_text(encoding='utf-8'))
         got = shape(path)['columns']
         missing = {(t, c) for t, cols in fresh_shape['columns'].items()
                    for c in cols if c not in got.get(t, {})}
-        assert missing == {
-            ('contacts', 'no_auto_flood'),
-            ('direct_messages', 'delivery_status'),
-            ('direct_messages', 'delivery_attempt'),
-            ('direct_messages', 'delivery_max_attempts'),
-            ('direct_messages', 'delivery_path'),
-            ('direct_messages', 'delivery_path_hash_size'),
-        }
+        assert missing == set()
         assert 'idx_cp_unique' not in shape(path)['indexes']
 
     def test_journal_mode_becomes_wal(self, tmp_path):
@@ -561,12 +555,19 @@ class TestMigrationMechanism:
         with contextlib.closing(sqlite3.connect(path)) as conn:
             assert conn.execute("PRAGMA journal_mode").fetchone()[0] == 'wal'
 
-    def test_fixtures_cover_every_schema_shape(self):
-        """A guard: the fixture for the latest release is today's schema.sql."""
-        text = _sql(f'schema_{LATEST}.sql')
-        current = SCHEMA_FILE.read_text(encoding='utf-8')
-        assert _norm(current) in _norm(text), (
+    def test_fixtures_cover_every_schema_shape(self, tmp_path):
+        """A guard: the baseline SQL alone builds the latest release's shape,
+        and no versioned migration exists yet beyond the baseline."""
+        base = tmp_path / 'baseline.db'
+        with contextlib.closing(sqlite3.connect(base)) as conn:
+            conn.executescript(SCHEMA_FILE.read_text(encoding='utf-8'))
+        latest = build_old_file(tmp_path / 'latest.db', LATEST, seed=False)
+        b, l = shape(base), shape(latest)
+        assert b['columns'] == l['columns'], (
             'the baseline schema changed since v2.19.0: add a fixture for the new release')
+        assert set(b['indexes']) - {'idx_cp_unique'} == set(l['indexes']) - {'idx_cp_unique'}
+        assert RADIO_MIGRATIONS[-1].version == 1, (
+            'a migration was added after the baseline: add a fixture for the last released shape')
 
 
 # ----------------------------------------------------------------------------

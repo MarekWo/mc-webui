@@ -32,7 +32,8 @@ CREATE TABLE IF NOT EXISTS contacts (
     last_seen       TEXT NOT NULL DEFAULT (datetime('now')),
     source          TEXT DEFAULT 'advert',  -- 'advert', 'device', 'manual'
     is_protected    INTEGER DEFAULT 0,      -- 1 = protected from cleanup
-    lastmod         TEXT NOT NULL DEFAULT (datetime('now'))
+    lastmod         TEXT NOT NULL DEFAULT (datetime('now')),
+    no_auto_flood   INTEGER DEFAULT 0       -- 1 = never fall back to flood for DMs
 );
 
 -- Channel configuration
@@ -123,6 +124,11 @@ CREATE TABLE IF NOT EXISTS direct_messages (
     signature           TEXT,                               -- dedup signature
     raw_json            TEXT,
     created_at          TEXT NOT NULL DEFAULT (datetime('now')),
+    delivery_status     TEXT,                               -- pending / delivered / failed
+    delivery_attempt    INTEGER,
+    delivery_max_attempts INTEGER,
+    delivery_path       TEXT,
+    delivery_path_hash_size INTEGER DEFAULT 1,
     FOREIGN KEY (contact_pubkey) REFERENCES contacts(public_key) ON DELETE SET NULL
 );
 
