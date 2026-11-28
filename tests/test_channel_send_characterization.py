@@ -516,13 +516,13 @@ class TestChannelRereadFailures:
         assert radio.dm._pending_echoes[0]['expected_payloads']
         assert radio.dm._pending_echoes[0]['guess_pkt_payload'] == payload(TS, 'hello')
 
-    @pytest.mark.pinned_bug('audit-10.2-error-reread-as-no-secret')
     @pytest.mark.parametrize('reply', [LOST, REFUSED], ids=['lost', 'refused'])
-    def test_error_reread_is_read_as_no_secret(self, radio, db, reply):
-        # ERROR from get_channel is not treated as a failure: it reads as
-        # "channel has no usable secret", so the sent message gets no echo
-        # candidates and no raw_packet (never resendable). Stage 3 should
-        # treat the ERROR as a failed read and fall back to the cached secret.
+    def test_error_reread_falls_back_to_the_cached_secret(self, radio, db, reply):
+        """Was pinned_bug audit-10.2-error-reread-as-no-secret: an ERROR from
+        the get_channel re-read was read as "no usable secret", so the message
+        got no echo candidates and no raw_packet. Since R3 get_channel_info()
+        runs the reply through check() and an ERROR is a failed read: the
+        cached secret is used, exactly as for a timeout."""
         db.upsert_channel(IDX, CHANNEL, SECRET)
         radio.commands.reply('get_channel', reply)
 
@@ -531,14 +531,15 @@ class TestChannelRereadFailures:
         assert result['success'] is True
         assert radio.dm._channel_secrets == {IDX: SECRET}   # cache kept
         assert len(db.get_channels()) == 1                  # row kept
-        assert db.get_channel_message_by_id(result['id'])['raw_packet'] is None
+        assert db.get_channel_message_by_id(result['id'])['raw_packet'] is not None
         entry = radio.dm._pending_echoes[0]
-        assert entry['expected_payloads'] is None
-        assert entry['guess_pkt_payload'] is None
+        assert entry['expected_payloads']
+        assert entry['guess_pkt_payload'] == payload(TS, 'hello')
 
     def test_no_candidates_fall_back_to_the_cached_channel_hash(self, radio, db):
-        """Without candidates the loose stage-3 match applies, and it hashes
-        the *cached* secret, which the failed re-read left in place."""
+        """A lost re-read leaves the cached secret in place; the echo is matched
+        against it. (Before R3 this ran without candidates, through the loose
+        stage-3 match; it now gets candidates from the cached secret.)"""
         radio.commands.reply('get_channel', LOST)
         msg_id = radio.dm.send_channel_message(IDX, 'hello')['id']
         on_air = payload(TS, 'hello')

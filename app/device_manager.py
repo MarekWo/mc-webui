@@ -29,7 +29,10 @@ from app.domain.packets import (
     pack_path_len,
 )
 from app.radio.gateway import RadioGateway
-from app.radio.commands import _event_error_text, _event_failed, _reply_was_lost
+from app.radio.commands import (
+    RadioError, RadioRejected, RadioTimeout,
+    _event_error_text, _event_failed, _reply_was_lost, check,
+)
 from app.redact import redact_command
 
 # Forced to DEBUG by app.main.configure_logging() at startup, not here at import.
@@ -1916,8 +1919,10 @@ class DeviceManager:
 
             # An ERROR reply means the firmware did not take the message (or
             # never answered). Storing it would show a send that did not happen.
-            if _event_failed(event):
-                reason = _event_error_text(event) if event is not None else 'no reply'
+            try:
+                check(event)
+            except RadioError as e:
+                reason = str(e)
                 logger.error(f"send_chan_msg on channel {channel_idx} failed: {reason}")
                 return {'success': False,
                         'error': f'Device did not accept the message: {reason}'}
@@ -2850,6 +2855,13 @@ class DeviceManager:
 
         try:
             event = self.execute(self.mc.commands.get_channel(idx), timeout=timeout)
+            try:
+                check(event)
+            except RadioError as e:
+                # An ERROR reply is a failed read, not an empty slot (audit
+                # 10.2): empty slots come back as a CHANNEL_INFO without a name.
+                logger.warning(f"get_channel({idx}) failed: {e!r}")
+                return None
             if event:
                 data = getattr(event, 'payload', None) or getattr(event, 'data', None)
                 if data and isinstance(data, dict):
@@ -3929,22 +3941,24 @@ class DeviceManager:
                 if len(key_bytes) != 16:
                     return {'success': False, 'error': 'Scope key must be 16 bytes (32 hex chars)'}
             event = self.execute(self.mc.commands.set_flood_scope(key_bytes), timeout=5)
-            if _event_failed(event):
-                if _reply_was_lost(event):
-                    # Same condition as the FuturesTimeoutError below, reported
-                    # by meshcore as an event instead of an exception.
-                    logger.error("set_flood_scope_key got no reply — device connection likely degraded")
-                    return {'success': False, 'error': 'Device not responding (timeout)',
-                            'timed_out': True}
+            try:
+                check(event)
+            except RadioTimeout:
+                # Same condition as the FuturesTimeoutError below, reported
+                # by meshcore as an event instead of an exception.
+                logger.error("set_flood_scope_key got no reply — device connection likely degraded")
+                return {'success': False, 'error': 'Device not responding (timeout)',
+                        'timed_out': True}
+            except RadioRejected as e:
                 if not key_hex:
                     # Firmware without scope support refuses the command. There
                     # is then no scope to clear, which is all that was asked.
-                    logger.debug(f"set_flood_scope_key: clear refused ({_event_error_text(event)}), "
+                    logger.debug(f"set_flood_scope_key: clear refused ({e.reason}), "
                                  "treating as no scope set")
                     return {'success': True}
-                logger.error(f"set_flood_scope_key refused: {_event_error_text(event)}")
+                logger.error(f"set_flood_scope_key refused: {e.reason}")
                 return {'success': False,
-                        'error': f'Device refused the region scope: {_event_error_text(event)}'}
+                        'error': f'Device refused the region scope: {e.reason}'}
             return {'success': True}
         except FuturesTimeoutError:
             logger.error("set_flood_scope_key timed out — device connection likely degraded")
