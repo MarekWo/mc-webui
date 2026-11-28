@@ -3,7 +3,8 @@ DeviceManager — manages MeshCore device connection for mc-webui v2.
 
 Runs the meshcore async event loop in a dedicated background thread.
 Flask routes call sync command methods that bridge to the async loop.
-Event handlers capture incoming data and write to Database + emit SocketIO.
+Event handlers capture incoming data, write to Database and publish events
+(app.events.bus; the web layer forwards them to Socket.IO).
 """
 
 import asyncio
@@ -192,16 +193,16 @@ class DeviceManager:
     Manages MeshCore device connection.
 
     Usage:
-        dm = DeviceManager(config, db, socketio)
+        dm = DeviceManager(config, db, events)
         dm.start()  # spawns background thread, connects to device
         ...
         dm.stop()   # disconnect and stop background thread
     """
 
-    def __init__(self, config, db, socketio=None, observer=None, diagnostics=None):
+    def __init__(self, config, db, events=None, observer=None, diagnostics=None):
         self.config = config
         self.db = db
-        self.socketio = socketio
+        self.events = events            # app.events.bus.EventBus, or None
         self.observer = observer    # ObserverManager (packet capture -> MQTT)
         self.diagnostics = diagnostics  # DiagnosticsManager (support capture; usually idle)
         # callable(public_key), run at connect before anything is written to
@@ -264,8 +265,9 @@ class DeviceManager:
         return self._self_info
 
     def _publish(self, topic: str, payload=None) -> None:
-        """The one place DeviceManager announces a change to the UI."""
-        self.socketio.emit(topic, payload, namespace='/chat')
+        """The one place DeviceManager announces a change (app.events.bus)."""
+        if self.events:
+            self.events.publish(topic, payload)
 
     def _set_device_name(self, name: str) -> None:
         """Adopt the name the device reports, wherever we keep a copy of it.
@@ -279,7 +281,7 @@ class DeviceManager:
         from app.config import runtime_config
         self._device_name = name
         runtime_config.set_device_name(name, "device")
-        if self.socketio:
+        if self.events:
             try:
                 self._publish('device_name', {'name': name})
             except Exception as e:
@@ -707,7 +709,7 @@ class DeviceManager:
                 logger.warning(f"BLE keepalive failed: {e} — marking for restart")
                 self._connected = False
                 self._ble_permanently_failed = True
-                if self.socketio:
+                if self.events:
                     self._publish('device_status', {
                         'connected': False,
                     })
@@ -884,7 +886,7 @@ class DeviceManager:
                 logger.debug(f"Blocked channel msg from {sender}, stored but not emitted")
                 return
 
-            if self.socketio:
+            if self.events:
                 snr = data.get('SNR', data.get('snr'))
                 path_len_raw = path_len_packed
                 pkt_payload = data.get('pkt_payload')
@@ -1052,7 +1054,7 @@ class DeviceManager:
                 logger.debug(f"Blocked DM from {sender_key[:12]}, stored but not emitted")
                 return
 
-            if self.socketio:
+            if self.events:
                 self._publish('new_message', {
                     'type': 'dm',
                     'contact_pubkey': sender_key,
@@ -1110,7 +1112,7 @@ class DeviceManager:
             logger.info(f"ACK received: {ack_code}" +
                          (f" (dm_id={dm_id})" if dm_id else ""))
 
-            if self.socketio:
+            if self.events:
                 # Emit the ORIGINAL expected_ack (from DB) so frontend can match
                 # the DOM element. Retry sends generate new ack codes, but the
                 # DOM still has the original expected_ack from the first send.
@@ -1135,7 +1137,7 @@ class DeviceManager:
                     self.db.update_dm_delivery_info(
                         dm_id, ctx['attempt'], ctx['max_attempts'], ctx['path'],
                         ctx.get('hash_size', 1))
-                    if self.socketio:
+                    if self.events:
                         self._publish('dm_delivered_info', {
                             'dm_id': dm_id,
                             'attempt': ctx['attempt'],
@@ -1256,7 +1258,7 @@ class DeviceManager:
                     'last_advert': int(time.time()),
                 }
                 logger.info(f"Cache contact added to pending (advert): {name} ({pubkey[:8]}...)")
-                if self.socketio:
+                if self.events:
                     self._publish('pending_contact', {
                         'public_key': pubkey,
                         'name': name,
@@ -1300,14 +1302,10 @@ class DeviceManager:
                 logger.warning(f"Failed to refresh contacts after path update: {e}")
 
             # Invalidate contacts cache so UI gets fresh path data
-            try:
-                from app.routes.api import invalidate_contacts_cache
-                invalidate_contacts_cache()
-            except ImportError:
-                pass
+            self._publish('contacts.changed')
 
             # Notify UI about path change
-            if self.socketio:
+            if self.events:
                 self._publish('path_changed', {
                     'public_key': pubkey,
                 })
@@ -1324,7 +1322,7 @@ class DeviceManager:
                             dm_id=dm_id,
                         )
                         logger.info(f"PATH delivery confirmed for dm_id={dm_id}")
-                        if self.socketio:
+                        if self.events:
                             self._publish('ack', {
                                 'expected_ack': ack_code,
                                 'dm_id': dm_id,
@@ -1342,7 +1340,7 @@ class DeviceManager:
                             self.db.update_dm_delivery_info(
                                 dm_id, ctx['attempt'], ctx['max_attempts'], discovered_path,
                                 disc_hash_size)
-                            if self.socketio:
+                            if self.events:
                                 self._publish('dm_delivered_info', {
                                     'dm_id': dm_id,
                                     'attempt': ctx['attempt'],
@@ -1381,7 +1379,7 @@ class DeviceManager:
                             recent['id'], recent['delivery_attempt'],
                             recent['delivery_max_attempts'], discovered_path,
                             backfill_hash_size)
-                        if self.socketio:
+                        if self.events:
                             self._publish('dm_delivered_info', {
                                 'dm_id': recent['id'],
                                 'attempt': recent['delivery_attempt'],
@@ -1652,7 +1650,7 @@ class DeviceManager:
             correlated_msg_id = matched['msg_id'] if matched else None
 
             # Emit SocketIO event for real-time UI update
-            if self.socketio:
+            if self.events:
                 payload = {
                     'pkt_payload': pkt_payload,
                     'path': path,
@@ -1780,7 +1778,7 @@ class DeviceManager:
                         logger.warning(f"Failed to auto-ignore {pubkey[:8]}: {e}")
                     return  # no socket emit -> no badge -> no notification
 
-                if self.socketio:
+                if self.events:
                     self._publish('pending_contact', {
                         'public_key': pubkey,
                         'name': name,
@@ -1828,7 +1826,7 @@ class DeviceManager:
             self._ble_keepalive_task.cancel()
             self._ble_keepalive_task = None
 
-        if self.socketio:
+        if self.events:
             self._publish('device_status', {
                 'connected': False,
             })
@@ -1853,7 +1851,7 @@ class DeviceManager:
                 await self._connect()
                 if self._connected:
                     logger.info("Reconnected successfully")
-                    if self.socketio:
+                    if self.events:
                         self._publish('device_status', {
                             'connected': True,
                         })
@@ -1874,10 +1872,10 @@ class DeviceManager:
                     logger.debug(f"disconnect() during force-reconnect raised: {e}")
             self.mc = None
             self._connected = False
-            if self.socketio:
+            if self.events:
                 self._publish('device_status', {'connected': False})
             await self._connect()
-            if self._connected and self.socketio:
+            if self._connected and self.events:
                 self._publish('device_status', {'connected': True})
             return self._connected
         except Exception as e:
@@ -2154,7 +2152,7 @@ class DeviceManager:
                             raw_packet=raw_packet)
 
             # Emit SocketIO event so sender's UI updates immediately
-            if self.socketio:
+            if self.events:
                 self._publish('new_message', {
                     'type': 'channel',
                     'channel_idx': channel_idx,
@@ -2391,11 +2389,7 @@ class DeviceManager:
         path_hash_mode = hash_size - 1  # 0=1B, 1=2B, 2=3B
         await self.mc.commands.change_contact_path(contact, path_hex, path_hash_mode=path_hash_mode)
         # Invalidate contacts cache so UI gets fresh path data
-        try:
-            from app.routes.api import invalidate_contacts_cache
-            invalidate_contacts_cache()
-        except ImportError:
-            pass
+        self._publish('contacts.changed')
 
     async def _restore_primary_path(self, contact, contact_pubkey: str):
         """Restore the primary configured path on the device after retry exhaustion."""
@@ -2452,7 +2446,7 @@ class DeviceManager:
     def _emit_retry_status(self, dm_id: int, expected_ack: str,
                             attempt: int, max_attempts: int):
         """Notify frontend about retry progress."""
-        if self.socketio:
+        if self.events:
             self._publish('dm_retry_status', {
                 'dm_id': dm_id,
                 'expected_ack': expected_ack,
@@ -2463,7 +2457,7 @@ class DeviceManager:
     def _emit_retry_failed(self, dm_id: int, expected_ack: str,
                             attempt: int = 0, max_attempts: int = 0):
         """Notify frontend that all retry attempts were exhausted."""
-        if self.socketio:
+        if self.events:
             self._publish('dm_retry_failed', {
                 'dm_id': dm_id,
                 'expected_ack': expected_ack,
@@ -2533,7 +2527,7 @@ class DeviceManager:
                 dm.get('delivery_max_attempts') or 1,
                 path_hex,
                 bf_hash_size)
-            if self.socketio:
+            if self.events:
                 self._publish('dm_delivered_info', {
                     'dm_id': dm_id,
                     'attempt': dm.get('delivery_attempt') or 1,
@@ -2849,7 +2843,7 @@ class DeviceManager:
 
         logger.info(f"DM delivery confirmed: dm_id={dm_id}, ack={ack_code}")
 
-        if self.socketio:
+        if self.events:
             # Emit original expected_ack so frontend can match the DOM element
             original_ack = ack_code
             dm = self.db.get_dm_by_id(dm_id)
@@ -3965,11 +3959,7 @@ class DeviceManager:
                            f"({contact.get('public_key', '')[:12]}...)")
         elif old_flags & CONTACT_FLAG_REMOTE_CLI and not flags & CONTACT_FLAG_REMOTE_CLI:
             logger.info(f"Remote CLI permission revoked from {name}")
-        try:
-            from app.routes.api import invalidate_contacts_cache
-            invalidate_contacts_cache()
-        except ImportError:
-            pass
+        self._publish('contacts.changed')
         return {'success': True, 'message': f'Flags changed for {name}',
                 'old_flags': old_flags, 'flags': flags}
 

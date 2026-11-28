@@ -22,6 +22,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.fakes import bus_for
+
 pytest.importorskip('meshcore', reason='app.device_manager needs the meshcore lib')
 
 from meshcore.commands.contact import ContactCommands  # noqa: E402
@@ -154,8 +156,10 @@ def commands():
 
 @pytest.fixture
 def dm(commands):
+    sio = FakeSocketIO()
     manager = DeviceManager(config=SimpleNamespace(MC_DEVICE_NAME='auto'),
-                            db=FakeDB(), socketio=FakeSocketIO())
+                            db=FakeDB(), events=bus_for(sio))
+    manager.sio = sio                 # what the bus forwarded to Socket.IO
     manager.mc = FakeMC(commands)
     manager._connected = True
     manager._fw_ver_code = 14
@@ -309,7 +313,7 @@ def test_remote_cli_command_is_stored_with_its_type(dm):
 
     [stored] = dm.db.dms
     assert (stored['txt_type'], stored['content']) == (3, 'get wifi.pwd')
-    [(name, data)] = dm.socketio.emitted
+    [(name, data)] = dm.sio.emitted
     assert name == 'new_message' and data['txt_type'] == 3
 
 

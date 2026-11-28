@@ -25,7 +25,7 @@ REAL_SLEEP = asyncio.sleep
 
 def make_dm(use_ble=False):
     dm = DeviceManager(config=SimpleNamespace(MC_DEVICE_NAME='auto', use_ble=use_ble),
-                       db=None, socketio=None)
+                       db=None, events=None)
     dm.attempts = 0
 
     async def failing_connect():

@@ -13,6 +13,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.fakes import bus_for
+
 pytest.importorskip('meshcore', reason='app.device_manager needs the meshcore lib')
 
 from meshcore.events import Event, EventType  # noqa: E402
@@ -90,8 +92,10 @@ def firmware():
 
 @pytest.fixture
 def dm(firmware):
+    sio = FakeSocketIO()
     manager = DeviceManager(config=SimpleNamespace(MC_DEVICE_NAME='auto'),
-                            db=FakeDB(), socketio=FakeSocketIO())
+                            db=FakeDB(), events=bus_for(sio))
+    manager.sio = sio                 # what the bus forwarded to Socket.IO
     manager.mc = SimpleNamespace(commands=firmware)
     manager._connected = True
     manager._device_name = 'MarWoj'
@@ -162,7 +166,7 @@ class TestSendChannelMessage:
         assert result['success'] is False
         assert 'Device did not accept the message' in result['error']
         assert dm.db.messages == []
-        assert dm.socketio.emitted == []
+        assert dm.sio.emitted == []
         assert dm._pending_echoes == []
 
     def test_message_is_not_sent_when_the_scope_was_refused(self, dm, firmware):

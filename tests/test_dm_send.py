@@ -24,6 +24,9 @@ from types import SimpleNamespace
 
 import pytest
 
+from app.events.bus import EventBus
+from tests.fakes import bus_for
+
 pytest.importorskip('meshcore', reason='app.device_manager needs the meshcore lib')
 
 from meshcore.events import Event, EventType  # noqa: E402
@@ -85,7 +88,7 @@ def make_manager(loop, *pubkeys):
     for k in pubkeys:
         db.upsert_contact(k, name=k[:4], source='device')
     manager = DeviceManager(config=SimpleNamespace(MC_DEVICE_NAME='auto'),
-                            db=db, socketio=SimpleNamespace(emit=lambda *a, **k: None))
+                            db=db, events=EventBus())
     manager.mc = FakeMC(*pubkeys)
     manager._connected = True
     manager._loop = loop
@@ -376,8 +379,8 @@ def receiver(loop):
     """A manager whose radio holds no contacts yet, recording emits and refreshes."""
     dm = make_manager(loop)
     dm.emitted = []
-    dm.socketio = SimpleNamespace(emit=lambda event, data, namespace=None:
-                                  dm.emitted.append((event, data)))
+    dm.events = bus_for(SimpleNamespace(emit=lambda event, data, namespace=None:
+                                        dm.emitted.append((event, data))))
     dm.refreshes = []
     dm.on_refresh = None        # callable run by the contacts refresh, or an exception
 

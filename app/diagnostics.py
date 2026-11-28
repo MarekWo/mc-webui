@@ -167,10 +167,9 @@ class _Session:
 class DiagnosticsManager:
     """Owns capture lifecycle, stored captures, and upload."""
 
-    def __init__(self, config, db, socketio=None):
+    def __init__(self, config, db):
         self.config = config
         self.db = db
-        self.socketio = socketio
         self.device_manager = None   # set by main.py after DeviceManager exists
         # Hot-path flag: call sites test this before building any arguments,
         # so a stopped capture costs one attribute load.

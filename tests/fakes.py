@@ -368,6 +368,14 @@ class Emit:
     kwargs: dict
 
 
+def bus_for(socketio):
+    """An EventBus wired as in create_app(), forwarding to ``socketio``
+    (anything with emit(event, data, namespace=None))."""
+    from app.events.bus import EventBus
+    from app.web.wiring import wire_event_subscribers
+    return wire_event_subscribers(EventBus(), socketio)
+
+
 class FakeSocketIO:
     def __init__(self):
         self.emits: List[Emit] = []
@@ -456,11 +464,12 @@ class DeviceHarness:
         self.clock = FakeClock()
         self.clock.install(monkeypatch, dm_module)
         self.socketio = FakeSocketIO()
+        self.bus = bus_for(self.socketio)
         self.mc = FakeMeshCore(self.clock)
         self.mc.self_info = {'name': DEVICE_NAME, 'public_key': SELF_PUBKEY}
         self.loop = LoopThread()
         self.config = config or Config({'MC_DEVICE_NAME': 'auto'})
-        self.dm = dm_module.DeviceManager(self.config, db, self.socketio)
+        self.dm = dm_module.DeviceManager(self.config, db, self.bus)
         self.dm.mc = self.mc
         self.dm._loop = self.loop.loop
         self.dm._connected = True

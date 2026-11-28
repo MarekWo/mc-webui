@@ -26,11 +26,13 @@ from app.device_manager import (
     parse_meshcore_uri,
 )
 from app.diagnostics import DiagnosticsManager
+from app.events.bus import EventBus
 from app.log_handler import MemoryLogHandler
 from app.observer import ObserverManager
 from app.routes.views import views_bp
 from app.routes.api import api_bp
 from app.routes.i18n import i18n_bp
+from app.web.wiring import wire_event_subscribers
 from app import version as app_version  # resolved on first use, not at import
 
 logger = logging.getLogger(__name__)
@@ -315,8 +317,14 @@ def create_app(testing=False, database=None, manager=None):
     # Initialize SocketIO
     socketio.init_app(app, cors_allowed_origins="*", async_mode='threading')
 
+    # One bus per app: create_app() runs many times in tests, while `socketio`
+    # is module-global, so a shared bus would collect duplicate subscribers.
+    events = EventBus()
+    wire_event_subscribers(events, socketio)
+    app.events = events
+
     # Initialize in-memory log handler (ring buffer + WebSocket broadcast)
-    log_handler = MemoryLogHandler(capacity=2000, socketio=socketio)
+    log_handler = MemoryLogHandler(capacity=2000, events=events)
     log_handler.setLevel(logging.DEBUG)
     log_handler.setFormatter(logging.Formatter('%(message)s'))
     if not testing:
@@ -338,18 +346,18 @@ def create_app(testing=False, database=None, manager=None):
         _migrate_legacy_settings_files(db)
 
     # Observer: MQTT packet capture (starts once the device connects)
-    observer_manager = ObserverManager(db, socketio)
+    observer_manager = ObserverManager(db, events)
     app.observer_manager = observer_manager
 
     # Diagnostics: on-demand support capture (idle unless the user starts one)
-    diagnostics = DiagnosticsManager(config, db, socketio)
+    diagnostics = DiagnosticsManager(config, db)
     app.diagnostics = diagnostics
 
     # v2: Initialize and start device manager
     if manager is not None:
         device_manager = manager
     else:
-        device_manager = DeviceManager(config, db, socketio, observer=observer_manager,
+        device_manager = DeviceManager(config, db, events, observer=observer_manager,
                                        diagnostics=diagnostics)
     app.device_manager = device_manager
     observer_manager.device_manager = device_manager

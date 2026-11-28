@@ -16,6 +16,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.fakes import bus_for
+
 pytest.importorskip('meshcore', reason='app.device_manager needs the meshcore lib')
 
 from meshcore.events import Event, EventType  # noqa: E402
@@ -81,8 +83,8 @@ class TestAdvertisement:
         entry and its emit keep reporting 0."""
         db.set_setting_json('manual_add_contacts', True)
         emitted = []
-        dm.socketio = SimpleNamespace(emit=lambda event, data, namespace=None:
-                                      emitted.append((event, data)))
+        dm.events = bus_for(SimpleNamespace(emit=lambda event, data, namespace=None:
+                                            emitted.append((event, data))))
 
         run(dm._on_advertisement(self.advert()))
 

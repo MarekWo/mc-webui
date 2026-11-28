@@ -12,13 +12,13 @@ from threading import Lock
 
 
 class MemoryLogHandler(logging.Handler):
-    """Logging handler that stores records in a ring buffer and broadcasts via SocketIO."""
+    """Logging handler that stores records in a ring buffer and publishes each as `log_entry`."""
 
-    def __init__(self, capacity=2000, socketio=None):
+    def __init__(self, capacity=2000, events=None):
         super().__init__()
         self.capacity = capacity
         self.buffer = deque(maxlen=capacity)
-        self.socketio = socketio
+        self.events = events  # app.events.bus.EventBus, or None
         self._lock = Lock()
         self._seq = 0  # monotonic sequence for client catch-up
 
@@ -39,8 +39,8 @@ class MemoryLogHandler(logging.Handler):
                 self.buffer.append(entry)
 
             # Broadcast to connected clients
-            if self.socketio:
-                self.socketio.emit('log_entry', entry, namespace='/logs')
+            if self.events:
+                self.events.publish('log_entry', entry)
         except Exception:
             self.handleError(record)
 

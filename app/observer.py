@@ -189,9 +189,9 @@ class ObserverManager:
     STATUS_EMIT_MIN_INTERVAL = 2.0  # seconds between observer_status socket emits
     ADVERT_CHECK_INTERVAL_SEC = 600  # how often the advert loop re-checks the schedule
 
-    def __init__(self, db, socketio=None):
+    def __init__(self, db, events=None):
         self.db = db
-        self.socketio = socketio
+        self.events = events  # app.events.bus.EventBus, or None
         self.device_manager = None  # set by main.py once DeviceManager exists
         self._lifecycle_lock = threading.Lock()
         self._clients = []          # per-broker dicts; list ref swapped atomically
@@ -535,15 +535,14 @@ class ObserverManager:
         return status
 
     def _emit_status(self, force=False):
-        if not self.socketio:
+        if not self.events:
             return
         now = time.time()
         if not force and (now - self._last_status_emit) < self.STATUS_EMIT_MIN_INTERVAL:
             return
         self._last_status_emit = now
         try:
-            self.socketio.emit('observer_status', self._live_status(),
-                               namespace='/chat')
+            self.events.publish('observer_status', self._live_status())
         except Exception as e:
             logger.debug(f"Observer: status emit failed: {e}")
 

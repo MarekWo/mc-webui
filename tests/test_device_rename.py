@@ -16,6 +16,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.fakes import bus_for
+
 pytest.importorskip('meshcore', reason='app.device_manager needs the meshcore lib')
 
 from meshcore.events import EventType  # noqa: E402
@@ -129,8 +131,10 @@ def dm(firmware, monkeypatch):
     monkeypatch.setattr(RuntimeConfig, '_device_name', None)
     monkeypatch.setattr(RuntimeConfig, '_device_name_source', 'config')
 
+    sio = FakeSocketIO()
     manager = DeviceManager(config=SimpleNamespace(MC_DEVICE_NAME='auto'),
-                            db=FakeDB(), socketio=FakeSocketIO())
+                            db=FakeDB(), events=bus_for(sio))
+    manager.sio = sio                 # what the bus forwarded to Socket.IO
     manager.mc = SimpleNamespace(commands=firmware)
     manager._connected = True
     manager._device_name = firmware.name
@@ -153,7 +157,7 @@ def test_rename_is_adopted_everywhere(dm):
     assert dm.device_name == 'MarWoj Tester 2'
     assert runtime_config.get_device_name() == 'MarWoj Tester 2'
     assert runtime_config.get_device_name_source() == 'device'
-    assert dm.socketio.announced_names() == ['MarWoj Tester 2']
+    assert dm.sio.announced_names() == ['MarWoj Tester 2']
     assert dm.db.device == {'public_key': PUBLIC_KEY, 'name': 'MarWoj Tester 2'}
 
 
@@ -226,7 +230,7 @@ def test_lost_reply_still_adopts_the_name_the_device_took(dm, firmware):
 
     assert result['success'] is False
     assert dm.device_name == 'MarWoj Tester 2'
-    assert dm.socketio.announced_names() == ['MarWoj Tester 2']
+    assert dm.sio.announced_names() == ['MarWoj Tester 2']
 
 
 def test_unanswered_read_back_is_not_cached_as_device_info(dm, firmware):
