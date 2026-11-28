@@ -38,6 +38,8 @@ from app.services.clock import ClockService
 from app.services.device import DeviceService
 from app.services.regions import RegionsService
 from app.services.telemetry import TelemetryService
+from app.services.operations import OperationRegistry
+from app.services.repeaters import BUSY_ERROR, RepeaterBusy, RepeaterService
 from app.services.legacy import failure
 
 # Forced to DEBUG by app.main.configure_logging() at startup, not here at import.
@@ -203,11 +205,7 @@ class DeviceManager:
         # Repeater administration (My Repeaters panel + console commands).
         # The companion firmware tracks a single pending remote request, so
         # concurrent repeater operations would corrupt each other's matching.
-        self._repeater_lock = threading.Lock()
-        self._repeater_sessions = {}  # {public_key: {is_admin, permissions, logged_in_at}}
-        # Single-slot waiter for a repeater CLI text reply (guarded by
-        # _repeater_lock: only one remote command is ever in flight).
-        self._cli_waiter = None  # {'prefix': 12-hex, 'event': threading.Event, 'reply': str|None}
+        # The lock, sessions and CLI waiter live in RepeaterService (R8).
 
         # Services (stage 3, R7+). They reach the radio through this facade,
         # so tests that swap dm.mc or dm.execute reach them too.
@@ -216,6 +214,8 @@ class DeviceManager:
         self.clock = ClockService(self)
         self.regions = RegionsService(self, lambda: self.db)
         self.telemetry = TelemetryService(self)
+        self.operations = OperationRegistry(publish=self._publish)
+        self.repeaters = RepeaterService(self, find_contact=lambda key: self.find_contact(key))
 
 
     # -- state owned by the gateway, under the old names ---------------------
@@ -357,6 +357,26 @@ class DeviceManager:
     @_consecutive_stats_failures.setter
     def _consecutive_stats_failures(self, value):
         self.device.consecutive_stats_failures = value
+
+    @property
+    def _repeater_lock(self):
+        return self.repeaters.lock
+
+    @property
+    def _repeater_sessions(self):
+        return self.repeaters.sessions
+
+    @_repeater_sessions.setter
+    def _repeater_sessions(self, value):
+        self.repeaters.sessions = value
+
+    @property
+    def _cli_waiter(self):
+        return self.repeaters.cli_waiter
+
+    @_cli_waiter.setter
+    def _cli_waiter(self, value):
+        self.repeaters.cli_waiter = value
 
     @property
     def _clock_sync_task(self):
@@ -1037,14 +1057,9 @@ class DeviceManager:
             # repeater_cmd_wait() are consumed here and never stored as
             # chat DMs. Unmatched CLI replies (e.g. console fire-and-forget
             # `cmd`) keep the legacy behavior and land in the DM panel.
-            if data.get('txt_type') == 1:
-                waiter = self._cli_waiter
-                prefix = (data.get('pubkey_prefix') or '').lower()
-                if waiter and prefix and waiter['prefix'] == prefix:
-                    waiter['reply'] = data.get('text', '')
-                    waiter['event'].set()
-                    logger.debug(f"CLI reply consumed from {prefix}")
-                    return
+            if data.get('txt_type') == 1 and self.repeaters.offer_cli_reply(
+                    data.get('pubkey_prefix'), data.get('text', '')):
+                return
 
             ts = data.get('timestamp', int(time.time()))
             content = data.get('text', '')
@@ -3304,322 +3319,81 @@ class DeviceManager:
 
     # ── Repeater Management ──────────────────────────────────────────
 
-    REPEATER_BUSY_ERROR = 'Another repeater operation is in progress'
+    REPEATER_BUSY_ERROR = BUSY_ERROR
 
-    def _locked_repeater_execute(self, coro, timeout: int, error_label: str) -> Dict:
-        """Run one remote repeater request under the repeater lock.
+    # Each call is one operation (R8: id, bus events); the 2.x dicts are built here.
 
-        The companion firmware tracks a single pending remote request
-        (each new send clears the previous one), so all repeater
-        operations must be serialized app-side.
-        """
-        if not self._repeater_lock.acquire(timeout=180):
-            coro.close()
-            return {'success': False, 'error': self.REPEATER_BUSY_ERROR, 'busy': True}
+    def _repeater_op(self, kind: str, target: str, fn, ok, timeout_flag: bool = False) -> Dict:
         try:
-            result = self.execute(coro, timeout=timeout)
-            if result is not None:
-                return {'success': True, 'data': result}
-            return {'success': False, 'error': f'No {error_label} response (timeout)'}
-        finally:
-            self._repeater_lock.release()
+            result = self.operations.run(f'repeater.{kind}', target, lambda op: fn())
+        except RepeaterBusy as e:
+            return {'success': False, 'error': str(e), 'busy': True}
+        except RadioTimeout as e:
+            out = {'success': False, 'error': str(e)}
+            if timeout_flag:
+                out['timeout'] = True
+            return out
+        except Exception as e:
+            return failure(e)
+        return ok(result)
 
     def repeater_login(self, name_or_key: str, password: str) -> Dict:
-        """Log into a repeater and capture the granted role.
-
-        A wrong password is indistinguishable from an unreachable
-        repeater: the firmware simply never replies, so both surface
-        as a timeout.
-        """
-        if not self.is_connected:
-            return {'success': False, 'error': 'Device not connected'}
-        contact, error = self.find_contact(name_or_key)
-        if error:
-            return {'success': False, 'error': error}
-        coro = self._repeater_login_async(contact, password)
-        if not self._repeater_lock.acquire(timeout=180):
-            coro.close()
-            return {'success': False, 'error': self.REPEATER_BUSY_ERROR, 'busy': True}
-        try:
-            result = self.execute(coro, timeout=75)
-            if result.get('success'):
-                pubkey = (contact.get('public_key') or '').lower()
-                self._repeater_sessions[pubkey] = {
-                    'is_admin': result.get('is_admin', False),
-                    'permissions': result.get('permissions'),
-                    'logged_in_at': time.time(),
-                }
-            return result
-        except Exception as e:
-            logger.error(f"Repeater login failed: {e}")
-            return {'success': False, 'error': str(e)}
-        finally:
-            self._repeater_lock.release()
-
-    async def _repeater_login_async(self, contact: Dict, password: str) -> Dict:
-        """Send login and wait for a LOGIN_SUCCESS from this repeater."""
-        from meshcore.events import EventType
-        res = await self.mc.commands.send_login(contact, password)
-        if res is None or getattr(res, 'type', None) == EventType.ERROR:
-            detail = getattr(res, 'payload', None) if res is not None else 'no response from device'
-            return {'success': False, 'error': f'Failed to send login: {detail}'}
-        timeout = 30.0
-        payload = getattr(res, 'payload', None) or {}
-        if isinstance(payload, dict) and 'suggested_timeout' in payload:
-            timeout = payload['suggested_timeout'] / 800
-        timeout = min(max(timeout, contact.get('timeout', 0) or 0, 15.0), 60.0)
-        prefix = (contact.get('public_key') or '')[:12]
-        event = await self.mc.wait_for_event(
-            EventType.LOGIN_SUCCESS,
-            attribute_filters={'pubkey_prefix': prefix},
-            timeout=timeout,
-        )
-        if event is None:
-            return {
-                'success': False,
-                'error': 'No response — repeater unreachable or wrong password',
-                'timeout': True,
-            }
-        ev_payload = getattr(event, 'payload', None) or {}
-        return {
-            'success': True,
-            'is_admin': bool(ev_payload.get('is_admin')),
-            'permissions': ev_payload.get('permissions'),
-            'name': contact.get('adv_name', ''),
-        }
+        """Log into a repeater and capture the granted role (RepeaterService)."""
+        return self._repeater_op(
+            'login', name_or_key, lambda: self.repeaters.login(name_or_key, password),
+            lambda r: {'success': True, **r}, timeout_flag=True)
 
     def get_repeater_session(self, public_key: str) -> Optional[Dict]:
         """Return the in-memory login session for a repeater, if any."""
-        return self._repeater_sessions.get((public_key or '').lower())
+        return self.repeaters.session(public_key)
 
     def repeater_logout(self, name_or_key: str) -> Dict:
-        """Log out of a repeater."""
-        if not self.is_connected:
-            return {'success': False, 'error': 'Device not connected'}
-        contact, error = self.find_contact(name_or_key)
-        if error:
-            return {'success': False, 'error': error}
-        coro = self.mc.commands.send_logout(contact)
-        if not self._repeater_lock.acquire(timeout=180):
-            coro.close()
-            return {'success': False, 'error': self.REPEATER_BUSY_ERROR, 'busy': True}
-        try:
-            self.execute(coro, timeout=15)
-            self._repeater_sessions.pop((contact.get('public_key') or '').lower(), None)
-            return {'success': True, 'message': f'Logged out of {contact.get("adv_name", name_or_key)}'}
-        except Exception as e:
-            logger.error(f"Repeater logout failed: {e}")
-            return {'success': False, 'error': str(e)}
-        finally:
-            self._repeater_lock.release()
+        return self._repeater_op(
+            'logout', name_or_key, lambda: self.repeaters.logout(name_or_key),
+            lambda name: {'success': True, 'message': f'Logged out of {name}'})
 
     def repeater_cmd(self, name_or_key: str, cmd: str) -> Dict:
         """Send a command to a repeater (fire-and-forget; reply arrives as a DM)."""
-        if not self.is_connected:
-            return {'success': False, 'error': 'Device not connected'}
-        contact, error = self.find_contact(name_or_key)
-        if error:
-            return {'success': False, 'error': error}
-        coro = self.mc.commands.send_cmd(contact, cmd)
-        if not self._repeater_lock.acquire(timeout=180):
-            coro.close()
-            return {'success': False, 'error': self.REPEATER_BUSY_ERROR, 'busy': True}
-        try:
-            self.execute(coro, timeout=15)
-            msg = f'Command sent to {contact.get("adv_name", name_or_key)}: {cmd}'
-            return {'success': True, 'message': msg}
-        except Exception as e:
-            logger.error(f"Repeater cmd failed: {e}")
-            return {'success': False, 'error': str(e)}
-        finally:
-            self._repeater_lock.release()
+        return self._repeater_op(
+            'cmd', name_or_key, lambda: self.repeaters.send_cmd(name_or_key, cmd),
+            lambda name: {'success': True, 'message': f'Command sent to {name}: {cmd}'})
 
     def repeater_cmd_wait(self, name_or_key: str, cmd: str, timeout: float = 45.0) -> Dict:
-        """Send a CLI command to a repeater and wait for its text reply.
+        """Send a CLI command to a repeater and wait for its text reply."""
+        return self._repeater_op(
+            'cli', name_or_key, lambda: self.repeaters.cli(name_or_key, cmd, timeout),
+            lambda r: {'success': True, **r}, timeout_flag=True)
 
-        The reply arrives asynchronously as a CONTACT_MSG_RECV with
-        txt_type=1 and carries no protocol-level correlation, so we rely
-        on serialization (repeater lock = single command in flight) plus
-        a sender-prefix match in _on_dm_received.
-        """
-        if not self.is_connected:
-            return {'success': False, 'error': 'Device not connected'}
-        contact, error = self.find_contact(name_or_key)
-        if error:
-            return {'success': False, 'error': error}
-        coro = self.mc.commands.send_cmd(contact, cmd)
-        if not self._repeater_lock.acquire(timeout=180):
-            coro.close()
-            return {'success': False, 'error': self.REPEATER_BUSY_ERROR, 'busy': True}
-        try:
-            prefix = (contact.get('public_key') or '')[:12].lower()
-            waiter = {'prefix': prefix, 'event': threading.Event(), 'reply': None}
-            self._cli_waiter = waiter
-            started = time.time()
-
-            res = self.execute(coro, timeout=15)
-            wait_s = 30.0
-            payload = getattr(res, 'payload', None) or {}
-            if isinstance(payload, dict) and 'suggested_timeout' in payload:
-                wait_s = payload['suggested_timeout'] / 800
-            wait_s = min(max(wait_s, 10.0), float(timeout))
-
-            if waiter['event'].wait(timeout=wait_s):
-                elapsed_ms = int((time.time() - started) * 1000)
-                return {'success': True, 'reply': waiter['reply'] or '', 'elapsed_ms': elapsed_ms}
-            return {'success': False,
-                    'error': f'No reply from repeater within {wait_s:.0f}s',
-                    'timeout': True}
-        except Exception as e:
-            logger.error(f"repeater_cmd_wait failed: {e}")
-            return {'success': False, 'error': str(e)}
-        finally:
-            self._cli_waiter = None
-            self._repeater_lock.release()
+    def _repeater_req(self, kind: str, name_or_key: str, *args) -> Dict:
+        # No 'timeout' flag on a missing answer: the routes answer 500 (pinned
+        # new-repeater-timeout-500, fixed with /api/v1).
+        return self._repeater_op(
+            kind, name_or_key, lambda: self.repeaters.request(name_or_key, kind, *args),
+            lambda data: {'success': True, 'data': data})
 
     def repeater_req_status(self, name_or_key: str) -> Dict:
-        """Request status from a repeater."""
-        if not self.is_connected:
-            return {'success': False, 'error': 'Device not connected'}
-        contact, error = self.find_contact(name_or_key)
-        if error:
-            return {'success': False, 'error': error}
-        try:
-            contact_timeout = contact.get('timeout', 0) or 0
-            return self._locked_repeater_execute(
-                self.mc.commands.req_status_sync(contact, contact_timeout, min_timeout=15),
-                timeout=120,
-                error_label='status',
-            )
-        except Exception as e:
-            logger.error(f"req_status failed: {e}")
-            return {'success': False, 'error': str(e)}
+        return self._repeater_req('status', name_or_key)
 
     def repeater_req_regions(self, name_or_key: str) -> Dict:
-        """Request regions from a repeater."""
-        if not self.is_connected:
-            return {'success': False, 'error': 'Device not connected'}
-        contact, error = self.find_contact(name_or_key)
-        if error:
-            return {'success': False, 'error': error}
-        try:
-            contact_timeout = contact.get('timeout', 0) or 0
-            return self._locked_repeater_execute(
-                self.mc.commands.req_regions_sync(contact, contact_timeout),
-                timeout=120,
-                error_label='regions',
-            )
-        except Exception as e:
-            logger.error(f"req_regions failed: {e}")
-            return {'success': False, 'error': str(e)}
+        return self._repeater_req('regions', name_or_key)
 
     def repeater_req_owner(self, name_or_key: str) -> Dict:
-        """Request owner info from a repeater."""
-        if not self.is_connected:
-            return {'success': False, 'error': 'Device not connected'}
-        contact, error = self.find_contact(name_or_key)
-        if error:
-            return {'success': False, 'error': error}
-        try:
-            contact_timeout = contact.get('timeout', 0) or 0
-            return self._locked_repeater_execute(
-                self.mc.commands.req_owner_sync(contact, contact_timeout),
-                timeout=120,
-                error_label='owner',
-            )
-        except Exception as e:
-            logger.error(f"req_owner failed: {e}")
-            return {'success': False, 'error': str(e)}
+        return self._repeater_req('owner', name_or_key)
 
     def repeater_req_acl(self, name_or_key: str) -> Dict:
-        """Request access control list from a repeater."""
-        if not self.is_connected:
-            return {'success': False, 'error': 'Device not connected'}
-        contact, error = self.find_contact(name_or_key)
-        if error:
-            return {'success': False, 'error': error}
-        try:
-            contact_timeout = contact.get('timeout', 0) or 0
-            return self._locked_repeater_execute(
-                self.mc.commands.req_acl_sync(contact, contact_timeout, min_timeout=15),
-                timeout=120,
-                error_label='ACL',
-            )
-        except Exception as e:
-            logger.error(f"req_acl failed: {e}")
-            return {'success': False, 'error': str(e)}
+        return self._repeater_req('acl', name_or_key)
 
     def repeater_req_clock(self, name_or_key: str) -> Dict:
-        """Request clock/basic info from a repeater."""
-        if not self.is_connected:
-            return {'success': False, 'error': 'Device not connected'}
-        contact, error = self.find_contact(name_or_key)
-        if error:
-            return {'success': False, 'error': error}
-        try:
-            contact_timeout = contact.get('timeout', 0) or 0
-            return self._locked_repeater_execute(
-                self.mc.commands.req_basic_sync(contact, contact_timeout),
-                timeout=120,
-                error_label='clock',
-            )
-        except Exception as e:
-            logger.error(f"req_clock failed: {e}")
-            return {'success': False, 'error': str(e)}
+        return self._repeater_req('clock', name_or_key)
 
     def repeater_req_mma(self, name_or_key: str, from_secs: int, to_secs: int) -> Dict:
-        """Request min/max/avg sensor data from a repeater."""
-        if not self.is_connected:
-            return {'success': False, 'error': 'Device not connected'}
-        contact, error = self.find_contact(name_or_key)
-        if error:
-            return {'success': False, 'error': error}
-        try:
-            contact_timeout = contact.get('timeout', 0) or 0
-            return self._locked_repeater_execute(
-                self.mc.commands.req_mma_sync(contact, from_secs, to_secs, contact_timeout, min_timeout=15),
-                timeout=120,
-                error_label='MMA',
-            )
-        except Exception as e:
-            logger.error(f"req_mma failed: {e}")
-            return {'success': False, 'error': str(e)}
+        return self._repeater_req('mma', name_or_key, from_secs, to_secs)
 
     def repeater_req_telemetry(self, name_or_key: str) -> Dict:
-        """Request telemetry (Cayenne LPP) from a repeater."""
-        if not self.is_connected:
-            return {'success': False, 'error': 'Device not connected'}
-        contact, error = self.find_contact(name_or_key)
-        if error:
-            return {'success': False, 'error': error}
-        try:
-            contact_timeout = contact.get('timeout', 0) or 0
-            return self._locked_repeater_execute(
-                self.mc.commands.req_telemetry_sync(contact, contact_timeout, min_timeout=15),
-                timeout=120,
-                error_label='telemetry',
-            )
-        except Exception as e:
-            logger.error(f"req_telemetry failed: {e}")
-            return {'success': False, 'error': str(e)}
+        return self._repeater_req('telemetry', name_or_key)
 
     def repeater_req_neighbours(self, name_or_key: str) -> Dict:
-        """Request neighbours from a repeater."""
-        if not self.is_connected:
-            return {'success': False, 'error': 'Device not connected'}
-        contact, error = self.find_contact(name_or_key)
-        if error:
-            return {'success': False, 'error': error}
-        try:
-            contact_timeout = contact.get('timeout', 0) or 0
-            return self._locked_repeater_execute(
-                self.mc.commands.fetch_all_neighbours(contact, timeout=contact_timeout, min_timeout=15),
-                timeout=120,
-                error_label='neighbours',
-            )
-        except Exception as e:
-            logger.error(f"req_neighbours failed: {e}")
-            return {'success': False, 'error': str(e)}
+        return self._repeater_req('neighbours', name_or_key)
 
     def resolve_contact_name(self, pubkey_prefix: str) -> str:
         """Resolve a contact name from pubkey prefix using device memory and DB cache."""
