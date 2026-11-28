@@ -31,15 +31,7 @@ from app.observer import ObserverManager
 from app.routes.views import views_bp
 from app.routes.api import api_bp
 from app.routes.i18n import i18n_bp
-from app.version import RELEASE_VERSION, VERSION_STRING, GIT_BRANCH
-
-# Configure logging
-logging.basicConfig(
-    level=getattr(logging, config.MC_LOG_LEVEL, logging.INFO),
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-)
-# The meshcore library logs PINs and remote commands in clear at DEBUG
-install_library_log_filter()
+from app import version as app_version  # resolved on first use, not at import
 
 logger = logging.getLogger(__name__)
 
@@ -56,7 +48,18 @@ class WerkzeugWebSocketFilter(logging.Filter):
         return True
 
 
-logging.getLogger('werkzeug').addFilter(WerkzeugWebSocketFilter())
+def configure_logging():
+    """Process-wide logging setup. Called by create_app(), not at import."""
+    logging.basicConfig(
+        level=getattr(logging, config.MC_LOG_LEVEL, logging.INFO),
+        format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+    )
+    # The meshcore library logs PINs and remote commands in clear at DEBUG
+    install_library_log_filter()
+    logging.getLogger('werkzeug').addFilter(WerkzeugWebSocketFilter())
+    # device_manager's DEBUG records reach the console, the log viewer and
+    # diagnostics even though the root level is INFO.
+    logging.getLogger('app.device_manager').setLevel(logging.DEBUG)
 
 # Initialize SocketIO globally
 socketio = SocketIO()
@@ -243,14 +246,31 @@ def _cleanup_legacy_jsonl(data_dir: Path):
                 logger.warning(f"Could not remove {f.name}: {e}")
 
 
-def create_app():
-    """Create and configure Flask application"""
+def create_app(testing=False, database=None, manager=None):
+    """Create and configure Flask application.
+
+    testing=True builds the same app (blueprints, Socket.IO handlers, context
+    processor, observer and diagnostics objects) without touching the process
+    or the data directory: no logging setup, no root log handler, no legacy
+    file migrations, no device thread, no advert scheduler, no wait-for-device
+    thread, no background scheduler. `database` (a Database) and `manager`
+    (a DeviceManager or a stand-in) are injected; without `manager` a real,
+    never-started DeviceManager is built, i.e. "device not connected".
+    The production path (testing=False, nothing injected) is unchanged.
+    """
     global db, device_manager
+
+    if testing and database is None:
+        raise ValueError("create_app(testing=True) needs an injected database")
+
+    if not testing:
+        configure_logging()
 
     app = Flask(__name__)
 
     # Load configuration
     app.config['DEBUG'] = config.FLASK_DEBUG
+    app.config['TESTING'] = testing
     app.config['SECRET_KEY'] = 'mc-webui-secret-key-change-in-production'
 
     # Behind a reverse proxy (Nginx Proxy Manager, see docs/https-setup.md) every
@@ -270,9 +290,9 @@ def create_app():
     def inject_globals():
         lang = i18n.resolve_lang()
         return {
-            'release': RELEASE_VERSION,
-            'version': VERSION_STRING,
-            'git_branch': GIT_BRANCH,
+            'release': app_version.RELEASE_VERSION,
+            'version': app_version.VERSION_STRING,
+            'git_branch': app_version.GIT_BRANCH,
             'transport_type': config.transport_type,
             # Demo mode reaches the templates here rather than through MC_CONFIG,
             # because the fullscreen iframe pages (console, repeaters, contacts,
@@ -299,17 +319,78 @@ def create_app():
     log_handler = MemoryLogHandler(capacity=2000, socketio=socketio)
     log_handler.setLevel(logging.DEBUG)
     log_handler.setFormatter(logging.Formatter('%(message)s'))
-    logging.getLogger().addHandler(log_handler)
+    if not testing:
+        logging.getLogger().addHandler(log_handler)
     app.log_handler = log_handler
 
     # v2: Initialize database (auto-detect device-named DB or use default)
-    db_path = _resolve_db_path()
-    db = Database(db_path)
+    if database is not None:
+        db = database
+    else:
+        db_path = _resolve_db_path()
+        db = Database(db_path)
     app.db = db
 
     # One-time seed: add Letsmesh Analyzer row so it behaves like any other entry.
     db.seed_default_analyzers()
 
+    if not testing:
+        _migrate_legacy_settings_files(db)
+
+    # Observer: MQTT packet capture (starts once the device connects)
+    observer_manager = ObserverManager(db, socketio)
+    app.observer_manager = observer_manager
+
+    # Diagnostics: on-demand support capture (idle unless the user starts one)
+    diagnostics = DiagnosticsManager(config, db, socketio)
+    app.diagnostics = diagnostics
+
+    # v2: Initialize and start device manager
+    if manager is not None:
+        device_manager = manager
+    else:
+        device_manager = DeviceManager(config, db, socketio, observer=observer_manager,
+                                       diagnostics=diagnostics)
+    app.device_manager = device_manager
+    observer_manager.device_manager = device_manager
+    diagnostics.device_manager = device_manager
+
+    if testing:
+        return app
+
+    observer_manager.start_advert_scheduler()
+
+    # Pick the database file that belongs to the connected radio before the
+    # connect sequence writes anything (device row, channels) into it.
+    device_manager.on_device_identity = lambda public_key: _migrate_db_to_pubkey(db, public_key)
+
+    # Start device connection in background (non-blocking)
+    device_manager.start()
+
+    _start_device_name_watch()
+
+    # Start background scheduler (archiving, contact cleanup, message retention).
+    # init_*_schedule and the jobs themselves call api.get_*_settings(), which
+    # touches current_app.db — so the scheduler module needs an app reference
+    # to push app_context, and the init paths must run inside a context too.
+    from app.archiver.manager import (
+        schedule_daily_archiving,
+        init_retention_schedule,
+        set_flask_app as _archiver_set_app,
+    )
+    _archiver_set_app(app)
+    with app.app_context():
+        schedule_daily_archiving()
+        init_retention_schedule(db=db)
+
+    logger.info(f"mc-webui v2 started — transport: {config.transport_type}")
+    logger.info(f"Database: {db.db_path}")
+
+    return app
+
+
+def _migrate_legacy_settings_files(db):
+    """One-time moves of the v2.0 JSON state files into the database."""
     # Migrate settings from .webui_settings.json to DB (one-time)
     settings_file = Path(config.MC_CONFIG_DIR) / ".webui_settings.json"
     if settings_file.exists() and db.get_setting('manual_add_contacts') is None:
@@ -345,29 +426,9 @@ def create_app():
         except Exception as e:
             logger.warning(f"Failed to migrate .read_status.json: {e}")
 
-    # Observer: MQTT packet capture (starts once the device connects)
-    observer_manager = ObserverManager(db, socketio)
-    app.observer_manager = observer_manager
 
-    # Diagnostics: on-demand support capture (idle unless the user starts one)
-    diagnostics = DiagnosticsManager(config, db, socketio)
-    app.diagnostics = diagnostics
-
-    # v2: Initialize and start device manager
-    device_manager = DeviceManager(config, db, socketio, observer=observer_manager,
-                                   diagnostics=diagnostics)
-    app.device_manager = device_manager
-    observer_manager.device_manager = device_manager
-    diagnostics.device_manager = device_manager
-    observer_manager.start_advert_scheduler()
-
-    # Pick the database file that belongs to the connected radio before the
-    # connect sequence writes anything (device row, channels) into it.
-    device_manager.on_device_identity = lambda public_key: _migrate_db_to_pubkey(db, public_key)
-
-    # Start device connection in background (non-blocking)
-    device_manager.start()
-
+def _start_device_name_watch():
+    """Once the device connects: runtime name, DB rename, device row, v1 import."""
     # Update runtime config when device connects, then run migrations if needed
     def _wait_for_device_name():
         """Wait for device manager to connect and update runtime config."""
@@ -415,25 +476,6 @@ def create_app():
         logger.warning("Timeout waiting for device connection")
 
     threading.Thread(target=_wait_for_device_name, daemon=True).start()
-
-    # Start background scheduler (archiving, contact cleanup, message retention).
-    # init_*_schedule and the jobs themselves call api.get_*_settings(), which
-    # touches current_app.db — so the scheduler module needs an app reference
-    # to push app_context, and the init paths must run inside a context too.
-    from app.archiver.manager import (
-        schedule_daily_archiving,
-        init_retention_schedule,
-        set_flask_app as _archiver_set_app,
-    )
-    _archiver_set_app(app)
-    with app.app_context():
-        schedule_daily_archiving()
-        init_retention_schedule(db=db)
-
-    logger.info(f"mc-webui v2 started — transport: {config.transport_type}")
-    logger.info(f"Database: {db.db_path}")
-
-    return app
 
 
 # ============================================================
