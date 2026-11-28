@@ -1565,8 +1565,56 @@ def _execute_console_command(args: list) -> str:
         return f"Unknown command: {cmd}\nType 'help' for available commands."
 
 
+_shutdown_lock = threading.Lock()
+_shut_down = False
+
+
+def shutdown():
+    """Stop the radio and the scheduler once (SIGTERM, atexit, or a server hook).
+
+    Bounded by RadioGateway.stop() (about 6 s), inside Docker's 10 s grace.
+    Safe to call more than once and before create_app() ran.
+    """
+    global _shut_down
+    with _shutdown_lock:
+        if _shut_down:
+            return
+        _shut_down = True
+    logger.info("Shutting down")
+    if device_manager is not None:
+        try:
+            device_manager.stop()
+        except Exception as e:
+            logger.error(f"Radio shutdown failed: {e}")
+    try:
+        from app.archiver.manager import stop_scheduler
+        stop_scheduler()
+    except Exception as e:
+        logger.error(f"Scheduler shutdown failed: {e}")
+
+
+def install_shutdown_handlers():
+    """For the `python -m app.main` entry point only, never from create_app():
+    tests build many apps and must not register process-wide handlers.
+
+    Python is PID 1 in the container and ignores SIGTERM without a handler,
+    so `docker stop` used to wait 10 s and then kill the radio mid-frame.
+    """
+    import atexit
+    import signal
+    import sys
+
+    def on_sigterm(signum, frame):
+        shutdown()
+        sys.exit(0)
+
+    atexit.register(shutdown)
+    signal.signal(signal.SIGTERM, on_sigterm)
+
+
 if __name__ == '__main__':
     app = create_app()
+    install_shutdown_handlers()
     socketio.run(
         app,
         host=config.FLASK_HOST,
