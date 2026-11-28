@@ -344,3 +344,118 @@ class TestDmRouteStatus:
         resp = post(dm, PUB)
         assert resp.status_code == 500
         assert resp.get_json()['error'].startswith('Device error sending DM: ')
+
+
+# ================================================================
+# Incoming DM from a sender known only by key prefix
+# ================================================================
+
+def incoming(prefix, text='hi', sender_timestamp=1795000000):
+    return Event(EventType.CONTACT_MSG_RECV, {
+        'type': 'PRIV', 'pubkey_prefix': prefix, 'text': text, 'txt_type': 0,
+        'sender_timestamp': sender_timestamp, 'path_len': 1, 'SNR': 5.0})
+
+
+def receive(dm, event):
+    asyncio.run_coroutine_threadsafe(dm._on_dm_received(event), dm._loop).result(timeout=5)
+
+
+def contacts_rows(db):
+    with db._connect() as conn:
+        return [r['public_key'] for r in conn.execute('SELECT public_key FROM contacts')]
+
+
+def dm_rows(db):
+    with db._connect() as conn:
+        return [dict(r) for r in conn.execute(
+            'SELECT id, contact_pubkey, content FROM direct_messages ORDER BY id')]
+
+
+@pytest.fixture
+def receiver(loop):
+    """A manager whose radio holds no contacts yet, recording emits and refreshes."""
+    dm = make_manager(loop)
+    dm.emitted = []
+    dm.socketio = SimpleNamespace(emit=lambda event, data, namespace=None:
+                                  dm.emitted.append((event, data)))
+    dm.refreshes = []
+    dm.on_refresh = None        # callable run by the contacts refresh, or an exception
+
+    async def get_contacts(lastmod=0, timeout=5):
+        dm.refreshes.append(lastmod)
+        if isinstance(dm.on_refresh, Exception):
+            raise dm.on_refresh
+        if dm.on_refresh:
+            dm.on_refresh()
+
+    dm.mc.commands.get_contacts = get_contacts
+    return dm
+
+
+def put_on_radio(dm, key, in_db=True):
+    dm.mc.contacts[key] = {'public_key': key, 'adv_name': 'Kosu', 'name': 'Kosu'}
+    if in_db:
+        dm.db.upsert_contact(key, name='Kosu', source='device')
+
+
+class TestIncomingPrefix:
+    def test_known_prefix_is_stored_under_the_full_key(self, receiver):
+        put_on_radio(receiver, PUB)
+        receive(receiver, incoming(PUB[:12]))
+        assert [r['contact_pubkey'] for r in dm_rows(receiver.db)] == [PUB]
+        assert receiver.refreshes == []
+        assert receiver.emitted[0][1]['contact_pubkey'] == PUB
+
+    def test_contact_the_app_has_not_fetched_yet_is_refreshed(self, receiver):
+        """The firmware added the contact itself; mc.contacts lags behind."""
+        receiver.on_refresh = lambda: put_on_radio(receiver, PUB, in_db=False)
+
+        receive(receiver, incoming(PUB[:12]))
+
+        assert len(receiver.refreshes) == 1
+        assert [r['contact_pubkey'] for r in dm_rows(receiver.db)] == [PUB]
+        assert contacts_rows(receiver.db) == [PUB]
+        assert receiver.emitted[0][1]['contact_pubkey'] == PUB
+
+    def test_unresolved_prefix_creates_no_contact(self, receiver):
+        receiver.on_refresh = ConnectionError('link down')
+
+        receive(receiver, incoming(PUB[:12], 'who am i'))
+
+        assert dm_rows(receiver.db) == [{'id': 1, 'contact_pubkey': None, 'content': 'who am i'}]
+        assert contacts_rows(receiver.db) == []
+        assert receiver.emitted == []
+
+    def test_unresolved_retry_is_deduplicated(self, receiver):
+        receive(receiver, incoming(PUB[:12], 'who am i'))
+        receive(receiver, incoming(PUB[:12], 'who am i'))           # firmware retry
+        receive(receiver, incoming(PUB[:12], 'who am i', sender_timestamp=1795000099))
+        assert len(dm_rows(receiver.db)) == 2
+
+    def test_ambiguous_prefix_creates_no_contact(self, receiver):
+        put_on_radio(receiver, PUB)
+        put_on_radio(receiver, TWIN)
+
+        receive(receiver, incoming(PUB[:12]))
+
+        assert dm_rows(receiver.db)[0]['contact_pubkey'] is None
+        assert sorted(contacts_rows(receiver.db)) == sorted([PUB, TWIN])
+
+    def test_next_dm_from_the_sender_brings_the_earlier_one_back(self, receiver):
+        receive(receiver, incoming(PUB[:12], 'first'))
+        put_on_radio(receiver, PUB)
+
+        receive(receiver, incoming(PUB[:12], 'second', sender_timestamp=1795000099))
+
+        assert [(r['contact_pubkey'], r['content']) for r in dm_rows(receiver.db)] \
+            == [(PUB, 'first'), (PUB, 'second')]
+        assert sorted(m['content'] for m in receiver.db.get_dm_messages(PUB)) == ['first', 'second']
+
+    def test_contact_sync_brings_it_back(self, receiver):
+        receive(receiver, incoming(PUB[:12], 'first'))
+        put_on_radio(receiver, PUB, in_db=False)
+
+        receiver._sync_contacts_to_db()
+
+        assert dm_rows(receiver.db)[0]['contact_pubkey'] == PUB
+        assert [c['contact_pubkey'] for c in receiver.db.get_dm_conversations()] == [PUB]

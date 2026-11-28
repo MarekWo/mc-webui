@@ -875,6 +875,9 @@ class DeviceManager:
             )
             device_keys.add(pubkey.lower())
 
+        # Incoming DMs stored while their sender's key was unknown
+        self.db.relink_orphaned_incoming_dms(device_keys)
+
         # Downgrade stale 'device' contacts to 'advert' (cache-only)
         stale = self.db.downgrade_stale_device_contacts(device_keys)
         if stale:
@@ -1053,6 +1056,39 @@ class DeviceManager:
         except Exception as e:
             logger.error(f"Error handling channel message: {e}")
 
+    async def _resolve_dm_sender(self, key: str):
+        """(full public key, name) for an incoming DM's sender key or prefix.
+
+        Tries the device contacts, then the DB cache, then refreshes the
+        device contacts once: mc.contacts can lag behind the firmware (a
+        contact it added on its own), and the firmware decrypts only DMs from
+        contacts it holds. Returns the key unchanged when nothing resolves it.
+        """
+        if not key:
+            return '', ''
+        if len(key) == 64:
+            contact = (self.mc.contacts or {}).get(key) or {} if self.mc else {}
+            return key, contact.get('name', '')
+        matches = self._match_contact_key(key)
+        if len(matches) == 1:
+            return matches[0]['public_key'].lower(), matches[0].get('name', '')
+        if matches:
+            logger.warning(f"DM sender prefix {key} matches {len(matches)} contacts")
+            return key, ''
+        db_contact = self.db.get_contact_by_prefix(key)
+        if db_contact and len(db_contact['public_key']) == 64:
+            return db_contact['public_key'], db_contact.get('name', '')
+        if self.mc:
+            try:
+                await self.mc.commands.get_contacts(lastmod=getattr(self.mc, '_lastmod', 0))
+            except Exception as e:
+                logger.warning(f"Contacts refresh for DM sender {key} failed: {e}")
+            matches = self._match_contact_key(key)
+            if len(matches) == 1:
+                logger.info(f"DM sender {key} resolved after a contacts refresh")
+                return matches[0]['public_key'].lower(), matches[0].get('name', '')
+        return key, ''
+
     async def _on_dm_received(self, event):
         """Handle incoming direct message."""
         try:
@@ -1073,51 +1109,49 @@ class DeviceManager:
 
             ts = data.get('timestamp', int(time.time()))
             content = data.get('text', '')
-            sender_key = data.get('public_key', data.get('pubkey_prefix', ''))
+            raw_sender = (data.get('public_key') or data.get('pubkey_prefix') or '').lower()
 
-            # Look up sender from contacts — resolve prefix to full public key
-            sender_name = ''
-            if sender_key and self.mc:
-                contact = self.mc.get_contact_by_key_prefix(sender_key)
-                if contact:
-                    sender_name = contact.get('name', '')
-                    full_key = contact.get('public_key', '')
-                    if full_key:
-                        sender_key = full_key
-                elif len(sender_key) < 64:
-                    # Prefix not resolved from in-memory contacts — try DB
-                    db_contact = self.db.get_contact_by_prefix(sender_key)
-                    if db_contact and len(db_contact['public_key']) == 64:
-                        sender_key = db_contact['public_key']
-                        sender_name = db_contact.get('name', '')
+            # Resolve the sender (usually a 6-byte prefix) to a full public key
+            sender_key, sender_name = await self._resolve_dm_sender(raw_sender)
+            # Never key a contact by a bare prefix. The firmware decrypts only
+            # DMs from contacts it holds, so an unresolved sender means even the
+            # contacts refresh in _resolve_dm_sender failed. The DM is then
+            # stored without a contact, its raw_json keeping the prefix, and is
+            # attached once the key is known (relink_orphaned_incoming_dms).
+            orphan = len(sender_key) != 64
 
             # Receiver-side dedup: skip duplicate retries
             sender_ts = data.get('sender_timestamp')
-            if sender_key and content:
+            if raw_sender and content:
+                dedup_key = None if orphan else sender_key
                 if sender_ts:
-                    existing = self.db.find_dm_duplicate(sender_key, content,
-                                                         sender_timestamp=sender_ts)
+                    existing = self.db.find_dm_duplicate(dedup_key, content,
+                                                         sender_timestamp=sender_ts,
+                                                         orphan_prefix=raw_sender)
                 else:
-                    existing = self.db.find_dm_duplicate(sender_key, content,
-                                                         window_seconds=300)
+                    existing = self.db.find_dm_duplicate(dedup_key, content,
+                                                         window_seconds=300,
+                                                         orphan_prefix=raw_sender)
                 if existing:
-                    logger.info(f"DM dedup: skipping retry from {sender_key[:8]}...")
+                    logger.info(f"DM dedup: skipping retry from {raw_sender[:8]}...")
                     return
 
             # Check if sender is blocked
-            is_blocked = sender_key and self.db.is_contact_blocked(sender_key)
+            is_blocked = not orphan and self.db.is_contact_blocked(sender_key)
 
-            if sender_key:
+            if not orphan:
                 # Only upsert with name if we have a real name (not just a prefix)
                 self.db.upsert_contact(
                     public_key=sender_key,
                     name=sender_name,  # empty string won't overwrite existing name
                     source='message',
                 )
+                # Earlier DMs from this sender, stored while its key was unknown
+                self.db.relink_orphaned_incoming_dms([sender_key])
 
             txt_type = data.get('txt_type') or 0
             dm_id = self.db.insert_direct_message(
-                contact_pubkey=sender_key,
+                contact_pubkey=None if orphan else sender_key,
                 direction='in',
                 content=content,
                 timestamp=ts,
@@ -1128,6 +1162,11 @@ class DeviceManager:
                 pkt_payload=data.get('pkt_payload'),
                 raw_json=json.dumps(data, default=str),
             )
+
+            if orphan:
+                logger.warning(f"DM #{dm_id} from unknown sender {raw_sender or '(no key)'}: "
+                               f"stored without a contact until its key is known")
+                return
 
             if txt_type == TXT_TYPE_CLI_COMMAND:
                 # The companion hands these over only when it refused to run

@@ -1193,34 +1193,81 @@ class Database:
                 logger.info(f"Re-linked {cursor.rowcount} orphaned DMs to {public_key[:12]}...")
             return cursor.rowcount
 
-    def find_dm_duplicate(self, contact_pubkey: str, content: str,
+    def find_dm_duplicate(self, contact_pubkey: Optional[str], content: str,
                            sender_timestamp: int = None,
-                           window_seconds: int = 300) -> Optional[Dict]:
+                           window_seconds: int = 300,
+                           orphan_prefix: str = '') -> Optional[Dict]:
         """Check for duplicate incoming DM (for receiver-side dedup).
 
         If sender_timestamp is provided, matches exact (sender, timestamp, text).
         Otherwise falls back to time-window match (same sender + text within window).
+        With contact_pubkey None, the sender is the one whose key prefix
+        (orphan_prefix) is in the raw_json of a DM stored without a contact.
         """
-        contact_pubkey = contact_pubkey.lower()
+        if contact_pubkey:
+            sender_sql = "contact_pubkey = ?"
+            sender_arg = contact_pubkey.lower()
+        elif orphan_prefix:
+            sender_sql = "contact_pubkey IS NULL AND raw_json LIKE ?"
+            sender_arg = '%"pubkey_prefix": "' + orphan_prefix.lower() + '"%'
+        else:
+            return None
         with self._connect() as conn:
             if sender_timestamp is not None:
                 row = conn.execute(
-                    """SELECT id FROM direct_messages
-                       WHERE contact_pubkey = ? AND direction = 'in'
+                    f"""SELECT id FROM direct_messages
+                       WHERE {sender_sql} AND direction = 'in'
                        AND content = ? AND sender_timestamp = ?
                        LIMIT 1""",
-                    (contact_pubkey, content, sender_timestamp)
+                    (sender_arg, content, sender_timestamp)
                 ).fetchone()
             else:
                 cutoff = int(time.time()) - window_seconds
                 row = conn.execute(
-                    """SELECT id FROM direct_messages
-                       WHERE contact_pubkey = ? AND direction = 'in'
+                    f"""SELECT id FROM direct_messages
+                       WHERE {sender_sql} AND direction = 'in'
                        AND content = ? AND timestamp > ?
                        LIMIT 1""",
-                    (contact_pubkey, content, cutoff)
+                    (sender_arg, content, cutoff)
                 ).fetchone()
             return dict(row) if row else None
+
+    def relink_orphaned_incoming_dms(self, public_keys) -> int:
+        """Attach incoming DMs stored without a contact to their sender.
+
+        Such a DM keeps the sender's key prefix in raw_json (pubkey_prefix).
+        It goes to the one key among public_keys that starts with that
+        prefix, provided that key is in the contacts table; a prefix that
+        matches several keys stays unattached.
+        """
+        keys = [k.lower() for k in public_keys if k and len(k) == 64]
+        if not keys:
+            return 0
+        relinked = 0
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT id, raw_json FROM direct_messages "
+                "WHERE contact_pubkey IS NULL AND direction = 'in' "
+                "AND raw_json LIKE '%pubkey_prefix%'"
+            ).fetchall()
+            for row in rows:
+                try:
+                    prefix = (json.loads(row['raw_json']).get('pubkey_prefix') or '').lower()
+                except (ValueError, AttributeError):
+                    continue
+                matches = [k for k in keys if prefix and k.startswith(prefix)]
+                if len(matches) != 1:
+                    continue
+                cursor = conn.execute(
+                    """UPDATE direct_messages SET contact_pubkey = ?
+                       WHERE id = ? AND contact_pubkey IS NULL
+                       AND EXISTS (SELECT 1 FROM contacts WHERE public_key = ?)""",
+                    (matches[0], row['id'], matches[0])
+                )
+                relinked += cursor.rowcount
+        if relinked:
+            logger.info(f"Re-linked {relinked} incoming DMs stored without a contact")
+        return relinked
 
     # ================================================================
     # Echoes
