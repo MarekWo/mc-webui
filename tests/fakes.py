@@ -126,8 +126,8 @@ class FakeClock:
 
     def install(self, monkeypatch, module):
         """Give ``module`` this clock (its ``time`` and ``asyncio`` names only)."""
-        monkeypatch.setattr(module, 'time', _TimeProxy(self))
-        monkeypatch.setattr(module, 'asyncio', _AsyncioProxy(self))
+        monkeypatch.setattr(module, 'time', _TimeProxy(self), raising=False)
+        monkeypatch.setattr(module, 'asyncio', _AsyncioProxy(self), raising=False)
 
 
 class _TimeProxy:
@@ -449,6 +449,19 @@ SELF_PUBKEY = '9cebbd27' + '00' * 28
 DEVICE_NAME = 'MarWoj'
 
 
+def service_modules():
+    """Every app.services module that uses ``time`` or ``asyncio`` (they get the fake clock)."""
+    import importlib
+    import pkgutil
+    import app.services
+    found = []
+    for info in pkgutil.iter_modules(app.services.__path__):
+        module = importlib.import_module(f'app.services.{info.name}')
+        if hasattr(module, 'time') or hasattr(module, 'asyncio'):
+            found.append(module)
+    return found
+
+
 class DeviceHarness:
     """A real DeviceManager on a fake radio, connected, handlers subscribed.
 
@@ -465,6 +478,8 @@ class DeviceHarness:
         self.clock.install(monkeypatch, dm_module)
         import app.radio.gateway as gateway_module
         self.clock.install(monkeypatch, gateway_module)   # reconnect/liveness moved there (R3)
+        for module in service_modules():                   # R7+: services keep their own time/asyncio
+            self.clock.install(monkeypatch, module)
         self.socketio = FakeSocketIO()
         self.bus = bus_for(self.socketio)
         self.mc = FakeMeshCore(self.clock)

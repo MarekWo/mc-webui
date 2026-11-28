@@ -30,11 +30,14 @@ from app.domain.packets import (
 )
 from app.radio.gateway import RadioGateway
 from app.radio.commands import (
-    RadioError, RadioRejected, RadioTimeout,
+    NotConnected, RadioError, RadioRejected, RadioTimeout,
     _event_error_text, _event_failed, _reply_was_lost, check,
 )
 from app.redact import redact_command
+from app.services.clock import ClockService
 from app.services.device import DeviceService
+from app.services.regions import RegionsService
+from app.services.telemetry import TelemetryService
 from app.services.legacy import failure
 
 # Forced to DEBUG by app.main.configure_logging() at startup, not here at import.
@@ -196,7 +199,6 @@ class DeviceManager:
         self._pending_acks = {}     # {ack_code_hex: dm_id} — maps retry acks to DM
         self._retry_tasks = {}      # {dm_id: asyncio.Task} — active retry coroutines
         self._retry_context = {}    # {dm_id: {attempt, max_attempts, path}} — for _on_ack
-        self._clock_sync_task = None      # asyncio.Task for periodic device-clock sync
 
         # Repeater administration (My Repeaters panel + console commands).
         # The companion firmware tracks a single pending remote request, so
@@ -211,6 +213,9 @@ class DeviceManager:
         # so tests that swap dm.mc or dm.execute reach them too.
         self.device = DeviceService(self, send_lock=self._send_lock,
                                     on_name_adopted=self._adopt_renamed)
+        self.clock = ClockService(self)
+        self.regions = RegionsService(self, lambda: self.db)
+        self.telemetry = TelemetryService(self)
 
 
     # -- state owned by the gateway, under the old names ---------------------
@@ -352,6 +357,14 @@ class DeviceManager:
     @_consecutive_stats_failures.setter
     def _consecutive_stats_failures(self, value):
         self.device.consecutive_stats_failures = value
+
+    @property
+    def _clock_sync_task(self):
+        return self.clock.task
+
+    @_clock_sync_task.setter
+    def _clock_sync_task(self, value):
+        self.clock.task = value
 
     @property
     def is_connected(self) -> bool:
@@ -621,9 +634,7 @@ class DeviceManager:
 
             # Pin the device RTC to the host clock — runs once immediately, then
             # hourly. Restarted on every reconnect, same as the watcher above.
-            if self._clock_sync_task and not self._clock_sync_task.done():
-                self._clock_sync_task.cancel()
-            self._clock_sync_task = asyncio.ensure_future(self._clock_sync_loop())
+            self.clock.start()
 
         except Exception as e:
             logger.error(f"Device connection failed: {e}")
@@ -1930,73 +1941,10 @@ class DeviceManager:
         return self._gateway.force_reconnect(timeout)
 
     async def _sync_device_clock(self):
-        """Set the device RTC from the host clock when it has drifted.
-
-        The companion RTC free-runs between manual sets and drifts badly on
-        boards without a 32 kHz crystal (~1 hour per few weeks observed).
-        Everything the device stamps itself inherits that error — most visibly
-        the sender_timestamp on repeater CLI packets, which the firmware's
-        `clock sync` copies straight into the repeater's RTC.
-
-        One-way only: CMD_SET_DEVICE_TIME is rejected by the firmware when the
-        new value is older than the current one, so a device running *fast*
-        cannot be corrected from here at all — it needs a reboot, which drops
-        VolatileRTCClock back to its 2024 base and lets a forward set through.
-        That case is logged loudly rather than retried silently every hour.
-        """
-        from meshcore.events import EventType
-
-        # Below this, a set_time round-trip costs more than the drift it fixes.
-        DRIFT_THRESHOLD_SEC = 30
-
-        try:
-            event = await asyncio.wait_for(self.mc.commands.get_time(), timeout=10)
-        except Exception as e:
-            logger.warning(f"Clock sync: could not read device time: {e}")
-            return
-        if event is None or getattr(event, 'type', None) == EventType.ERROR:
-            logger.warning("Clock sync: device refused the time query")
-            return
-
-        device_ts = int((getattr(event, 'payload', None) or {}).get('time') or 0)
-        if device_ts <= 0:
-            logger.warning("Clock sync: device returned no time value")
-            return
-        host_ts = int(time.time())
-        drift = device_ts - host_ts
-        if abs(drift) <= DRIFT_THRESHOLD_SEC:
-            logger.debug(f"Clock sync: device within {drift:+d}s of host — leaving it alone")
-            return
-        if drift > 0:
-            logger.warning(
-                f"Device clock is {drift}s AHEAD of the host — the firmware refuses to "
-                f"move a clock backwards, so this cannot be fixed without rebooting "
-                f"the device. Repeater clock syncs will carry the error until then."
-            )
-            return
-
-        try:
-            res = await asyncio.wait_for(self.mc.commands.set_time(host_ts), timeout=10)
-        except Exception as e:
-            logger.warning(f"Clock sync: set_time failed: {e}")
-            return
-        if res is None or getattr(res, 'type', None) == EventType.ERROR:
-            logger.warning(f"Clock sync: device rejected set_time({host_ts})")
-            return
-        logger.info(f"Device clock was {-drift}s behind — synced to host time ({host_ts})")
+        await self.clock.sync_once()
 
     async def _clock_sync_loop(self):
-        """Sync the device clock on connect, then hourly."""
-        SYNC_INTERVAL_SEC = 3600
-        try:
-            while True:
-                if self._connected and self.mc:
-                    await self._sync_device_clock()
-                await asyncio.sleep(SYNC_INTERVAL_SEC)
-        except asyncio.CancelledError:
-            raise
-        except Exception as e:
-            logger.error(f"Clock sync loop crashed: {e}")
+        await self.clock.loop()
 
     # ================================================================
     # Command Methods (sync — called from Flask routes)
@@ -3280,46 +3228,29 @@ class DeviceManager:
         return self.device.stats()
 
     def request_telemetry(self, contact_name: str) -> Optional[Dict]:
-        """Request telemetry data from a remote sensor node."""
-        if not self.is_connected:
-            return None
+        """Request telemetry from a remote node (TelemetryService).
 
-        contact = self.mc.get_contact_by_name(contact_name)
-        if not contact:
-            return {'error': f"Contact '{contact_name}' not found"}
-
-        try:
-            event = self.execute(
-                self.mc.commands.req_telemetry_sync(contact),
-                timeout=30
-            )
-            if event and hasattr(event, 'payload'):
-                return event.payload
-            return {'error': 'No telemetry response (timeout)'}
-        except Exception as e:
-            logger.error(f"Telemetry request failed: {e}")
-            return {'error': str(e)}
+        None when not connected, {'error': ...} on failure. The sensor list
+        comes back as {'lpp': [...]}, the shape of the companion's own
+        telemetry.
+        """
+        return self._remote_result(self.telemetry.request, contact_name, wrap='lpp')
 
     def request_neighbors(self, contact_name: str) -> Optional[Dict]:
-        """Request neighbor list from a remote node."""
-        if not self.is_connected:
-            return None
+        """Request the neighbour list of a remote node (TelemetryService)."""
+        return self._remote_result(self.telemetry.neighbours, contact_name)
 
-        contact = self.mc.get_contact_by_name(contact_name)
-        if not contact:
-            return {'error': f"Contact '{contact_name}' not found"}
-
+    @staticmethod
+    def _remote_result(request, contact_name, wrap=None):
         try:
-            event = self.execute(
-                self.mc.commands.req_neighbours_sync(contact),
-                timeout=30
-            )
-            if event and hasattr(event, 'payload'):
-                return event.payload
-            return {'error': 'No neighbors response (timeout)'}
+            data = request(contact_name)
+        except NotConnected:
+            return None
         except Exception as e:
-            logger.error(f"Neighbors request failed: {e}")
             return {'error': str(e)}
+        if wrap and not isinstance(data, dict):
+            return {wrap: data}
+        return data
 
     def send_trace(self, path: str) -> Dict:
         """Send a trace packet and wait for trace data response."""
@@ -3890,28 +3821,19 @@ class DeviceManager:
             return failure(e)
 
     def get_clock(self) -> Dict:
-        """Get device clock time."""
-        if not self.is_connected:
-            return {'success': False, 'error': 'Device not connected'}
+        """Get device clock time (ClockService)."""
         try:
-            event = self.execute(self.mc.commands.get_time(), timeout=5)
-            if event and hasattr(event, 'payload'):
-                return {'success': True, 'data': event.payload}
-            return {'success': False, 'error': 'No time response'}
+            return {'success': True, 'data': self.clock.get()}
         except Exception as e:
-            logger.error(f"get_clock failed: {e}")
-            return {'success': False, 'error': str(e)}
+            return failure(e)
 
     def set_clock(self, epoch: int) -> Dict:
-        """Set device clock to given epoch timestamp."""
-        if not self.is_connected:
-            return {'success': False, 'error': 'Device not connected'}
+        """Set device clock to given epoch timestamp (ClockService)."""
         try:
-            self.execute(self.mc.commands.set_time(epoch), timeout=5)
-            return {'success': True, 'message': f'Clock set to {epoch}'}
+            self.clock.set(epoch)
         except Exception as e:
-            logger.error(f"set_clock failed: {e}")
-            return {'success': False, 'error': str(e)}
+            return failure(e)
+        return {'success': True, 'message': f'Clock set to {epoch}'}
 
     def reboot_device(self) -> Dict:
         """Reboot the device (DeviceService)."""
@@ -3922,125 +3844,41 @@ class DeviceManager:
         return self.device.run_device_cli(command)
 
     def set_flood_scope(self, scope: str) -> Dict:
-        """Set flood message scope."""
-        if not self.is_connected:
-            return {'success': False, 'error': 'Device not connected'}
+        """Set flood message scope (RegionsService)."""
         try:
-            self.execute(self.mc.commands.set_flood_scope(scope), timeout=5)
-            return {'success': True, 'message': f'Scope set to: {scope}'}
+            self.regions.set_flood_scope(scope)
         except Exception as e:
-            logger.error(f"set_flood_scope failed: {e}")
-            return {'success': False, 'error': str(e)}
+            return failure(e)
+        return {'success': True, 'message': f'Scope set to: {scope}'}
 
     def set_flood_scope_key(self, key_hex: Optional[str]) -> Dict:
-        """Set the volatile per-send flood scope by raw 16-byte key (CMD_SET_FLOOD_SCOPE_KEY = 54).
+        """Set the volatile per-send flood scope by raw key (RegionsService).
 
-        Passing None or empty hex clears the scope (firmware falls back to its default).
-        Used on the channel-send hot path in PR #4.
-
-        Returns ``{'timed_out': True}`` when ``execute()`` raises
-        ``FuturesTimeoutError`` so callers can recover via force_reconnect()
-        instead of just surfacing an empty error string to the UI.
+        ``{'timed_out': True}`` on a lost reply, so the channel send can
+        recover via force_reconnect() instead of surfacing an empty error.
         """
-        if not self.is_connected:
-            return {'success': False, 'error': 'Device not connected'}
         try:
-            if not key_hex:
-                key_bytes = b'\x00' * 16
-            else:
-                key_bytes = bytes.fromhex(key_hex)
-                if len(key_bytes) != 16:
-                    return {'success': False, 'error': 'Scope key must be 16 bytes (32 hex chars)'}
-            event = self.execute(self.mc.commands.set_flood_scope(key_bytes), timeout=5)
-            try:
-                check(event)
-            except RadioTimeout:
-                # Same condition as the FuturesTimeoutError below, reported
-                # by meshcore as an event instead of an exception.
-                logger.error("set_flood_scope_key got no reply — device connection likely degraded")
-                return {'success': False, 'error': 'Device not responding (timeout)',
-                        'timed_out': True}
-            except RadioRejected as e:
-                if not key_hex:
-                    # Firmware without scope support refuses the command. There
-                    # is then no scope to clear, which is all that was asked.
-                    logger.debug(f"set_flood_scope_key: clear refused ({e.reason}), "
-                                 "treating as no scope set")
-                    return {'success': True}
-                logger.error(f"set_flood_scope_key refused: {e.reason}")
-                return {'success': False,
-                        'error': f'Device refused the region scope: {e.reason}'}
-            return {'success': True}
-        except FuturesTimeoutError:
-            logger.error("set_flood_scope_key timed out — device connection likely degraded")
-            return {'success': False, 'error': 'Device not responding (timeout)', 'timed_out': True}
+            self.regions.set_flood_scope_key(key_hex)
+        except RadioTimeout as e:
+            return {'success': False, 'error': str(e), 'timed_out': True}
         except Exception as e:
-            logger.error(f"set_flood_scope_key failed: {e}")
-            return {'success': False, 'error': str(e)}
+            return failure(e)
+        return {'success': True}
 
     def set_default_flood_scope(self, name: str, key_hex: str) -> Dict:
-        """Set the firmware's persistent default flood scope (CMD_SET_DEFAULT_FLOOD_SCOPE = 63).
-
-        Passing empty name+key (or name='' / key_hex='') clears the firmware default.
-        Frame format: [0x3F][name: 31 bytes NUL-padded][key: 16 bytes] = 48 bytes.
-        Hand-rolled because the installed meshcore-py (<=2.2.15) has no wrapper.
-        """
-        if not self.is_connected:
-            return {'success': False, 'error': 'Device not connected'}
+        """Set the firmware's persistent default flood scope (RegionsService)."""
         try:
-            from meshcore.events import EventType
-            CMD_SET_DEFAULT_FLOOD_SCOPE = 63
-
-            if not name or not key_hex:
-                # Send just the opcode — firmware clears both name and key.
-                payload = bytes([CMD_SET_DEFAULT_FLOOD_SCOPE])
-            else:
-                name_bytes = name.encode('utf-8')
-                if len(name_bytes) >= 31:
-                    return {'success': False, 'error': 'Name too long (max 30 bytes)'}
-                key_bytes = bytes.fromhex(key_hex)
-                if len(key_bytes) != 16:
-                    return {'success': False, 'error': 'Scope key must be 16 bytes (32 hex chars)'}
-                payload = bytes([CMD_SET_DEFAULT_FLOOD_SCOPE]) + name_bytes.ljust(31, b'\x00') + key_bytes
-
-            event = self.execute(
-                self.mc.commands.send(payload, [EventType.OK, EventType.ERROR]),
-                timeout=5,
-            )
-            if event and getattr(event, 'type', None) == EventType.ERROR:
-                reason = (getattr(event, 'payload', {}) or {}).get('reason', '')
-                # CMD_SET_DEFAULT_FLOOD_SCOPE (63) was introduced in firmware v1.15.0.
-                # Older firmware replies with a generic ERR frame (no specific reason)
-                # or times out — both funnel into this branch.
-                if not reason or reason in ('timeout', 'no_event_received'):
-                    friendly = "Device did not accept the default scope — this requires firmware v1.15 or newer."
-                else:
-                    friendly = f"Device rejected the default scope (reason: {reason})."
-                return {'success': False, 'error': friendly}
-            return {'success': True, 'message': f'Default scope set to: {name or "(cleared)"}'}
+            self.regions.set_default_flood_scope(name, key_hex)
         except Exception as e:
-            logger.error(f"set_default_flood_scope failed: {e}")
-            return {'success': False, 'error': str(e)}
-
-    # NOTE: CMD_GET_DEFAULT_FLOOD_SCOPE (64) / RESP_CODE_DEFAULT_FLOOD_SCOPE (28)
-    # is intentionally NOT implemented here. The installed meshcore-py reader has
-    # no handler for opcode 28 (reader.py:919-921 silently drops unknown opcodes
-    # with a debug log), so we can't reliably wait for its response. Until the
-    # upstream library adds support, mc-webui treats its own `regions.is_default`
-    # row as the source of truth and pushes it one-way to the firmware via CMD 63.
+            return failure(e)
+        return {'success': True, 'message': f'Default scope set to: {name or "(cleared)"}'}
 
     def get_self_telemetry(self) -> Dict:
-        """Get own telemetry data."""
-        if not self.is_connected:
-            return {'success': False, 'error': 'Device not connected'}
+        """Get own telemetry data (TelemetryService)."""
         try:
-            event = self.execute(self.mc.commands.get_self_telemetry(), timeout=5)
-            if event and hasattr(event, 'payload'):
-                return {'success': True, 'data': event.payload}
-            return {'success': False, 'error': 'No telemetry response'}
+            return {'success': True, 'data': self.telemetry.self_telemetry()}
         except Exception as e:
-            logger.error(f"get_self_telemetry failed: {e}")
-            return {'success': False, 'error': str(e)}
+            return failure(e)
 
     def get_param(self, param: str) -> Dict:
         """Get a device parameter (DeviceService)."""

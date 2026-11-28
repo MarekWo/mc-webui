@@ -42,6 +42,7 @@ from app.contacts_cache import get_all_names, get_all_contacts
 from app.geo import sanitize_latlon, scrub_geo
 from app import demo_guard
 from app.redact import command_for_history, redact_command, redact_reply
+from app.services.regions import RegionExists, RegionNotFound, RegionsService
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +50,11 @@ logger = logging.getLogger(__name__)
 def _get_db():
     """Get Database instance from app context."""
     return getattr(current_app, 'db', None)
+
+
+def _regions_service():
+    """RegionsService on this request's database and radio (R7)."""
+    return RegionsService(_get_dm(), _get_db)
 
 
 def _get_dm():
@@ -4500,16 +4506,11 @@ def create_region_api():
         if not db:
             return jsonify({'success': False, 'error': 'Database not available'}), 500
 
-        if db.get_region_by_name(name) is not None:
-            return jsonify({'success': False, 'error': f'Region "{name}" already exists'}), 409
-
-        import sqlite3
         try:
-            rid = db.create_region(name, derive_scope_key_hex(name))
-        except sqlite3.IntegrityError:
-            return jsonify({'success': False, 'error': f'Region "{name}" already exists'}), 409
-
-        return jsonify({'success': True, 'region': db.get_region(rid)}), 201
+            region = _regions_service().create(name)
+        except RegionExists as e:
+            return jsonify({'success': False, 'error': str(e)}), 409
+        return jsonify({'success': True, 'region': region}), 201
     except Exception as e:
         logger.error(f"Error creating region: {e}")
         return jsonify({'success': False, 'error': str(e)}), 500
@@ -4523,24 +4524,10 @@ def delete_region_api(region_id):
         if not db:
             return jsonify({'success': False, 'error': 'Database not available'}), 500
 
-        region = db.get_region(region_id)
-        if region is None:
-            return jsonify({'success': False, 'error': 'Region not found'}), 404
-
-        was_default = bool(region.get('is_default'))
-        db.delete_region(region_id)
-
-        # If we just deleted the firmware default, best-effort clear it on device.
-        warning = None
-        if was_default:
-            dm = _get_dm()
-            if dm and dm.is_connected:
-                try:
-                    res = dm.set_default_flood_scope('', '')
-                    if not res.get('success'):
-                        warning = f"{res.get('error')} Firmware default left as-is."
-                except Exception as e:
-                    warning = f"Could not clear firmware default: {e}"
+        try:
+            warning = _regions_service().delete(region_id)
+        except RegionNotFound as e:
+            return jsonify({'success': False, 'error': str(e)}), 404
 
         out = {'success': True}
         if warning:
@@ -4600,14 +4587,14 @@ def set_channel_scope_api(index):
         if not db:
             return jsonify({'success': False, 'error': 'Database not available'}), 500
 
-        if region_id is not None:
-            if not isinstance(region_id, int):
-                return jsonify({'success': False, 'error': 'region_id must be an integer or null'}), 400
-            if db.get_region(region_id) is None:
-                return jsonify({'success': False, 'error': 'Region not found'}), 404
+        if region_id is not None and not isinstance(region_id, int):
+            return jsonify({'success': False, 'error': 'region_id must be an integer or null'}), 400
 
-        db.set_channel_scope(index, region_id)
-        return jsonify({'success': True, 'scope': db.get_channel_scope(index)}), 200
+        try:
+            scope = _regions_service().set_channel_scope(index, region_id)
+        except RegionNotFound as e:
+            return jsonify({'success': False, 'error': str(e)}), 404
+        return jsonify({'success': True, 'scope': scope}), 200
     except Exception as e:
         logger.error(f"Error setting channel scope: {e}")
         return jsonify({'success': False, 'error': str(e)}), 500
@@ -4625,22 +4612,7 @@ def clear_default_region_api():
         if not db:
             return jsonify({'success': False, 'error': 'Database not available'}), 500
 
-        had_default = db.get_default_region() is not None
-        db.set_default_region(None)
-
-        warning = None
-        if had_default:
-            dm = _get_dm()
-            if dm and dm.is_connected:
-                try:
-                    res = dm.set_default_flood_scope('', '')
-                    if not res.get('success'):
-                        warning = f"{res.get('error')} Your choice is saved locally."
-                except Exception as e:
-                    warning = f"Could not clear firmware default: {e}. Your choice is saved locally."
-            else:
-                warning = 'Device disconnected — choice saved locally; firmware default not updated.'
-
+        warning = _regions_service().clear_default()
         out = {'success': True}
         if warning:
             out['warning'] = warning
@@ -4662,26 +4634,12 @@ def set_default_region_api(region_id):
         if not db:
             return jsonify({'success': False, 'error': 'Database not available'}), 500
 
-        region = db.get_region(region_id)
-        if region is None:
-            return jsonify({'success': False, 'error': 'Region not found'}), 404
+        try:
+            region, warning = _regions_service().set_default(region_id)
+        except RegionNotFound as e:
+            return jsonify({'success': False, 'error': str(e)}), 404
 
-        db.set_default_region(region_id)
-
-        warning = None
-        dm = _get_dm()
-        if dm and dm.is_connected:
-            try:
-                res = dm.set_default_flood_scope(region['name'], region['key_hex'])
-                if not res.get('success'):
-                    # device_manager already returns a user-friendly message here.
-                    warning = f"{res.get('error')} Your choice is saved locally."
-            except Exception as e:
-                warning = f"Could not push to firmware: {e}. Your choice is saved locally."
-        else:
-            warning = 'Device disconnected — choice saved locally; firmware default not updated.'
-
-        out = {'success': True, 'region': db.get_region(region_id)}
+        out = {'success': True, 'region': region}
         if warning:
             out['warning'] = warning
         return jsonify(out), 200
