@@ -18,6 +18,11 @@ Configuration via environment variables:
 - LOG_FILE: Path to log file (default: /var/log/mc-webui-watchdog.log)
 - HTTP_PORT: Port for status endpoint (default: 5051, 0 to disable)
 - AUTO_START: Start stopped containers (default: true, set to 'false' to disable)
+- BACKOFF_FREE_RESTARTS: Restarts for an unresponsive TCP/BLE device before
+  the backoff starts (default: 3)
+- BACKOFF_BASE: First backoff delay in seconds, doubled after each further
+  restart that did not help (default: 120)
+- BACKOFF_MAX: Longest backoff delay in seconds (default: 900)
 """
 
 import os
@@ -37,6 +42,9 @@ CHECK_INTERVAL = int(os.environ.get('CHECK_INTERVAL', '30'))
 LOG_FILE = os.environ.get('LOG_FILE', '/var/log/mc-webui-watchdog.log')
 HTTP_PORT = int(os.environ.get('HTTP_PORT', '5051'))
 AUTO_START = os.environ.get('AUTO_START', 'true').lower() != 'false'
+BACKOFF_FREE_RESTARTS = int(os.environ.get('BACKOFF_FREE_RESTARTS', '3'))
+BACKOFF_BASE = int(os.environ.get('BACKOFF_BASE', '120'))
+BACKOFF_MAX = int(os.environ.get('BACKOFF_MAX', '900'))
 
 # Containers to monitor (v2: single container, no meshcore-bridge)
 CONTAINERS = ['mc-webui']
@@ -468,52 +476,202 @@ def handle_unhealthy_container(container_name: str, status: dict):
         restart_history = restart_history[-50:]
 
 
-def check_device_unresponsive(container_name: str) -> bool:
-    """Check if the container logs indicate the USB device is unresponsive.
+HARD_PATTERNS = [
+    "No response from meshcore node, disconnecting",
+    "Device connected but self_info is empty",
+    "Failed to connect after 10 attempts",
+]
+
+SOFT_PATTERNS = [
+    "get_stats_core failed:",
+    "get_stats_radio failed:",
+    "get_stats_packets failed:",
+    "Failed to get battery:",
+    "Failed to get channel",
+]
+SOFT_THRESHOLD = 5
+
+# Logged by the app once the radio answered and the connection is up
+CONNECTED_PATTERN = "Connected to device:"
+
+
+def logs_show_unresponsive(logs: str) -> bool:
+    """Decide from a slice of container logs whether the device is unresponsive.
 
     Two classes of patterns:
       - HARD: any single occurrence triggers a restart. These are the
         long-standing "device clearly dead" messages.
-      - SOFT: any of these failing >=5 times in the last 2 minutes triggers
+      - SOFT: any of these failing >=5 times in the window triggers
         a restart. Catches the "sluggish but not dead" mode (firmware
         stalls on get_stats / get_bat commands while still answering
         passive RX events).
     """
-    success, stdout, stderr = run_compose_command([
-        'logs', '--since', '2m', container_name
-    ])
-    if not success:
-        return False
-
-    hard_patterns = [
-        "No response from meshcore node, disconnecting",
-        "Device connected but self_info is empty",
-        "Failed to connect after 10 attempts",
-    ]
-
-    soft_patterns = [
-        "get_stats_core failed:",
-        "get_stats_radio failed:",
-        "get_stats_packets failed:",
-        "Failed to get battery:",
-        "Failed to get channel",
-    ]
-    SOFT_THRESHOLD = 5
-
-    for pattern in hard_patterns:
-        if pattern in stdout:
+    for pattern in HARD_PATTERNS:
+        if pattern in logs:
             return True
 
-    for pattern in soft_patterns:
-        if stdout.count(pattern) >= SOFT_THRESHOLD:
-            log(f"Soft-failure threshold tripped: '{pattern}' x{stdout.count(pattern)} in 2m", "WARN")
+    for pattern in SOFT_PATTERNS:
+        if logs.count(pattern) >= SOFT_THRESHOLD:
+            log(f"Soft-failure threshold tripped: '{pattern}' x{logs.count(pattern)} in the log window", "WARN")
             return True
 
     return False
 
 
-def handle_unresponsive_device(container_name: str, status: dict):
-    """Handle an unresponsive device - log details, possibly reset USB, and restart container."""
+def logs_show_connected(logs: str) -> bool:
+    """True when the app logged a successful connection to the device."""
+    return CONNECTED_PATTERN in logs
+
+
+def get_recent_logs(container_name: str, since: str = '2m'):
+    """Container logs since `since` (docker duration), or None when unreadable."""
+    success, stdout, stderr = run_compose_command([
+        'logs', '--since', since, container_name
+    ])
+    return stdout if success else None
+
+
+def check_device_unresponsive(container_name: str) -> bool:
+    """Check if the last 2 minutes of container logs show an unresponsive device."""
+    logs = get_recent_logs(container_name)
+    if logs is None:
+        return False
+    return logs_show_unresponsive(logs)
+
+
+class RestartBackoff:
+    """Spaces out restarts for an unresponsive device that restarts do not fix.
+
+    Over TCP or BLE the radio sits on the far side of a network link. When it
+    stops answering, restarting the container cannot bring it back, and every
+    restart throws away in-memory state (repeater logins, DMs being retried).
+    So the first `free_restarts` restarts happen as before, and each later one
+    waits twice as long as the previous wait, from `base` up to `maximum`.
+
+    The streak ends only on positive evidence: the app logged a connection to
+    the device and then ran `recovery` seconds without a failure. A clean log
+    window alone is not enough, because the app goes quiet once it gives up
+    on its connection attempts while the radio is still gone. For the same
+    reason, `quiet_down` seconds after a restart without any connection count
+    as "still down" even when the window shows no failure.
+
+    Every method takes `now`, so the policy is testable without a clock.
+    """
+
+    def __init__(self, free_restarts: int = 3, base: float = 120, maximum: float = 900,
+                 recovery: float = 300, quiet_down: float = 300):
+        self.free_restarts = free_restarts
+        self.base = base
+        self.maximum = maximum
+        self.recovery = recovery
+        self.quiet_down = quiet_down
+        self.reset()
+
+    def reset(self):
+        self.streak = 0              # restarts since the device was last seen healthy
+        self.last_restart_at = None  # unix time of the latest restart
+        self.next_allowed_at = None  # unix time before which no restart happens
+        self.connected_at = None     # first connection seen after the latest failure
+
+    def delay_after(self, streak: int) -> float:
+        """Wait before the restart that follows restart number `streak`."""
+        if streak < self.free_restarts:
+            return 0
+        return min(self.base * (2 ** (streak - self.free_restarts)), self.maximum)
+
+    def log_window(self, now: float, window: int = 120) -> str:
+        """Docker `--since` value: the last `window` seconds, but never from
+        before the latest restart (`compose restart` keeps the old logs, and
+        their errors would count against the new process)."""
+        if self.last_restart_at is None:
+            return f"{window}s"
+        seconds = int(now - self.last_restart_at) + 1
+        return f"{max(1, min(window, seconds))}s"
+
+    def observe(self, now: float, unresponsive: bool, connected: bool) -> str:
+        """Feed one check. Returns 'restart', 'skip', 'recovered' or 'ok'."""
+        if unresponsive:
+            self.connected_at = None
+        elif connected and self.streak and self.connected_at is None:
+            self.connected_at = now
+
+        if self.streak == 0:
+            return 'restart' if unresponsive else 'ok'
+
+        if self.connected_at is not None:
+            if now - self.connected_at >= self.recovery:
+                self.reset()
+                return 'recovered'
+            return 'ok'
+
+        still_down = unresponsive or now - self.last_restart_at >= self.quiet_down
+        if not still_down:
+            return 'ok'
+        if now >= self.next_allowed_at:
+            return 'restart'
+        return 'skip'
+
+    def record_restart(self, now: float):
+        self.streak += 1
+        self.last_restart_at = now
+        self.next_allowed_at = now + self.delay_after(self.streak)
+        self.connected_at = None
+
+    def snapshot(self) -> dict:
+        def iso(ts):
+            return datetime.fromtimestamp(ts).isoformat() if ts else None
+        return {
+            'streak': self.streak,
+            'last_restart_at': iso(self.last_restart_at),
+            'next_allowed_at': iso(self.next_allowed_at),
+            'connected_at': iso(self.connected_at),
+        }
+
+
+device_backoff = RestartBackoff(BACKOFF_FREE_RESTARTS, BACKOFF_BASE, BACKOFF_MAX)
+
+
+def uses_serial_connection() -> bool:
+    return not is_tcp_connection() and not is_ble_connection()
+
+
+def check_network_device(container_name: str, status: dict, backoff: RestartBackoff = None,
+                         now: float = None):
+    """Unresponsive-device check for TCP/BLE radios, with restart backoff."""
+    backoff = backoff or device_backoff
+    now = time.time() if now is None else now
+
+    logs = get_recent_logs(container_name, backoff.log_window(now))
+    if logs is None:
+        return
+    connected = logs_show_connected(logs)
+    if connected and backoff.streak:
+        # Failed attempts before the connection are history; only what came
+        # after it says whether the device is down again.
+        logs = logs[logs.rindex(CONNECTED_PATTERN):]
+    unresponsive = logs_show_unresponsive(logs)
+    action = backoff.observe(now, unresponsive, connected)
+
+    if action == 'recovered':
+        log(f"{container_name} device has been healthy for {int(backoff.recovery)}s; restart backoff reset")
+    elif action == 'skip':
+        what = "is unresponsive" if unresponsive else "has not connected since the last restart"
+        next_at = datetime.fromtimestamp(backoff.next_allowed_at).strftime('%Y-%m-%d %H:%M:%S')
+        log(f"{container_name} device {what}; {backoff.streak} restart(s) have not helped, "
+            f"skipping restart (backoff), next attempt at {next_at}", 'WARN')
+    elif action == 'restart':
+        if not unresponsive:
+            log(f"{container_name} device has not connected in the "
+                f"{int(now - backoff.last_restart_at)}s since the last restart", 'WARN')
+        handle_unresponsive_device(container_name, status, backoff=backoff)
+
+
+def handle_unresponsive_device(container_name: str, status: dict, backoff: RestartBackoff = None):
+    """Handle an unresponsive device - log details, possibly reset USB, and restart container.
+
+    `backoff` is given for TCP/BLE radios: the restart is recorded there and
+    the time of the earliest next one is logged.
+    """
     global restart_history
 
     log(f"Container {container_name} device is unresponsive! Status: {status}", 'WARN')
@@ -557,6 +715,14 @@ def handle_unresponsive_device(container_name: str, status: dict):
         # Restart the container
         restart_success = restart_container(container_name)
 
+    if backoff is not None:
+        backoff.record_restart(time.time())
+        delay = backoff.next_allowed_at - backoff.last_restart_at
+        if delay > 0:
+            next_at = datetime.fromtimestamp(backoff.next_allowed_at).strftime('%Y-%m-%d %H:%M:%S')
+            log(f"{container_name}: {backoff.streak} restarts in a row without recovery; "
+                f"the next one no sooner than {next_at} ({int(delay)}s)", 'WARN')
+
     # Record in history
     restart_history.append({
         'timestamp': datetime.now().isoformat(),
@@ -592,8 +758,13 @@ def check_containers():
                 log(f"Container {container_name} is not running (status: {status['status']}), AUTO_START disabled", 'WARN')
         elif status['health'] == 'unhealthy':
             handle_unhealthy_container(container_name, status)
-        elif container_name == 'mc-webui' and check_device_unresponsive(container_name):
-            handle_unresponsive_device(container_name, status)
+        elif container_name == 'mc-webui':
+            if not uses_serial_connection():
+                # TCP/BLE: restarts that do not bring the radio back are backed off
+                check_network_device(container_name, status)
+            elif check_device_unresponsive(container_name):
+                # Serial: unchanged, the USB reset relies on quick successive restarts
+                handle_unresponsive_device(container_name, status)
 
     last_check_results = results
     return results
@@ -627,6 +798,7 @@ class WatchdogHandler(BaseHTTPRequestHandler):
                 'last_check_time': last_check_time,
                 'containers': last_check_results,
                 'restart_history_count': len(restart_history),
+                'restart_backoff': device_backoff.snapshot(),
                 'recent_restarts': restart_history[-10:] if restart_history else []
             })
         elif self.path == '/history':
@@ -659,6 +831,7 @@ def main():
     log(f"  Log file: {LOG_FILE}")
     log(f"  HTTP port: {HTTP_PORT if HTTP_PORT > 0 else 'disabled'}")
     log(f"  Auto-start stopped containers: {AUTO_START}")
+    log(f"  Restart backoff (TCP/BLE): {BACKOFF_FREE_RESTARTS} free, then {BACKOFF_BASE}s doubling up to {BACKOFF_MAX}s")
     log(f"  Monitoring containers: {', '.join(CONTAINERS)}")
     log("=" * 60)
 

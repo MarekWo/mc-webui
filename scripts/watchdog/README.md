@@ -4,7 +4,7 @@ The `watchdog` service is a utility designed to run on the host machine running 
 
 ## Key Capabilities
 
-- **Automated Restarts:** If a container becomes `unhealthy`, stops, or reports device connection issues in its logs, the watchdog automatically restarts it to restore service without human intervention.
+- **Automated Restarts:** If a container becomes `unhealthy`, stops, or reports device connection issues in its logs, the watchdog automatically restarts it to restore service without human intervention. For radios connected over TCP or BLE, restarts that do not bring the radio back are spaced out (2 minutes, doubling up to 15), see `docs/watchdog.md`.
 - **Hardware USB Bus Reset:** If the `mc-webui` container fails to recover after three successive restarts (e.g., due to a hardware freeze on the LoRa device itself), the watchdog will intelligently simulate a physical disconnection and reconnection of the device via a low-level USB bus reset, completely resolving hardware lockups.
 
 ## Installation / Update

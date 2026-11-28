@@ -40,7 +40,13 @@ For deep technical notes, see [architecture.md](architecture.md). For the full g
 
 - **The console shows the battery again.** `bat` always answered *Battery info unavailable* and `status` showed no voltage, because the radio's reply was read the wrong way. Both now show what the radio reports.
 
+- **The watchdog stops restarting the app every 40 seconds while a network radio is unreachable.** With a radio connected over WiFi/TCP or Bluetooth, a restart cannot bring back a radio that has stopped answering, yet the watchdog kept restarting the container about every 40 seconds for as long as the radio stayed silent (71 times during one 75-minute outage), and each restart dropped repeater logins and messages still being retried. After three restarts that do not help, it now waits 2 minutes, then 4, then 8, up to 15 minutes between attempts, logging each skipped restart with the time of the next one, and goes back to normal once the radio has been connected for 5 minutes. USB radios keep the old behaviour, including the USB reset after three quick restarts.
+
+- **The app reconnects by itself to a radio that was off when it started.** If the radio did not answer during the ten connection attempts at startup, the app stopped trying, and it stayed disconnected after the radio came back, until the next restart of the container. It now keeps trying every minute, as it already did after losing a connection, so a radio over WiFi/TCP or USB is picked up within about a minute of coming back. Bluetooth radios are unchanged: they still need a container restart for a clean connection, which the watchdog does.
+
 ### Deploy notes
+
+- The watchdog is not restarted by `mcupdate`, so the change above takes effect only after `sudo systemctl restart mc-webui-watchdog`.
 
 - The update service keeps running its old code until it is restarted, so the protection above is not active the moment this version is installed.
   - **Installed from source (git checkout):** restart it once after updating:
