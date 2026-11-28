@@ -14,7 +14,8 @@ mode, and a `device-manager` thread that runs the asyncio loop of the
 `meshcore` library. Routes reach the radio through
 `DeviceManager.execute()` (`run_coroutine_threadsafe` plus a blocking wait).
 Every receive handler on the loop thread calls SQLite directly, opening a new
-connection each time (86 `db.` calls in `device_manager.py`).
+connection each time (`device_manager.py` has 86 `db.` call sites in all; not
+every one runs on the loop, so that is an upper bound).
 
 ADR-003 needs a plain WebSocket next to the existing routes, and the audit
 (section 10.1) names the decision: keep threads and treat the loop as a strict
@@ -28,7 +29,7 @@ asyncio loop, including uvicorn's, provided `--loop asyncio` is used.
 
 ## What was measured
 
-Throwaway code (deleted; not in the repository). Both stacks ran in
+Throwaway code, kept outside the repository until this ADR is decided. Both stacks ran in
 `python:3.11-slim-trixie` containers on Docker Desktop, with the load client in
 a second container on the same Docker network. No real radio: a stand-in loop
 received 20 frames/s (well above production rates), wrote each one to SQLite
@@ -75,10 +76,15 @@ stand in for a retention delete or a VACUUM.
 | | A | B |
 |---|---|---|
 | 5 clients: delivery latency p50 / p99 | 1.1 / 5.7 ms | 0.6 / 2.4 ms |
-| 50 clients + 1 stalled, 16 KB events: p50 / p99 / max | 8.4 / 25 / 2353 ms | 5.0 / 21 / 39 ms |
-| 50 clients: process threads / RSS | 107 / 89 MB | 2 / 74 MB |
-| 50 clients: loop lag p99 | 6.6 ms | 18 ms |
-| Stalled client (5 normal + 1 that never reads, 64 KB events, 40 s) | its queue overflowed (539 dropped), others p99 5.2 ms | its queue overflowed (571 dropped), others p99 4.6 ms |
+| 5 clients: process threads / RSS | 15 / 50 MB | 2 / 60 MB |
+| 50 clients + 1 stalled, 16 KB events, 20 s, two runs: p50 / p99 / max | 3.9–4.6 / 20–22 / 36–43 ms | 2.8–3.0 / 12 / 19–26 ms |
+| 50 clients: process threads / RSS | 107 / 76 MB | 2 / 62 MB |
+| 50 clients: loop lag p99 | 5.8–7.6 ms | 4.5–5.3 ms |
+| The stalled client in those runs | its queue overflowed (180–188 dropped) | its queue overflowed (183–191 dropped) |
+| Stalled client, 5 normal + 1 that never reads, 64 KB events, 40 s | 539 dropped, others p99 5.2 ms | 571 dropped, others p99 4.6 ms |
+
+Events were sent uncompressed (the client turned permessage-deflate off; with
+it on, the padding compressed to nothing and nothing stalled).
 
 - **Thread starvation on A is real and total.** With gunicorn `--threads 16`
   and 50 clients, 16 WebSockets opened, 34 handshakes timed out and every
@@ -88,9 +94,11 @@ stand in for a retention delete or a VACUUM.
   `--threads 128` the same load was fine.
 - A stalled reader is contained on both stacks by a bounded per-client queue.
   On A the stalled send blocks only that client's thread, on B only its task.
-- On B, per-client JSON encoding of large events runs on the shared loop
-  (lag p99 18 ms at 50 clients). Encode each event once, not once per client;
-  that applies to A as well.
+- The spike encoded JSON once per client. On B that work runs on the shared
+  loop, on A in the client threads under the GIL. Encode each event once, on
+  both stacks.
+- A costs about 0.5 MB and one thread per open WebSocket; B costs neither
+  noticeably. At home-server scale (a handful of clients) both are small.
 
 ### 3. Carry-over of the real application
 
@@ -100,8 +108,11 @@ The real `create_app(testing=True)` (no radio thread) was served by each stack.
 |---|---|---|
 | `/`, `/console`, `/contacts/manage`, `/api/status`, `/api/messages`, `static/js/app.js` | 200, same bytes | 200, same bytes |
 | Socket.IO `/chat`, existing Flask-SocketIO handlers | **upgrades to WebSocket** | **WebSocket refused (403), falls back to long-polling** |
-| Socket.IO events pushed from the radio loop | 53 in 3 s (20/s) | with python-socketio `AsyncServer` instead: WebSocket, 53 in 3 s |
 | 1653-test suite (Flask test client) | unchanged | unchanged for the old routes; new `/api/v1` tests need Starlette's client |
+
+In the spike apps (which have a radio stand-in), Socket.IO events pushed from
+the radio loop arrived over WebSocket on both stacks, 53 in 3 s at 20/s: on A
+through Flask-SocketIO, on B through python-socketio's `AsyncServer`.
 
 The B result for Socket.IO is decisive for its cost: Flask-SocketIO cannot
 upgrade behind a WSGI adapter, and long-polling is exactly what exhausted the
@@ -128,7 +139,7 @@ its own. Both stacks can shut down cleanly; A needs its own handler.
 | Socket.IO handlers (`main.py`) | 7 | none | rewrite on `AsyncServer` (async handlers, `sid` instead of `request.sid`) |
 | Emit call sites | 28 (23 `device_manager`, 3 `main`, 1 `observer`, 1 `log_handler`) | none (R2 replaces them with the bus anyway) | must cross from threads to the loop (`run_coroutine_threadsafe(sio.emit(...))`); R2's bus is the natural place |
 | `start_background_task` | 3 | none | rewrite |
-| Database calls on the loop thread | 86 in `device_manager.py` | R6, at our pace | R6 **before** the switch: any one left blocks HTTP too |
+| Database calls on the loop thread | up to 86 (`db.` call sites in `device_manager.py`) | R6, at our pace | R6 **before** the switch: any one left blocks HTTP too |
 | `DeviceManager.start()` own loop thread | 1 | none | runs on the server's loop; tests keep a private loop |
 | Server entry point, Dockerfile `CMD`, dev run | 1 | `gunicorn -c` config, SIGTERM handler | `uvicorn app.asgi:app --loop asyncio`, lifespan |
 | OpenAPI for `/api/v1` | | written by hand or generated from schema classes; checked by contract tests | generated by FastAPI from the code |
@@ -179,12 +190,13 @@ migration, and the risk lands where we can least afford it:
 
 - Socket.IO must be rewritten on `AsyncServer` before the switch, or the web
   UI silently returns to long-polling and the 2026-07 connection-pool outage.
-- All 86 database calls on the loop, and every future blocking call anywhere
+- Every database call left on the loop, and every future blocking call anywhere
   on the loop, become full outages rather than radio hiccups. The audit
   already found blocking work on the loop; on B each such bug takes the
   watchdog's `/health` down with it.
 - Its main gains do not matter at this scale: a home server has a handful of
-  clients, and 128 threads cost about 50 MB.
+  clients; at 50 open WebSockets A measured 107 threads and 76 MB against
+  B's 2 threads and 62 MB.
 
 ### When to revisit
 
