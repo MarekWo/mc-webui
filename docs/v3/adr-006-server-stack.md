@@ -1,6 +1,9 @@
 # ADR-006: Server stack for mc-server (threads or ASGI)
 
-- **Status:** proposed
+- **Status:** accepted by Marek on 2026-11-28: stack A (Flask + gunicorn
+  `gthread` + `flask-sock` + single database writer), ASGI revisited after
+  Socket.IO is removed. Question 2 (disconnect a lagging WebSocket client)
+  is still open; it is needed by R16, not before
 - **Date:** 2026-11-28
 - **Stage:** 3 (item R0 of [audit.md](audit.md) section 12)
 - **Depends on:** ADR-003 (plain WebSocket at `/api/v1/ws`, cursor sync feed)
