@@ -66,3 +66,25 @@ def test_checker_catches_bad_imports():
     )
     assert domain_violations(src) == [
         'flask', 'app.database', 'app.routes', 'sqlite3', 'meshcore']
+
+
+# Modules that must not reach up into the web layer (R2: they publish on the
+# event bus instead of calling Socket.IO or the route module).
+NO_WEB = {
+    'device_manager.py': ('app.routes', 'app.web', 'flask', 'flask_socketio'),
+    'observer.py': ('app.routes', 'app.web', 'flask', 'flask_socketio'),
+    'log_handler.py': ('app.routes', 'app.web', 'flask', 'flask_socketio'),
+    'events/bus.py': ('app', 'flask', 'flask_socketio'),
+}
+
+
+def forbidden(source, package, prefixes):
+    return [m for m in imported_modules(source, package)
+            if any(m == p or m.startswith(p + '.') for p in prefixes)]
+
+
+@pytest.mark.parametrize('rel', sorted(NO_WEB))
+def test_core_modules_do_not_import_the_web_layer(rel):
+    path = APP / rel
+    package = 'app.' + '.'.join(Path(rel).parent.parts) if Path(rel).parent.parts else 'app'
+    assert forbidden(path.read_text(encoding='utf-8'), package, NO_WEB[rel]) == []
