@@ -642,10 +642,10 @@ class TestDisconnected:
         assert task.cancelled is False
         assert written(before, counts(db)) == {}
 
-    @pytest.mark.pinned_bug('audit-10.1-reconnect-race')
     def test_reconnects_on_first_attempt(self, device, db, reconnect):
-        # Audit 10.1: this loop calls _connect() without checking whether the
-        # liveness watcher already reconnected. Stage 3: one reconnect owner.
+        # Was pinned_bug audit-10.1-reconnect-race: the backoff now checks
+        # whether another path already reconnected and takes the reconnect
+        # lock (R3); see the two tests below.
         reconnect.outcomes = [True]
         device.dm._ble_keepalive_task = task = FakeTask()
         device.receive(disconnected())
@@ -658,6 +658,30 @@ class TestDisconnected:
             ('device_status', '/chat', {'connected': False}),
             ('device_status', '/chat', {'connected': True}),
         ]
+
+    def test_backoff_skips_connect_when_already_reconnected(self, device, db, reconnect):
+        """The liveness watcher (or a force_reconnect) brought the radio back
+        while the backoff slept: the backoff must not connect a second time."""
+        async def back_during_sleep(n, delay):
+            device.dm._connected = True
+        device.clock.on_sleep = back_during_sleep
+        device.receive(disconnected())
+
+        assert device.clock.sleeps == [5]
+        assert reconnect.calls == 0
+        assert device.dm._connected is True
+        assert emits(device) == [('device_status', '/chat', {'connected': False})]
+
+    def test_backoff_waits_while_a_force_reconnect_runs(self, device, db, reconnect):
+        """A force_reconnect holding the reconnect lock owns this attempt."""
+        device.dm._reconnect_lock.acquire()
+        try:
+            reconnect.outcomes = [True]
+            device.receive(disconnected())
+        finally:
+            device.dm._reconnect_lock.release()
+        assert device.clock.sleeps == [5, 10, 15]
+        assert reconnect.calls == 0
 
     def test_gives_up_after_three_attempts(self, device, db, reconnect):
         reconnect.outcomes = [False, ConnectionError('refused'), False]

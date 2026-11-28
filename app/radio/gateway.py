@@ -196,6 +196,14 @@ class RadioGateway:
             delay = 5 * attempt
             logger.info(f"Reconnecting in {delay}s (attempt {attempt}/3)...")
             await asyncio.sleep(delay)
+            # One reconnect owner at a time (audit 10.1): the liveness watcher
+            # or a route's force_reconnect may have run while we slept.
+            if self.connected:
+                logger.info("Already reconnected by another path; backoff stops")
+                return
+            if not self._reconnect_lock.acquire(blocking=False):
+                logger.info("A forced reconnect is in progress; skipping this attempt")
+                continue
             try:
                 await self.connect()
                 if self.connected:
@@ -207,6 +215,8 @@ class RadioGateway:
                     return
             except Exception as e:
                 logger.error(f"Reconnect attempt {attempt} failed: {e}")
+            finally:
+                self._reconnect_lock.release()
 
         logger.error("Failed to reconnect after 3 attempts")
 
