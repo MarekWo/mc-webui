@@ -19,7 +19,7 @@ from types import SimpleNamespace  # noqa: E402
 from app.device_manager import (  # noqa: E402
     DeviceManager,
     _build_grp_txt_raw_packet,
-    _compute_pkt_payload,
+    compute_pkt_payload,
     _payload_from_raw_packet,
 )
 from app.domain.packets import transport_codes_from_raw_packet  # noqa: E402
@@ -58,7 +58,7 @@ def dm():
 
 
 def payload_for(sender_timestamp, text):
-    return _compute_pkt_payload(SECRET, sender_timestamp, 0, text)
+    return compute_pkt_payload(SECRET, sender_timestamp, 0, text)
 
 
 def backdate(manager, seconds):
@@ -194,7 +194,7 @@ class TestChannelHashFallback:
 
     def test_other_channel_hash_is_not_ours(self, dm):
         dm._channel_secrets = {0: SECRET}
-        other = _compute_pkt_payload(SCOPE_KEY, 1000, 0, 'Someone: other channel')
+        other = compute_pkt_payload(SCOPE_KEY, 1000, 0, 'Someone: other channel')
         dm._register_pending_echo(msg_id=1, channel_idx=0)
 
         dm._process_echo(other, path='d103df', hash_size=3)

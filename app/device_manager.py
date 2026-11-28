@@ -22,7 +22,7 @@ from app.domain.packets import (
     _ROUTE_TYPE_TRANSPORT_DIRECT,
     _ROUTE_TYPE_TRANSPORT_FLOOD,
     _build_grp_txt_raw_packet,
-    _compute_pkt_payload,
+    compute_pkt_payload,
     _payload_from_raw_packet,
     decode_path_len,
     pack_path_len,

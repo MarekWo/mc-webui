@@ -25,7 +25,7 @@ from meshcore.events import EventType  # noqa: E402
 from app.config import RuntimeConfig, runtime_config  # noqa: E402
 from app.device_manager import (  # noqa: E402
     DeviceManager,
-    _compute_pkt_payload,
+    compute_pkt_payload,
     _payload_from_raw_packet,
 )
 
@@ -170,7 +170,7 @@ def test_message_sent_after_rename_is_built_with_the_new_name(dm):
     result = dm.send_channel_message(4, 'Renamed, then sent')
 
     assert result['success'] is True
-    on_air = _compute_pkt_payload(SECRET, result['timestamp'], 0,
+    on_air = compute_pkt_payload(SECRET, result['timestamp'], 0,
                                   'MarWoj Tester 2: Renamed, then sent')
     assert dm.db.messages[result['id']]['sender'] == 'MarWoj Tester 2'
     assert _payload_from_raw_packet(dm.db.raw_packets[result['id']]) == on_air
@@ -263,7 +263,7 @@ def test_resend_from_before_the_rename_is_still_recognised(dm):
     guard only fired for the current name, so after a rename the looped-back
     resend was stored as a new message from the old name."""
     text = 'MarWoj Tester: sent before the rename'
-    dm.db.own_payloads.add(_compute_pkt_payload(SECRET, 1789104318, 0, text))
+    dm.db.own_payloads.add(compute_pkt_payload(SECRET, 1789104318, 0, text))
     dm.set_param('name', 'MarWoj Tester 2')
 
     asyncio.run(dm._on_channel_message(loopback(text)))

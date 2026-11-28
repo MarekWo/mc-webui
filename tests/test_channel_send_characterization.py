@@ -35,7 +35,7 @@ from meshcore.events import Event, EventType  # noqa: E402
 
 from app.device_manager import (  # noqa: E402
     _build_grp_txt_raw_packet,
-    _compute_pkt_payload,
+    compute_pkt_payload,
 )
 from app.domain.regions import (  # noqa: E402
     PAYLOAD_TYPE_GRP_TXT,
@@ -99,12 +99,12 @@ def heard(raw_packet_hex, hops='ab'):
 
 
 def candidates(ts, text, secret=SECRET, sender=NAME):
-    return {_compute_pkt_payload(secret, ts + dt, 0, f'{sender}: {text}')
+    return {compute_pkt_payload(secret, ts + dt, 0, f'{sender}: {text}')
             for dt in range(-3, 4)}
 
 
 def payload(ts, text, secret=SECRET, sender=NAME):
-    return _compute_pkt_payload(secret, ts, 0, f'{sender}: {text}')
+    return compute_pkt_payload(secret, ts, 0, f'{sender}: {text}')
 
 
 def own_rows(db):

@@ -3,10 +3,9 @@
 Pure functions moved verbatim in stage 3 R1 from app/device_manager.py and
 app/routes/api.py.
 
-Two implementations of the GRP_TXT payload live here on purpose:
-_compute_pkt_payload (from device_manager) and compute_pkt_payload (from the
-routes). tests/test_pkt_payload_characterization.py (T10) pins both; R10
-keeps one and deletes the other. Do not alias one to the other before that.
+One GRP_TXT payload implementation, compute_pkt_payload (R10 deleted its
+byte-identical twin _compute_pkt_payload; T10 had pinned both against the
+same recorded frames).
 """
 
 import hashlib
@@ -56,31 +55,6 @@ def pack_path_len(payload: dict):
     if not isinstance(mode, int) or mode < 0:
         return pl
     return (pl & 0x3F) | ((mode & 0x03) << 6)
-
-
-# --- GRP_TXT payload, device_manager implementation ---------------------
-
-def _compute_pkt_payload(channel_secret_hex, sender_timestamp, txt_type, text, attempt=0):
-    """Compute pkt_payload from message data + channel secret.
-
-    Reconstructs the encrypted GRP_TXT payload:
-      channel_hash(1) + HMAC-MAC(2) + AES-128-ECB(plaintext)
-    where plaintext = timestamp(4 LE) + flags(1) + text(UTF-8) [+ null + zero-pad].
-    """
-    secret = bytes.fromhex(channel_secret_hex)
-    flags = ((txt_type & 0x3F) << 2) | (attempt & 0x03)
-    core = struct.pack('<I', sender_timestamp) + bytes([flags]) + text.encode('utf-8')
-    if len(core) % 16 == 0:
-        plaintext = core
-    else:
-        plaintext = core + b'\x00'
-        pad_len = (16 - len(plaintext) % 16) % 16
-        plaintext += b'\x00' * pad_len
-    cipher = AES.new(secret[:16], AES.MODE_ECB)
-    ciphertext = cipher.encrypt(plaintext)
-    mac = hmac_mod.new(secret, ciphertext, hashlib.sha256).digest()[:2]
-    chan_hash = hashlib.sha256(secret).digest()[0:1]
-    return (chan_hash + mac + ciphertext).hex()
 
 
 # GRP_TXT raw-packet construction for raw resend (CMD_SEND_RAW_PACKET, 0x41).

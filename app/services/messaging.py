@@ -31,7 +31,7 @@ from app.domain.packets import (
     _ROUTE_TYPE_TRANSPORT_DIRECT,
     _ROUTE_TYPE_TRANSPORT_FLOOD,
     _build_grp_txt_raw_packet,
-    _compute_pkt_payload,
+    compute_pkt_payload,
     _payload_from_raw_packet,
     decode_path_len,
     pack_path_len,
@@ -201,7 +201,7 @@ class ChannelMessagingService(RadioService):
                 try:
                     secret = self._channel_secrets.get(channel_idx)
                     if secret:
-                        expected_pkt_payload = _compute_pkt_payload(
+                        expected_pkt_payload = compute_pkt_payload(
                             secret, sender_ts, txt_type, raw_text
                         )
                         if (await self._run_db(self._database().has_own_channel_message_with_pkt_payload, 
@@ -549,7 +549,7 @@ class ChannelMessagingService(RadioService):
                 full_text = f"{sender}: {text}"
                 for dt in range(-3, 4):
                     try:
-                        candidate = _compute_pkt_payload(secret, ts + dt, 0, full_text)
+                        candidate = compute_pkt_payload(secret, ts + dt, 0, full_text)
                         expected_payloads.add(candidate)
                         if dt == 0:
                             guess_pkt_payload = candidate

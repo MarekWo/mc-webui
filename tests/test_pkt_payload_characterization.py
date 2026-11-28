@@ -1,16 +1,12 @@
 """
 Characterization of pkt_payload and the packet hash (v3 stage 2, audit T10).
 
-There are two copies of the GRP_TXT payload computation:
-
-- ``app.device_manager._compute_pkt_payload`` (send-side echo candidates,
-  the receive-side self-echo guard);
-- ``app.routes.api.compute_pkt_payload`` (``_get_row_pkt_payload``, used by
-  /api/messages and the Path Analyzer).
-
-Stage 3 keeps one (audit R10). Every assertion below is made against each
-copy on its own, so whichever survives stays anchored to real data and not
-only to the other copy.
+There were two copies of the GRP_TXT payload computation, byte-identical:
+``_compute_pkt_payload`` (send-side echo candidates, self-echo guard) and
+``compute_pkt_payload`` (``_get_row_pkt_payload``, /api/messages, Path
+Analyzer). R10 kept ``app.domain.packets.compute_pkt_payload``; every
+assertion below now anchors it to recorded frames and to an independent
+decoder.
 
 The packet hash also exists twice: ``app.routes.api.compute_packet_hash``
 (from a pkt_payload, GRP_TXT only) and ``app.observer.calculate_packet_hash``
@@ -37,6 +33,7 @@ and those tests say so.
 """
 
 import hashlib
+import hmac
 import json
 import struct
 from typing import NamedTuple
@@ -49,7 +46,6 @@ from Crypto.Cipher import AES  # noqa: E402
 
 from app.device_manager import (  # noqa: E402
     _build_grp_txt_raw_packet,
-    _compute_pkt_payload,
     _payload_from_raw_packet,
     decode_path_len,
 )
@@ -66,8 +62,7 @@ pytestmark = [pytest.mark.characterization]
 PUBLIC_SECRET = '8b3387e9c5cdea6ac9e5edbaa115cd72'
 
 IMPLEMENTATIONS = [
-    pytest.param(_compute_pkt_payload, id='device_manager'),
-    pytest.param(compute_pkt_payload, id='api'),
+    pytest.param(compute_pkt_payload, id='domain'),
 ]
 
 
@@ -232,11 +227,27 @@ SYNTHETIC_SECRETS = [
 
 @pytest.mark.parametrize('secret', SYNTHETIC_SECRETS)
 @pytest.mark.parametrize('length', list(range(0, 40)))
-def test_synthetic_implementations_agree_across_block_boundaries(secret, length):
+def test_synthetic_round_trip_across_block_boundaries(secret, length):
+    """Was "the two implementations agree"; with one left, check it against the decoder."""
     text = 'MarWoj: ' + 'x' * length
+    key = bytes.fromhex(secret)
     for txt_type, attempt in [(0, 0), (1, 0), (2, 3), (0x3F, 1)]:
-        assert _compute_pkt_payload(secret, 1764000000, txt_type, text, attempt) == \
-            compute_pkt_payload(secret, 1764000000, txt_type, text, attempt)
+        payload = compute_pkt_payload(secret, 1764000000, txt_type, text, attempt)
+        ts, flags, plain_text, tail = decrypt(secret, payload)
+        assert (ts, flags, plain_text) == (1764000000, (txt_type << 2) | attempt, text)
+        assert set(tail) <= {0}
+        data = bytes.fromhex(payload)
+        assert data[0] == hashlib.sha256(key).digest()[0]
+        assert data[1:3] == hmac.new(key, data[3:], hashlib.sha256).digest()[:2]
+        core = 5 + len(text.encode())
+        assert len(data) - 3 == (core if core % 16 == 0 else (core + 1 + 15) // 16 * 16)
+
+
+def test_one_implementation():
+    from app.domain import packets
+    from app.services import messaging
+    assert not hasattr(packets, '_compute_pkt_payload')
+    assert messaging.compute_pkt_payload is packets.compute_pkt_payload
 
 
 @pytest.mark.parametrize('compute', IMPLEMENTATIONS)
