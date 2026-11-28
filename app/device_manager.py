@@ -1143,10 +1143,16 @@ class DeviceManager:
             is_blocked = not orphan and self.db.is_contact_blocked(sender_key)
 
             if not orphan:
-                # Only upsert with name if we have a real name (not just a prefix)
+                # upsert_contact overwrites type and flags, and a DM carries
+                # neither: take them from the device contact, else keep the
+                # stored ones, so a repeater does not turn into a plain contact
+                known = ((self.mc.contacts or {}).get(sender_key) if self.mc else None) \
+                    or self.db.get_contact(sender_key) or {}
                 self.db.upsert_contact(
                     public_key=sender_key,
                     name=sender_name,  # empty string won't overwrite existing name
+                    type=known.get('type') or 0,
+                    flags=known.get('flags') or 0,
                     source='message',
                 )
                 # Earlier DMs from this sender, stored while its key was unknown
