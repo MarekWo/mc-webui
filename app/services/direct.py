@@ -1,0 +1,621 @@
+"""Direct messages: send, the retry engine and delivery confirmation (stage 3, R11).
+
+Moved verbatim from app/device_manager.py in R11 C1; the following R11
+commits persist the retry state, make one confirmation function, add the
+startup sweep and cancel.
+
+Threads: send_dm runs on a request thread and schedules dm_retry_task on
+the radio loop; everything else here runs on the loop, with database work
+through ``run_db`` (the facade's writer helper).
+"""
+import asyncio
+import json
+import logging
+import time
+from typing import Dict, List, Optional
+
+from app.domain.contacts import _to_str
+from app.radio.commands import _event_error_text, _event_failed, _reply_was_lost
+from app.radio.raw import wait_for_dispatcher
+from app.services.base import RadioService
+
+logger = logging.getLogger(__name__)
+
+
+class DirectMessagingService(RadioService):
+
+    def __init__(self, radio, db, *, run_db):
+        super().__init__(radio, logger)
+        self._database = db          # callable -> Database
+        self._run_db = run_db        # async (fn, *a, **k): the facade's writer helper
+        self._pending_acks = {}      # {ack_code_hex: dm_id} — maps retry acks to DM
+        self._retry_tasks = {}       # {dm_id: concurrent Future} — active retry coroutines
+        self._retry_context = {}     # {dm_id: {attempt, max_attempts, path}} — for _on_ack
+
+    def _resolve_dm_recipient(self, key: str):
+        """Find the device contact for a full public key or a unique prefix.
+
+        Returns (contact, None) or (None, failure), failure being the
+        result dict send_dm() returns.
+        """
+        matches = self._radio._match_contact_key(key)
+        if len(matches) == 1:
+            return matches[0], None
+        if matches:
+            return None, {'success': False, 'error_kind': 'ambiguous',
+                          'error': self._radio._ambiguous_prefix_error(key, len(matches))}
+        # Contact must exist on device to send DM
+        return None, {'success': False, 'error_kind': 'not_found',
+                      'error': (f'Contact not on device. '
+                                f'Re-add {(key or "").strip().lower()[:12]}... '
+                                f'via Contacts page.')}
+
+    def send_dm(self, recipient_pubkey: str, text: str) -> Dict:
+        """Send a direct message with background retry. Returns result dict.
+
+        A failure carries error_kind, so a route can answer with the right
+        status without parsing the text: 'not_connected', 'not_found' and
+        'ambiguous' (the recipient), 'timeout' and 'device' (the radio's
+        reply), 'exception'.
+        """
+        if not self._radio.is_connected:
+            return {'success': False, 'error_kind': 'not_connected',
+                    'error': 'Device not connected'}
+
+        try:
+            # Find contact in device's contact table. A key prefix must match
+            # exactly one contact, and everything after this point (the stored
+            # row, the ACK mapping, the retries) uses the contact's full key.
+            contact, failure = self._resolve_dm_recipient(recipient_pubkey)
+            if failure:
+                return failure
+            recipient_pubkey = contact.get('public_key', '').lower()
+
+            # Generate timestamp once — same for all retries (enables receiver dedup)
+            timestamp = int(time.time())
+
+            event = self._radio.execute(
+                self.mc.commands.send_msg(contact, text,
+                                          timestamp=timestamp, attempt=0)
+            )
+
+            event_data = getattr(event, 'payload', None) or {}
+
+            if _event_failed(event):
+                # The ERROR payload is a device ERR frame ({error_code,
+                # code_string}) or a client-side {reason}; say which.
+                logger.warning(f"Device error sending DM to {recipient_pubkey[:12]}: "
+                               f"payload={event_data}, contact_type={type(contact).__name__}")
+                if _reply_was_lost(event):
+                    return {'success': False, 'timed_out': True, 'error_kind': 'timeout',
+                            'error': 'Device error sending DM: device not responding (timeout)'}
+                return {'success': False, 'error_kind': 'device',
+                        'error': f'Device error sending DM: {_event_error_text(event)}'}
+
+            ack = _to_str(event_data.get('expected_ack'))
+            suggested_timeout = event_data.get('suggested_timeout', 15000)
+
+            # Store sent DM in database (single record, not per-retry)
+            dm_id = self._database().insert_direct_message(
+                contact_pubkey=recipient_pubkey.lower(),
+                direction='out',
+                content=text,
+                timestamp=timestamp,
+                expected_ack=ack or None,
+                pkt_payload=_to_str(event_data.get('pkt_payload')) or None,
+            )
+
+            # Register ack → dm_id mapping for _on_ack handler
+            if ack:
+                self._pending_acks[ack] = dm_id
+
+            # Launch background retry task
+            task = asyncio.run_coroutine_threadsafe(
+                self._radio._dm_retry_task(
+                    dm_id, contact, text, timestamp,
+                    ack, suggested_timeout
+                ),
+                self._radio._loop
+            )
+            self._retry_tasks[dm_id] = task
+
+            return {
+                'success': True,
+                'message': 'DM sent',
+                'id': dm_id,
+                'expected_ack': ack,
+            }
+
+        except Exception as e:
+            logger.error(f"Failed to send DM: {e}")
+            return {'success': False, 'error_kind': 'exception', 'error': str(e)}
+
+    async def _change_path_async(self, contact, path_hex: str, hash_size: int = 1):
+        """Change contact path on device with proper hash_size encoding."""
+        path_hash_mode = hash_size - 1  # 0=1B, 1=2B, 2=3B
+        await self.mc.commands.change_contact_path(contact, path_hex, path_hash_mode=path_hash_mode)
+        # Invalidate contacts cache so UI gets fresh path data
+        self._radio._publish('contacts.changed')
+
+    async def _restore_primary_path(self, contact, contact_pubkey: str):
+        """Restore the primary configured path on the device after retry exhaustion."""
+        try:
+            primary = (await self._run_db(self._database().get_primary_contact_path, contact_pubkey))
+            if primary:
+                await self._change_path_async(contact, primary['path_hex'], primary['hash_size'])
+                logger.info(f"Restored primary path for {contact_pubkey[:12]}")
+            else:
+                logger.debug(f"No primary path to restore for {contact_pubkey[:12]}")
+        except Exception as e:
+            logger.warning(f"Failed to restore primary path for {contact_pubkey[:12]}: {e}")
+
+    async def _dm_retry_send_and_wait(self, contact, text, timestamp, attempt,
+                                       dm_id, suggested_timeout, min_wait):
+        """Send a DM retry attempt and wait for ACK. Returns True if delivered."""
+
+        logger.debug(f"DM retry attempt #{attempt}: sending dm_id={dm_id}")
+
+        try:
+            result = await self.mc.commands.send_msg(
+                contact, text, timestamp=timestamp, attempt=attempt
+            )
+        except Exception as e:
+            logger.warning(f"DM retry #{attempt}: send error: {e}")
+            return False
+
+        if _event_failed(result):
+            logger.warning(f"DM retry #{attempt}: device error")
+            return False
+
+        retry_ack = _to_str(result.payload.get('expected_ack'))
+        if retry_ack:
+            self._pending_acks[retry_ack] = dm_id
+            new_timeout = result.payload.get('suggested_timeout', suggested_timeout)
+            wait_s = max(new_timeout / 1000 * 1.2, min_wait)
+
+            logger.debug(f"DM retry #{attempt}: waiting {wait_s:.0f}s for ACK {retry_ack[:8]}...")
+
+            ack_event = await wait_for_dispatcher(
+                self.mc, 'ACK',
+                attribute_filters={"code": retry_ack},
+                timeout=wait_s
+            )
+            if ack_event:
+                await self._radio._no_cancel_point(self._confirm_delivery(dm_id, retry_ack, ack_event))
+                return True
+
+            logger.debug(f"DM retry #{attempt}: no ACK received (timeout)")
+
+        return False
+
+    def _emit_retry_status(self, dm_id: int, expected_ack: str,
+                            attempt: int, max_attempts: int):
+        """Notify frontend about retry progress."""
+        if self._radio.events:
+            self._radio._publish('dm_retry_status', {
+                'dm_id': dm_id,
+                'expected_ack': expected_ack,
+                'attempt': attempt,
+                'max_attempts': max_attempts,
+            })
+
+    def _emit_retry_failed(self, dm_id: int, expected_ack: str,
+                            attempt: int = 0, max_attempts: int = 0):
+        """Notify frontend that all retry attempts were exhausted."""
+        if self._radio.events:
+            self._radio._publish('dm_retry_failed', {
+                'dm_id': dm_id,
+                'expected_ack': expected_ack,
+                'attempt': attempt,
+                'max_attempts': max_attempts,
+            })
+
+    @staticmethod
+    def _paths_match(contact_out_path: str, contact_out_path_len: int,
+                     contact_out_path_hash_mode: int,
+                     configured_path: dict) -> bool:
+        """Check if device's current path matches a configured path.
+
+        contact_out_path_len holds the hop count (meshcore lib 2.x already
+        masks the upper bits). contact_out_path_hash_mode is the hash-size
+        mode: 0=1B, 1=2B, 2=3B per hop.
+        """
+        if contact_out_path_len <= 0:
+            return False
+        cfg_hash_size = configured_path['hash_size']
+        device_hash_size = max(1, contact_out_path_hash_mode + 1) if contact_out_path_hash_mode >= 0 else 1
+        if device_hash_size != cfg_hash_size:
+            return False
+        hop_count = contact_out_path_len
+        meaningful_len = hop_count * device_hash_size * 2
+        return (contact_out_path.lower()[:meaningful_len] ==
+                configured_path['path_hex'].lower()[:meaningful_len])
+
+    @staticmethod
+    def _extract_path_hex(out_path: str, out_path_len: int, out_path_hash_mode: int = 0) -> str:
+        """Extract meaningful hex portion from a device contact path.
+
+        out_path_len holds the hop count. out_path_hash_mode is the hash-size
+        mode: 0=1B, 1=2B, 2=3B per hop.
+        """
+        if out_path_len <= 0 or not out_path:
+            return ''
+        hop_count = out_path_len
+        hash_size = max(1, out_path_hash_mode + 1) if out_path_hash_mode >= 0 else 1
+        meaningful_len = hop_count * hash_size * 2
+        return out_path[:meaningful_len].lower() if meaningful_len > 0 else ''
+
+    async def delayed_path_backfill(self, dm_id: int, pubkey: str, delay: float = 3.0):
+        """After a FLOOD delivery with empty path, wait and read the contact's updated path."""
+        try:
+            await asyncio.sleep(delay)
+            if not self.mc or not self.mc.contacts:
+                return
+            contact = self.mc.contacts.get(pubkey)
+            if not contact:
+                return
+            out_path = contact.get('out_path', '')
+            out_path_len = contact.get('out_path_len', -1)
+            out_path_hash_mode = contact.get('out_path_hash_mode', 0)
+            path_hex = self._extract_path_hex(out_path, out_path_len, out_path_hash_mode)
+            bf_hash_size = max(1, out_path_hash_mode + 1) if (out_path_len > 0 and out_path_hash_mode >= 0) else 1
+            if not path_hex:
+                logger.debug(f"Delayed path backfill: still no path for dm_id={dm_id}")
+                return
+            # Check DB — only update if delivery_path is still empty
+            dm = (await self._run_db(self._database().get_dm_by_id, dm_id))
+            if not dm or dm.get('delivery_path'):
+                return  # already has a path, skip
+            (await self._run_db(self._database().update_dm_delivery_info, 
+                dm_id,
+                dm.get('delivery_attempt') or 1,
+                dm.get('delivery_max_attempts') or 1,
+                path_hex,
+                bf_hash_size))
+            if self._radio.events:
+                self._radio._publish('dm_delivered_info', {
+                    'dm_id': dm_id,
+                    'attempt': dm.get('delivery_attempt') or 1,
+                    'max_attempts': dm.get('delivery_max_attempts') or 1,
+                    'path': path_hex,
+                    'hash_size': bf_hash_size,
+                })
+            logger.info(f"Delayed path backfill: updated dm_id={dm_id} with path {path_hex[:16]}")
+        except asyncio.CancelledError:
+            pass
+        except Exception as e:
+            logger.debug(f"Delayed path backfill failed for dm_id={dm_id}: {e}")
+
+    async def dm_retry_task(self, dm_id: int, contact, text: str,
+                              timestamp: int, initial_ack: str,
+                              suggested_timeout: int):
+        """Background retry with same timestamp for dedup on receiver.
+
+        4-scenario matrix based on (has_path × has_configured_paths):
+        - Scenario 1: No path, no configured paths → FLOOD only
+        - Scenario 2: Has path, no configured paths → DIRECT + optional FLOOD
+        - Scenario 3: No path, has configured paths → FLOOD first, then configured path rotation
+        - Scenario 4: Has path, has configured paths → DIRECT on current path, configured path rotation, optional FLOOD
+
+        The no_auto_flood per-contact flag prevents automatic DIRECT→FLOOD reset
+        in Scenarios 2 and 4.  Ignored in Scenarios 1 and 3.
+        Settings loaded from app_settings DB table (key: dm_retry_settings).
+        """
+
+        # ── Load configurable retry settings from DB ──
+        _defaults = {
+            'direct_max_retries': 3, 'direct_flood_retries': 1,
+            'flood_max_retries': 3, 'direct_interval': 30,
+            'flood_interval': 60, 'grace_period': 60,
+        }
+        saved = (await self._run_db(self._database().get_setting_json, 'dm_retry_settings', {}))
+        cfg = {**_defaults, **(saved or {})}
+
+        contact_pubkey = contact.get('public_key', '').lower()
+        has_path = contact.get('out_path_len', -1) > 0
+
+        # Capture original device path for dedup (contact dict may mutate)
+        original_out_path = contact.get('out_path', '').lower()
+        original_out_path_len = contact.get('out_path_len', -1)
+        original_out_path_hash_mode = contact.get('out_path_hash_mode', 0)
+
+        # Load user-configured paths and no_auto_flood flag
+        configured_paths = (await self._run_db(self._database().get_contact_paths, contact_pubkey)) if contact_pubkey else []
+        no_auto_flood = (await self._run_db(self._database().get_contact_no_auto_flood, contact_pubkey)) if contact_pubkey else False
+        has_configured_paths = bool(configured_paths)
+
+        min_wait = float(cfg['direct_interval']) if has_path else float(cfg['flood_interval'])
+        wait_s = max(suggested_timeout / 1000 * 1.2, min_wait)
+
+        # Determine scenario for logging
+        if has_path and has_configured_paths:
+            scenario = "S4_DIRECT_SD_FLOOD"
+        elif has_path:
+            scenario = "S2_DIRECT_FLOOD"
+        elif has_configured_paths:
+            scenario = "S3_FLOOD_SD"
+        else:
+            scenario = "S1_FLOOD"
+
+        # ── Pre-compute path split and max_attempts ──
+        def _split_primary_and_others(paths):
+            primary = None
+            others = []
+            for p in paths:
+                if p.get('is_primary') and primary is None:
+                    primary = p
+                else:
+                    others.append(p)
+            return primary, others
+
+        primary_path = None
+        other_paths = []
+        rotation_order = []
+        if has_configured_paths:
+            primary_path, other_paths = _split_primary_and_others(configured_paths)
+            rotation_order = ([primary_path] if primary_path else []) + other_paths
+
+        retries_per_path = max(1, cfg['direct_max_retries'])
+
+        if scenario == "S1_FLOOD":
+            max_attempts = 1 + cfg['flood_max_retries']
+        elif scenario == "S2_DIRECT_FLOOD":
+            max_attempts = 1 + cfg['direct_max_retries']
+            if not no_auto_flood:
+                max_attempts += cfg['direct_flood_retries']
+        elif scenario == "S3_FLOOD_SD":
+            max_attempts = (1 + cfg['flood_max_retries']
+                            + len(rotation_order) * retries_per_path)
+        else:  # S4
+            deduped = sum(1 for p in rotation_order
+                          if self._paths_match(original_out_path, original_out_path_len,
+                                               original_out_path_hash_mode, p))
+            effective_sd = len(rotation_order) - deduped
+            max_attempts = 1 + cfg['direct_max_retries'] + effective_sd * retries_per_path
+            if not no_auto_flood:
+                max_attempts += cfg['flood_max_retries']
+
+        # Track current path hex and hash_size for delivery info
+        path_desc = self._extract_path_hex(original_out_path, original_out_path_len,
+                                            original_out_path_hash_mode) if has_path else ''
+        path_hash_size = (max(1, original_out_path_hash_mode + 1)
+                          if has_path and original_out_path_len > 0
+                              and original_out_path_hash_mode >= 0 else 1)
+
+        logger.info(f"DM retry task started: dm_id={dm_id}, scenario={scenario}, "
+                     f"configured_paths={len(configured_paths)}, no_auto_flood={no_auto_flood}, "
+                     f"max_attempts={max_attempts}, wait={wait_s:.0f}s")
+
+        # ── Local helper: update context, emit status, send ──
+        # Delivery info is stored by _on_ack() using _retry_context (avoids cancel race)
+        async def _retry(attempt_num, min_wait_s):
+            display = attempt_num + 1  # attempt 0 = initial send = display 1
+            self._retry_context[dm_id] = {
+                'attempt': display, 'max_attempts': max_attempts,
+                'path': path_desc, 'hash_size': path_hash_size,
+            }
+            self._emit_retry_status(dm_id, initial_ack, display, max_attempts)
+            return await self._dm_retry_send_and_wait(
+                contact, text, timestamp, attempt_num, dm_id,
+                suggested_timeout, min_wait_s
+            )
+
+        # ── Wait for initial ACK (attempt 1) ──
+        # Delivery info stored by _on_ack() via _retry_context (avoids cancel race)
+        self._retry_context[dm_id] = {
+            'attempt': 1, 'max_attempts': max_attempts,
+            'path': path_desc, 'hash_size': path_hash_size,
+        }
+        self._emit_retry_status(dm_id, initial_ack, 1, max_attempts)
+        if initial_ack:
+            logger.debug(f"DM retry: waiting {wait_s:.0f}s for initial ACK {initial_ack[:8]}...")
+            ack_event = await wait_for_dispatcher(
+                self.mc, 'ACK',
+                attribute_filters={"code": initial_ack},
+                timeout=wait_s
+            )
+            if ack_event:
+                await self._radio._no_cancel_point(self._confirm_delivery(dm_id, initial_ack, ack_event))
+                return
+            logger.debug(f"DM retry: initial ACK not received (timeout)")
+
+        attempt = 0  # Global attempt counter (0 = initial send already done)
+
+        # ════════════════════════════════════════════════════════════
+        # Scenario 1: No path, no configured paths → FLOOD only
+        # ════════════════════════════════════════════════════════════
+        if not has_path and not has_configured_paths:
+            for _ in range(cfg['flood_max_retries']):
+                attempt += 1
+                if await _retry(attempt, float(cfg['flood_interval'])):
+                    return
+
+        # ════════════════════════════════════════════════════════════
+        # Scenario 2: Has path, no configured paths → DIRECT + optional FLOOD
+        # ════════════════════════════════════════════════════════════
+        elif has_path and not has_configured_paths:
+            # Phase 1: Direct retries on current path
+            for _ in range(cfg['direct_max_retries']):
+                attempt += 1
+                if await _retry(attempt, float(cfg['direct_interval'])):
+                    return
+
+            # Phase 2: Optional FLOOD fallback (controlled by no_auto_flood)
+            if not no_auto_flood:
+                try:
+                    await self.mc.commands.reset_path(contact)
+                    logger.info("DM retry: direct exhausted, resetting to FLOOD")
+                except Exception:
+                    pass
+                path_desc = ''
+                path_hash_size = 1
+                for _ in range(cfg['direct_flood_retries']):
+                    attempt += 1
+                    if await _retry(attempt, float(cfg['flood_interval'])):
+                        return
+
+        # ════════════════════════════════════════════════════════════
+        # Scenario 3: No path, has configured paths → FLOOD first, then configured path rotation
+        # ════════════════════════════════════════════════════════════
+        elif not has_path and has_configured_paths:
+            # Phase 1: FLOOD retries per NoPath settings (discover new path)
+            logger.info("DM retry: FLOOD first to discover new path")
+            for _ in range(cfg['flood_max_retries']):
+                attempt += 1
+                if await _retry(attempt, float(cfg['flood_interval'])):
+                    return  # Firmware sets discovered path automatically
+
+            # Phase 2: Configured path rotation (primary first, then others by sort_order)
+            logger.info("DM retry: FLOOD exhausted, rotating through configured paths")
+            direct_interval = float(cfg['direct_interval'])
+
+            for path_info in rotation_order:
+                try:
+                    await self._change_path_async(contact, path_info['path_hex'], path_info['hash_size'])
+                    label = path_info.get('label', '')
+                    path_desc = path_info['path_hex']
+                    path_hash_size = path_info['hash_size']
+                    logger.info(f"DM retry: switched to path '{label}' ({path_info['path_hex']})")
+                except Exception as e:
+                    logger.warning(f"DM retry: failed to switch path: {e}")
+                    continue
+
+                for _ in range(retries_per_path):
+                    attempt += 1
+                    if await _retry(attempt, direct_interval):
+                        await self._restore_primary_path(contact, contact_pubkey)
+                        return
+
+            # Restore primary path regardless of outcome
+            await self._restore_primary_path(contact, contact_pubkey)
+
+        # ════════════════════════════════════════════════════════════
+        # Scenario 4: Has path + has configured paths → DIRECT on current path, configured path rotation, optional FLOOD
+        # ════════════════════════════════════════════════════════════
+        else:  # has_path and has_configured_paths
+            # Phase 1: Direct retries on current path
+            for _ in range(cfg['direct_max_retries']):
+                attempt += 1
+                if await _retry(attempt, float(cfg['direct_interval'])):
+                    return  # Delivered on current path, no change needed
+
+            # Phase 2: Configured path rotation with dedup
+            logger.info("DM retry: direct retries exhausted, rotating through configured paths")
+            direct_interval = float(cfg['direct_interval'])
+
+            for path_info in rotation_order:
+                # Dedup: skip if this configured path matches original device path
+                if self._paths_match(original_out_path, original_out_path_len,
+                                     original_out_path_hash_mode, path_info):
+                    logger.debug(f"DM retry: skipping path '{path_info.get('label', '')}' "
+                                 f"({path_info['path_hex']}) — matches current device path")
+                    continue
+
+                try:
+                    await self._change_path_async(contact, path_info['path_hex'], path_info['hash_size'])
+                    label = path_info.get('label', '')
+                    path_desc = path_info['path_hex']
+                    path_hash_size = path_info['hash_size']
+                    logger.info(f"DM retry: switched to path '{label}' ({path_info['path_hex']})")
+                except Exception as e:
+                    logger.warning(f"DM retry: failed to switch path: {e}")
+                    continue
+
+                for _ in range(retries_per_path):
+                    attempt += 1
+                    if await _retry(attempt, direct_interval):
+                        await self._restore_primary_path(contact, contact_pubkey)
+                        return
+
+            # Phase 3: Optional FLOOD fallback (controlled by no_auto_flood)
+            if not no_auto_flood:
+                try:
+                    await self.mc.commands.reset_path(contact)
+                    logger.info("DM retry: all paths exhausted, falling back to FLOOD")
+                except Exception:
+                    pass
+                path_desc = ''
+                path_hash_size = 1
+                for _ in range(cfg['flood_max_retries']):
+                    attempt += 1
+                    if await _retry(attempt, float(cfg['flood_interval'])):
+                        await self._restore_primary_path(contact, contact_pubkey)
+                        return
+
+            # Restore primary path regardless of outcome
+            await self._restore_primary_path(contact, contact_pubkey)
+
+        # ── Common epilogue: mark failed, grace period for late ACKs ──
+        (await self._run_db(self._database().update_dm_delivery_info, dm_id, attempt + 1, max_attempts, ''))
+        (await self._run_db(self._database().update_dm_delivery_status, dm_id, 'failed'))
+        self._emit_retry_failed(dm_id, initial_ack, attempt + 1, max_attempts)
+        logger.warning(f"DM retry exhausted ({attempt + 1} total attempts, scenario={scenario}) "
+                       f"for dm_id={dm_id}")
+        self._retry_tasks.pop(dm_id, None)
+        self._retry_context.pop(dm_id, None)
+        await asyncio.sleep(cfg['grace_period'])
+        stale = [k for k, v in self._pending_acks.items() if v == dm_id]
+        if stale:
+            for k in stale:
+                self._pending_acks.pop(k, None)
+            logger.debug(f"Grace period expired, cleaned {len(stale)} pending acks for dm_id={dm_id}")
+
+    async def _confirm_delivery(self, dm_id: int, ack_code: str, ack_event):
+        """Store ACK and notify frontend.
+
+        The database part is one writer job (R6); the retry state and the
+        announcements stay on the loop.
+        """
+        data = getattr(ack_event, 'payload', {})
+
+        def _store():
+            # Only store if not already stored by _on_ack handler
+            existing = self._database().get_ack_for_dm(ack_code)
+            if not existing:
+                self._database().insert_ack(
+                    expected_ack=ack_code,
+                    snr=data.get('snr'),
+                    rssi=data.get('rssi'),
+                    route_type=data.get('route_type', ''),
+                    dm_id=dm_id,
+                )
+            # Save delivery info from retry context (attempt count + path).
+            # Taken inside the job, after _on_ack's own job (R6 ordering).
+            ctx = self._retry_context.pop(dm_id, None)
+            if ctx:
+                self._database().update_dm_delivery_info(
+                    dm_id, ctx['attempt'], ctx['max_attempts'], ctx['path'],
+                    ctx.get('hash_size', 1))
+            # Mark delivery_status so reloading messages from DB shows delivered
+            self._database().update_dm_delivery_status(dm_id, 'delivered')
+            return ctx, (self._database().get_dm_by_id(dm_id) if self._radio.events else None)
+        ctx, dm = await self._run_db(_store)
+
+        logger.info(f"DM delivery confirmed: dm_id={dm_id}, ack={ack_code}")
+
+        if self._radio.events:
+            # Emit original expected_ack so frontend can match the DOM element
+            original_ack = ack_code
+            if dm and dm.get('expected_ack'):
+                original_ack = dm['expected_ack']
+            self._radio._publish('ack', {
+                'expected_ack': original_ack,
+                'dm_id': dm_id,
+                'snr': data.get('snr'),
+            })
+
+            # Emit delivery info so frontend shows attempt count + route immediately
+            if ctx:
+                self._radio._publish('dm_delivered_info', {
+                    'dm_id': dm_id,
+                    'attempt': ctx['attempt'],
+                    'max_attempts': ctx['max_attempts'],
+                    'path': ctx['path'],
+                    'hash_size': ctx.get('hash_size', 1),
+                })
+
+        # Cleanup pending acks for this DM
+        stale = [k for k, v in self._pending_acks.items() if v == dm_id]
+        for k in stale:
+            self._pending_acks.pop(k, None)
+        self._retry_tasks.pop(dm_id, None)

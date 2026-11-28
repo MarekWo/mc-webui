@@ -15,3 +15,9 @@ def wait_for(mc, event_name: str, **kwargs):
     """Coroutine: ``mc.wait_for_event(EventType.<event_name>, ...)``."""
     from meshcore.events import EventType
     return mc.wait_for_event(getattr(EventType, event_name), **kwargs)
+
+
+def wait_for_dispatcher(mc, event_name: str, **kwargs):
+    """Coroutine: ``mc.dispatcher.wait_for_event(EventType.<event_name>, ...)``."""
+    from meshcore.events import EventType
+    return mc.dispatcher.wait_for_event(getattr(EventType, event_name), **kwargs)

@@ -110,3 +110,12 @@ def parse_meshcore_uri(uri: str) -> Optional[Dict]:
         }
     except (ValueError, IndexError, KeyError):
         return None
+
+
+def _to_str(val) -> str:
+    """Convert bytes or other types to string. Used for expected_ack, pkt_payload, etc."""
+    if val is None:
+        return ''
+    if isinstance(val, bytes):
+        return val.hex()
+    return str(val)
