@@ -18,7 +18,7 @@ from app.storage.connection import ConnectionProvider, open_connection
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_FILE = Path(__file__).parent / 'schema.sql'
+SCHEMA_FILE = Path(__file__).parent / 'storage' / 'migrations' / 'radio' / '0001_baseline.sql'
 
 
 def _normalize_path_hex(path_hex: str) -> str:

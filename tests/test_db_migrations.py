@@ -556,7 +556,7 @@ class TestMigrationMechanism:
         text = _sql(f'schema_{LATEST}.sql')
         current = SCHEMA_FILE.read_text(encoding='utf-8')
         assert _norm(current) in _norm(text), (
-            'app/schema.sql changed since v2.19.0: add a fixture for the new release')
+            'the baseline schema changed since v2.19.0: add a fixture for the new release')
 
 
 # ----------------------------------------------------------------------------
