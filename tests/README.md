@@ -34,3 +34,30 @@ a Linux host service and imports `fcntl`. Run them in Docker.
 - `pinned_bug("<id>")`: the asserted behaviour is one `docs/v3/audit.md` calls
   wrong (the id names the defect or section). Stage 3 is expected to flip these
   assertions on purpose. List them with `-m pinned_bug`.
+
+## Shared fixtures and fakes
+
+`tests/conftest.py`:
+
+| Fixture | What it is |
+|---|---|
+| `db` | a real `Database` on a temp file |
+| `config_dir` | `MC_CONFIG_DIR` pointed at a temp dir |
+| `clean_globals` | resets module state: route caches, `app.main.db` / `device_manager`, `RuntimeConfig`, added root log handlers |
+| `device` | `DeviceHarness`: a real, connected `DeviceManager` on a fake radio, its real handlers subscribed |
+| `make_app`, `app`, `client` | `create_app(testing=True)` with the temp db and a never-started device manager ("not connected") |
+| `device_app`, `device_client` | the same app on the connected fake radio of `device` |
+
+`tests/fakes.py` (see its docstring): `FakeCommands` (scripted replies,
+including `ERROR` events and raised exceptions), `FakeDispatcher` (the
+library's real dispatcher with `wait_for_event` on virtual time), `FakeClock`
+(virtual `time.time()` / `asyncio.sleep()` for `app.device_manager` only),
+`FakeSocketIO` (records emits), `LoopThread` (a real loop in a thread, as in
+production) and event builders (`ack`, `msg_sent`, `path_update`, `contact`, ...).
+
+The older test files still carry their own small fakes; new tests should use
+these.
+
+The interleaving of a subscribed handler and a waiter for the same event
+depends on `asyncio.wait_for`, which changed in Python 3.12. The suite is
+meant to run on 3.11, the image's Python.

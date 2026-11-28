@@ -74,6 +74,20 @@ def clean_globals(monkeypatch):
 
 
 # ----------------------------------------------------------------------------
+# Fake radio
+# ----------------------------------------------------------------------------
+
+@pytest.fixture
+def device(db, monkeypatch):
+    """DeviceHarness: a real, connected DeviceManager on a fake radio (tests/fakes.py)."""
+    pytest.importorskip('meshcore', reason='the fake radio is built on meshcore events')
+    from tests.fakes import DeviceHarness
+    harness = DeviceHarness(db, monkeypatch)
+    yield harness
+    harness.close()
+
+
+# ----------------------------------------------------------------------------
 # Flask app in test mode
 # ----------------------------------------------------------------------------
 
@@ -100,4 +114,16 @@ def app(make_app):
 @pytest.fixture
 def client(app):
     with app.test_client() as test_client:
+        yield test_client
+
+
+@pytest.fixture
+def device_app(make_app, device):
+    """App whose device manager is the connected fake radio of ``device``."""
+    return make_app(manager=device.dm)
+
+
+@pytest.fixture
+def device_client(device_app):
+    with device_app.test_client() as test_client:
         yield test_client

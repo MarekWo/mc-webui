@@ -3,6 +3,8 @@
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# repo root on sys.path: plain `pytest` works, and tests import app.* and tests.fakes
+pythonpath = ["."]
 # The repo lives in a synced folder (SynologyDrive) and is mounted read-only
 # in the Docker recipe, so no .pytest_cache.
 addopts = "-ra -p no:cacheprovider"
