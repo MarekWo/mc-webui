@@ -5,7 +5,6 @@ Synchronous wrapper with WAL mode. Thread-safe via connection-per-call pattern.
 """
 
 import json
-import sqlite3
 import shutil
 import logging
 import time
@@ -15,10 +14,12 @@ from typing import Optional, List, Dict, Any
 
 from app.geo import is_valid_contact_type, sanitize_contact_latlon
 from app.storage.connection import ConnectionProvider, open_connection
+from app.storage.migrations.runner import discover, migrate
 
 logger = logging.getLogger(__name__)
 
 SCHEMA_FILE = Path(__file__).parent / 'storage' / 'migrations' / 'radio' / '0001_baseline.sql'
+RADIO_MIGRATIONS = discover('app.storage.migrations.radio')
 
 
 def _normalize_path_hex(path_hex: str) -> str:
@@ -37,120 +38,10 @@ class Database:
         self._init_db()
 
     def _init_db(self):
-        """Create tables and enable WAL mode."""
-        with self._connect() as conn:
-            conn.execute("PRAGMA journal_mode=WAL")
-            conn.execute("PRAGMA foreign_keys=ON")
-            schema_sql = SCHEMA_FILE.read_text(encoding='utf-8')
-            conn.executescript(schema_sql)
-            self._run_migrations(conn)
+        """Create or upgrade the schema (app/storage/migrations/radio) and enable WAL."""
+        result = migrate(self.db_path, RADIO_MIGRATIONS)
+        self.schema_version = result.to_version
         logger.info(f"Database initialized: {self.db_path}")
-
-    def _run_migrations(self, conn):
-        """Run schema migrations for columns added after initial release."""
-        # Check if contacts.no_auto_flood column exists
-        columns = {r[1] for r in conn.execute("PRAGMA table_info(contacts)").fetchall()}
-        if 'no_auto_flood' not in columns:
-            conn.execute("ALTER TABLE contacts ADD COLUMN no_auto_flood INTEGER DEFAULT 0")
-            logger.info("Migration: added contacts.no_auto_flood column")
-
-        # Add delivery tracking columns to direct_messages
-        dm_columns = {r[1] for r in conn.execute("PRAGMA table_info(direct_messages)").fetchall()}
-        for col, typedef in [
-            ('delivery_status', 'TEXT'),
-            ('delivery_attempt', 'INTEGER'),
-            ('delivery_max_attempts', 'INTEGER'),
-            ('delivery_path', 'TEXT'),
-            ('delivery_path_hash_size', 'INTEGER DEFAULT 1'),
-        ]:
-            if col not in dm_columns:
-                conn.execute(f"ALTER TABLE direct_messages ADD COLUMN {col} {typedef}")
-                logger.info(f"Migration: added direct_messages.{col} column")
-
-        # Add hash_size column to echoes (path_hash_mode support)
-        echo_columns = {r[1] for r in conn.execute("PRAGMA table_info(echoes)").fetchall()}
-        if 'hash_size' not in echo_columns:
-            conn.execute("ALTER TABLE echoes ADD COLUMN hash_size INTEGER NOT NULL DEFAULT 1")
-            logger.info("Migration: added echoes.hash_size column")
-
-        # Add transport_codes column to echoes (the packet's region-scope stamp)
-        if 'transport_codes' not in echo_columns:
-            conn.execute("ALTER TABLE echoes ADD COLUMN transport_codes TEXT")
-            logger.info("Migration: added echoes.transport_codes column")
-
-        # Add is_favorite column to read_status (channel favorites)
-        rs_columns = {r[1] for r in conn.execute("PRAGMA table_info(read_status)").fetchall()}
-        if 'is_favorite' not in rs_columns:
-            conn.execute("ALTER TABLE read_status ADD COLUMN is_favorite INTEGER DEFAULT 0")
-            logger.info("Migration: added read_status.is_favorite column")
-
-        # Add notify_profile column to read_status (per-channel notification profile)
-        if 'notify_profile' not in rs_columns:
-            conn.execute("ALTER TABLE read_status ADD COLUMN notify_profile TEXT")
-            logger.info("Migration: added read_status.notify_profile column")
-
-        # Add raw_packet column to channel_messages (raw resend support)
-        cm_columns = {r[1] for r in conn.execute("PRAGMA table_info(channel_messages)").fetchall()}
-        if 'raw_packet' not in cm_columns:
-            conn.execute("ALTER TABLE channel_messages ADD COLUMN raw_packet TEXT")
-            logger.info("Migration: added channel_messages.raw_packet column")
-
-        # Configured paths used to allow exact duplicates - the same route
-        # could be added twice from the Add Path dialog or imported again
-        # from the device, in Contacts and in My Repeaters alike.
-        self._dedupe_contact_paths(conn)
-
-    def _dedupe_contact_paths(self, conn):
-        """Collapse identical configured paths, then keep them unique.
-
-        Runs once: after the duplicates are gone the unique index below
-        rejects any that a future caller tries to insert. Paths are stored
-        lowercase so the index does not need to be case-insensitive - the
-        UI uppercases them for display either way.
-        """
-        conn.execute(
-            "UPDATE contact_paths SET path_hex = lower(trim(path_hex)) "
-            "WHERE path_hex <> lower(trim(path_hex))"
-        )
-
-        rows = conn.execute(
-            """SELECT id, contact_pubkey, path_hex, hash_size, is_primary
-               FROM contact_paths ORDER BY sort_order ASC, id ASC"""
-        ).fetchall()
-        keepers = {}
-        duplicates = []
-        promote = []
-        for row in rows:
-            key = (row['contact_pubkey'], row['path_hex'], row['hash_size'])
-            keeper = keepers.get(key)
-            if keeper is None:
-                keepers[key] = row
-                continue
-            duplicates.append(row['id'])
-            # The copy being dropped may be the one marked primary
-            if row['is_primary'] and not keeper['is_primary']:
-                promote.append(keeper['id'])
-
-        if duplicates:
-            conn.executemany(
-                "DELETE FROM contact_paths WHERE id = ?",
-                [(i,) for i in duplicates]
-            )
-            if promote:
-                conn.executemany(
-                    "UPDATE contact_paths SET is_primary = 1 WHERE id = ?",
-                    [(i,) for i in promote]
-                )
-            logger.info(f"Migration: removed {len(duplicates)} duplicate contact path(s)")
-
-        try:
-            conn.execute(
-                """CREATE UNIQUE INDEX IF NOT EXISTS idx_cp_unique
-                   ON contact_paths(contact_pubkey, path_hex, hash_size)"""
-            )
-        except sqlite3.DatabaseError as e:
-            # The application-level check still guards every caller
-            logger.warning(f"Could not create contact_paths unique index: {e}")
 
     def _connect(self):
         """Yield a connection with auto-commit/rollback (one transaction)."""

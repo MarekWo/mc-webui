@@ -506,13 +506,15 @@ class TestWritesAfterUpgrade:
 # ----------------------------------------------------------------------------
 
 class TestMigrationMechanism:
-    # schema_version is written once and never read; upgrades leave it at 1
-    @pytest.mark.pinned_bug('audit-8-schema-version-unused')
-    def test_schema_version_stays_1(self, upgraded):
+    # Was pinned_bug audit-8-schema-version-unused: the version now lives in
+    # PRAGMA user_version, set by app/storage/migrations (R4). The legacy
+    # schema_version table is left as it was.
+    def test_upgrade_sets_user_version(self, upgraded):
         _, db, _ = upgraded
         assert [r['version'] for r in query(db.db_path, "SELECT version FROM schema_version")] == [1]
         with contextlib.closing(sqlite3.connect(db.db_path)) as conn:
-            assert conn.execute("PRAGMA user_version").fetchone()[0] == 0
+            assert conn.execute("PRAGMA user_version").fetchone()[0] == 1
+        assert db.schema_version == 1
 
     # no backup-before-migrate: the upgrade leaves nothing but the db and its WAL files
     @pytest.mark.pinned_bug('audit-10.6-no-backup-before-migrate')
