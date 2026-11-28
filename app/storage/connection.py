@@ -26,19 +26,42 @@ class ConnectionProvider:
     device connect).
     """
 
-    def __init__(self, path_getter: Callable[[], PathLike]):
+    def __init__(self, path_getter: Callable[[], PathLike], writer=None):
         self._path_getter = path_getter
+        # app.storage.writer.DatabaseWriter, or None (every call opens its own)
+        self.writer = writer
 
     @property
     def path(self) -> Path:
         return Path(self._path_getter())
 
-    @contextmanager
-    def transaction(self):
-        """One transaction: commit on a clean exit, roll back on an exception."""
+    def open(self):
+        """A connection configured like every transaction's."""
         conn = open_connection(self.path, timeout=10)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys=ON")
+        return conn
+
+    @contextmanager
+    def transaction(self):
+        """One transaction: commit on a clean exit, roll back on an exception.
+
+        On the writer thread it runs on the writer's long-lived connection;
+        anywhere else on a short connection of its own (reads, R6).
+        """
+        if self.writer is not None and self.writer.in_writer_thread():
+            conn = self.writer.connection()
+            try:
+                yield conn
+                conn.commit()
+            except Exception:
+                try:
+                    conn.rollback()
+                except Exception:
+                    self.writer.drop_connection()
+                raise
+            return
+        conn = self.open()
         try:
             yield conn
             conn.commit()
@@ -49,4 +72,6 @@ class ConnectionProvider:
             conn.close()
 
     def reset(self) -> None:
-        """Forget any cached connection (none yet; the R6 writer keeps one)."""
+        """Close the writer's connection, e.g. before the file is renamed or re-pointed."""
+        if self.writer is not None:
+            self.writer.reset()

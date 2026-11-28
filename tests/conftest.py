@@ -55,6 +55,14 @@ def _fast_sqlite(monkeypatch):
     monkeypatch.setattr(connection, 'sqlite3', _FastSqlite(sqlite3))
 
 
+@pytest.fixture(autouse=True)
+def _stop_db_writers():
+    """Each Database has a writer thread (R6); end them after every test."""
+    yield
+    from app.storage.writer import stop_all
+    stop_all()
+
+
 @pytest.fixture
 def db(tmp_path):
     """A real Database on a temp file (schema and migrations applied)."""
