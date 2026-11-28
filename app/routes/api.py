@@ -6212,11 +6212,12 @@ def get_advertisements():
 
         adverts = db.get_advertisements(limit=limit, public_key=public_key)
 
-        # Enrich with contact name lookup
-        names = get_all_names()
+        # Enrich with the contact's current name, falling back to the name
+        # the advert itself carried
+        names = {c['public_key']: c['name'] for c in db.get_contacts() if c.get('name')}
         for adv in adverts:
-            pk = adv.get('public_key', '')
-            adv['contact_name'] = names.get(pk, adv.get('name', ''))
+            pk = (adv.get('public_key') or '').lower()
+            adv['contact_name'] = names.get(pk) or adv.get('name', '')
 
         return jsonify({
             'success': True,

@@ -346,3 +346,36 @@ class TestSavedRepeaterPassword:
 
         assert logins == ['n3w']
         assert db.get_repeater(REPEATER)['password'] == 'n3w'
+
+
+# ================================================================
+# GET /api/advertisements (was a 500 whenever an advert existed)
+# ================================================================
+
+class TestAdvertisements:
+    KEY = 'ab' * 32
+    OTHER = 'cd' * 32
+
+    def test_adverts_carry_the_contact_name_or_their_own(self, client, db):
+        db.upsert_contact(self.KEY, name='Kosu Now', source='advert')
+        db.insert_advertisement(self.KEY, 'Kosu Then', timestamp=100)
+        db.insert_advertisement(self.OTHER, 'Stranger', timestamp=200)
+
+        response = client.get('/api/advertisements')
+
+        assert response.status_code == 200
+        body = response.get_json()
+        assert body['count'] == 2
+        assert [(a['public_key'], a['name'], a['contact_name'])
+                for a in body['advertisements']] == [
+            (self.OTHER, 'Stranger', 'Stranger'),
+            (self.KEY, 'Kosu Then', 'Kosu Now'),
+        ]
+
+    def test_filter_by_public_key(self, client, db):
+        db.insert_advertisement(self.KEY, 'Kosu', timestamp=100)
+        db.insert_advertisement(self.OTHER, 'Stranger', timestamp=200)
+
+        body = client.get(f'/api/advertisements?pubkey={self.KEY.upper()}').get_json()
+
+        assert [a['public_key'] for a in body['advertisements']] == [self.KEY]
