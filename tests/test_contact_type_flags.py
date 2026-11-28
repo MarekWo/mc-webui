@@ -100,3 +100,20 @@ class TestNewContactAutoMode:
 
         assert stored(db) == (2, 1, 'aabb', 2)
         assert db.get_contact(KEY)['source'] == 'device'
+
+
+class TestNewContactManualMode:
+    def test_contact_already_on_the_device_keeps_its_flags_and_path(self, dm, db):
+        """In manual mode the frame is built from the advert; the device's own
+        record holds the flags and the path."""
+        db.set_setting_json('manual_add_contacts', True)
+        dm.mc.contacts[KEY] = {'public_key': KEY, 'adv_name': 'Hill', 'type': 2,
+                               'flags': 1, 'out_path': 'aabb', 'out_path_len': 2}
+
+        run(dm._on_new_contact(Event(EventType.NEW_CONTACT, {
+            'public_key': KEY, 'adv_name': 'Hill', 'type': 2, 'flags': 0,
+            'out_path': '', 'out_path_len': -1, 'last_advert': 1795000000,
+        })))
+
+        assert stored(db) == (2, 1, 'aabb', 2)
+        assert db.get_contact(KEY)['source'] == 'device'
