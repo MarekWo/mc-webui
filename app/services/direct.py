@@ -12,6 +12,7 @@ import asyncio
 import json
 import logging
 import time
+import uuid
 from typing import Dict, List, Optional
 
 from app.domain.contacts import _to_str
@@ -31,6 +32,29 @@ class DirectMessagingService(RadioService):
         self._pending_acks = {}      # {ack_code_hex: dm_id} — maps retry acks to DM
         self._retry_tasks = {}       # {dm_id: concurrent Future} — active retry coroutines
         self._retry_context = {}     # {dm_id: {attempt, max_attempts, path}} — for _on_ack
+        # R11: the retry state is also persisted (dm_retries, dm_ack_codes) so
+        # a restart can close what it interrupted; these dicts are the live
+        # process's view. Rows of this boot belong to tasks of this process.
+        self.boot_id = uuid.uuid4().hex
+        self._rotated = set()         # contact keys switched to a configured path
+        self._cancel_requested = set()  # dm_ids whose retry the user cancelled
+
+    # -- persisted state (R11) -------------------------------------------------
+
+    def _has_state(self) -> bool:
+        return hasattr(self._database(), 'dm_retry_confirm')
+
+    async def _persist(self, method: str, *args, **kwargs):
+        """Write retry state through the writer; best effort, never fails a send."""
+        db = self._database()
+        fn = getattr(db, method, None)
+        if fn is None:
+            return None
+        try:
+            return await self._run_db(fn, *args, **kwargs)
+        except Exception as e:
+            logger.warning(f"DM retry state not saved ({method}): {e}")
+            return None
 
     def _resolve_dm_recipient(self, key: str):
         """Find the device contact for a full public key or a unique prefix.
@@ -96,7 +120,7 @@ class DirectMessagingService(RadioService):
             suggested_timeout = event_data.get('suggested_timeout', 15000)
 
             # Store sent DM in database (single record, not per-retry)
-            dm_id = self._database().insert_direct_message(
+            dm_row = dict(
                 contact_pubkey=recipient_pubkey.lower(),
                 direction='out',
                 content=text,
@@ -104,6 +128,11 @@ class DirectMessagingService(RadioService):
                 expected_ack=ack or None,
                 pkt_payload=_to_str(event_data.get('pkt_payload')) or None,
             )
+            if self._has_state():
+                dm_id = self._database().insert_dm_with_retry(
+                    dm_row, dict(boot_id=self.boot_id, code=ack or None, now=timestamp))
+            else:
+                dm_id = self._database().insert_direct_message(**dm_row)
 
             # Register ack → dm_id mapping for _on_ack handler
             if ack:
@@ -146,6 +175,7 @@ class DirectMessagingService(RadioService):
                 logger.info(f"Restored primary path for {contact_pubkey[:12]}")
             else:
                 logger.debug(f"No primary path to restore for {contact_pubkey[:12]}")
+            self._rotated.discard(contact_pubkey)
         except Exception as e:
             logger.warning(f"Failed to restore primary path for {contact_pubkey[:12]}: {e}")
 
@@ -170,6 +200,9 @@ class DirectMessagingService(RadioService):
         retry_ack = _to_str(result.payload.get('expected_ack'))
         if retry_ack:
             self._pending_acks[retry_ack] = dm_id
+            ctx = self._retry_context.get(dm_id) or {}
+            await self._persist('dm_retry_add_code', dm_id, retry_ack, ctx.get('attempt', attempt + 1),
+                                ctx.get('path', ''), ctx.get('hash_size', 1), int(time.time()))
             new_timeout = result.payload.get('suggested_timeout', suggested_timeout)
             wait_s = max(new_timeout / 1000 * 1.2, min_wait)
 
@@ -287,8 +320,53 @@ class DirectMessagingService(RadioService):
             logger.debug(f"Delayed path backfill failed for dm_id={dm_id}: {e}")
 
     async def dm_retry_task(self, dm_id: int, contact, text: str,
-                              timestamp: int, initial_ack: str,
-                              suggested_timeout: int):
+                            timestamp: int, initial_ack: str,
+                            suggested_timeout: int):
+        """The retry task, with cleanup in a finally (audit section 2, R11).
+
+        Whatever ends it (delivery, exhaustion, a cancel from an ACK handler
+        or from the user, an exception), a contact left on a rotated path
+        gets its primary path back and the bookkeeping is released.
+        """
+        contact_pubkey = (contact.get('public_key') or '').lower()
+        try:
+            await self._retry_body(dm_id, contact, text, timestamp, initial_ack,
+                                   suggested_timeout)
+        finally:
+            await self._retry_cleanup(dm_id, contact, contact_pubkey, initial_ack)
+
+    async def _retry_cleanup(self, dm_id, contact, contact_pubkey, initial_ack):
+        if contact_pubkey in self._rotated and self._radio.is_connected:
+            try:
+                await asyncio.wait_for(self._restore_primary_path(contact, contact_pubkey), 10)
+            except Exception as e:
+                logger.warning(f"DM retry: primary path not restored for {contact_pubkey[:12]}: {e}")
+        if dm_id in self._cancel_requested:
+            self._cancel_requested.discard(dm_id)
+            now = int(time.time())
+            grace = 60
+            saved = await self._persist('get_setting_json', 'dm_retry_settings', {})
+            if isinstance(saved, dict) and saved.get('grace_period') is not None:
+                grace = int(saved['grace_period'])
+            closed = await self._persist('dm_retry_finish', dm_id, 'cancelled', now,
+                                         accept_until=now + grace)
+            if closed:
+                logger.info(f"DM retry cancelled by the user: dm_id={dm_id}")
+                ctx = self._retry_context.get(dm_id) or {}
+                self._emit_retry_failed(dm_id, initial_ack, ctx.get('attempt', 0),
+                                        ctx.get('max_attempts', 0))
+        still_rotated = contact_pubkey in self._rotated
+        if still_rotated:
+            logger.warning(f"DM retry: {contact_pubkey[:12]} left on a rotated path "
+                           "(radio gone); the next start restores it")
+        await self._persist('dm_retry_set_path_rotated', dm_id, still_rotated, int(time.time()))
+        self._rotated.discard(contact_pubkey)
+        self._retry_tasks.pop(dm_id, None)
+        self._retry_context.pop(dm_id, None)
+
+    async def _retry_body(self, dm_id: int, contact, text: str,
+                          timestamp: int, initial_ack: str,
+                          suggested_timeout: int):
         """Background retry with same timestamp for dedup on receiver.
 
         4-scenario matrix based on (has_path × has_configured_paths):
@@ -395,6 +473,8 @@ class DirectMessagingService(RadioService):
                 'path': path_desc, 'hash_size': path_hash_size,
             }
             self._emit_retry_status(dm_id, initial_ack, display, max_attempts)
+            await self._persist('dm_retry_set_attempt', dm_id, display, max_attempts,
+                                path_desc, path_hash_size, int(time.time()))
             return await self._dm_retry_send_and_wait(
                 contact, text, timestamp, attempt_num, dm_id,
                 suggested_timeout, min_wait_s
@@ -407,6 +487,8 @@ class DirectMessagingService(RadioService):
             'path': path_desc, 'hash_size': path_hash_size,
         }
         self._emit_retry_status(dm_id, initial_ack, 1, max_attempts)
+        await self._persist('dm_retry_set_attempt', dm_id, 1, max_attempts,
+                            path_desc, path_hash_size, int(time.time()))
         if initial_ack:
             logger.debug(f"DM retry: waiting {wait_s:.0f}s for initial ACK {initial_ack[:8]}...")
             ack_event = await wait_for_dispatcher(
@@ -476,6 +558,8 @@ class DirectMessagingService(RadioService):
                     path_desc = path_info['path_hex']
                     path_hash_size = path_info['hash_size']
                     logger.info(f"DM retry: switched to path '{label}' ({path_info['path_hex']})")
+                    self._rotated.add(contact_pubkey)
+                    await self._persist('dm_retry_set_path_rotated', dm_id, True, int(time.time()))
                 except Exception as e:
                     logger.warning(f"DM retry: failed to switch path: {e}")
                     continue
@@ -517,6 +601,8 @@ class DirectMessagingService(RadioService):
                     path_desc = path_info['path_hex']
                     path_hash_size = path_info['hash_size']
                     logger.info(f"DM retry: switched to path '{label}' ({path_info['path_hex']})")
+                    self._rotated.add(contact_pubkey)
+                    await self._persist('dm_retry_set_path_rotated', dm_id, True, int(time.time()))
                 except Exception as e:
                     logger.warning(f"DM retry: failed to switch path: {e}")
                     continue
@@ -548,6 +634,10 @@ class DirectMessagingService(RadioService):
         # ── Common epilogue: mark failed, grace period for late ACKs ──
         (await self._run_db(self._database().update_dm_delivery_info, dm_id, attempt + 1, max_attempts, ''))
         (await self._run_db(self._database().update_dm_delivery_status, dm_id, 'failed'))
+        now = int(time.time())
+        await self._persist('dm_retry_finish', dm_id, 'failed', now,
+                            accept_until=now + int(cfg['grace_period']),
+                            attempt=attempt + 1, max_attempts=max_attempts)
         self._emit_retry_failed(dm_id, initial_ack, attempt + 1, max_attempts)
         logger.warning(f"DM retry exhausted ({attempt + 1} total attempts, scenario={scenario}) "
                        f"for dm_id={dm_id}")

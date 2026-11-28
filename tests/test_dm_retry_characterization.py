@@ -418,20 +418,19 @@ class TestDelivery:
         assert device.socketio.events('dm_retry_failed') == []
         assert device.dm._pending_acks == {}
 
-    @pytest.mark.pinned_bug('audit-2-no-finally')
-    def test_cancel_during_rotation_leaves_the_rotated_path(self, device, db):
-        """A cancel (here: ACK of an earlier code via _on_ack) skips the restore.
+    def test_cancel_during_rotation_restores_the_primary_path(self, device, db):
+        """A cancel (here: ACK of an earlier code via _on_ack) still restores.
 
-        _dm_retry_task has no try/finally, so the contact stays on the
-        configured path it was switched to. R11: restore in a finally.
+        Was pinned_bug audit-2-no-finally (the contact stayed on the configured
+        path it was switched to); R11 restores in a finally.
         """
         add_contact(device, db, configured=[('aa', 1, True), ('bbcc', 2, False)])
         device.dispatcher.answer(8, lambda w: ack(code(device, 1)))
         dm_id, task = run(device)
 
         assert task.cancelled()
-        assert path_changes(device) == [('aa', 0), ('bbcc', 1)]    # no restore
-        assert db.get_dm_by_id(dm_id)['delivery_status'] is None
+        assert path_changes(device) == [('aa', 0), ('bbcc', 1), ('aa', 0)]
+        assert db.get_dm_retry(dm_id)['path_rotated'] == 0
 
     @pytest.mark.pinned_bug('D11')
     def test_path_update_confirms_and_cancels_without_status(self, device, db):
@@ -546,12 +545,12 @@ class TestLifecycle:
         assert status_attempts(device)[-1] == (4, 4)
         assert db.get_dm_by_id(dm_id)['delivery_status'] == 'failed'
 
-    @pytest.mark.pinned_bug('audit-2-no-finally')
-    def test_exception_in_the_epilogue_skips_all_cleanup(self, device, db, monkeypatch):
+    def test_exception_in_the_epilogue_still_cleans_up(self, device, db, monkeypatch):
         """An exception escaping the task (here: the database is locked when
-        'failed' is written) skips the rest: no emit, the retry context and
-        the task entry stay, and the ack codes are never released because
-        the grace-period cleanup never runs. R11: cleanup in a finally."""
+        'failed' is written) still releases the retry context and the task
+        entry. Was pinned_bug audit-2-no-finally; R11 cleans up in a finally.
+        The codes stay registered (no grace period ran), and no failure is
+        announced: the status write itself failed."""
         import sqlite3
         add_contact(device, db)
 
@@ -563,8 +562,8 @@ class TestLifecycle:
         with pytest.raises(sqlite3.OperationalError):
             task.result(0)
         assert device.socketio.events('dm_retry_failed') == []
-        assert dm_id in device.dm._retry_context
-        assert dm_id in device.dm._retry_tasks
+        assert dm_id not in device.dm._retry_context
+        assert dm_id not in device.dm._retry_tasks
         assert sorted(device.dm._pending_acks) == [code(device, n) for n in (1, 2, 3, 4)]
         assert device.clock.sleeps == []
 
