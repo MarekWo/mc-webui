@@ -26,6 +26,33 @@ def pytest_report_header(config):
 # Database and data directory
 # ----------------------------------------------------------------------------
 
+class _FastSqlite:
+    """app.database's view of sqlite3: connections skip fsync (synchronous=OFF).
+
+    Durability is irrelevant for temp test files and fsync dominated the
+    suite's run time. Only the name inside app.database is replaced; behaviour
+    (transactions, constraints, WAL) is unchanged.
+    """
+
+    def __init__(self, real):
+        self._real = real
+
+    def connect(self, *args, **kwargs):
+        conn = self._real.connect(*args, **kwargs)
+        conn.execute('PRAGMA synchronous=OFF')
+        return conn
+
+    def __getattr__(self, name):
+        return getattr(self._real, name)
+
+
+@pytest.fixture(autouse=True)
+def _fast_sqlite(monkeypatch):
+    import sqlite3
+    import app.database
+    monkeypatch.setattr(app.database, 'sqlite3', _FastSqlite(sqlite3))
+
+
 @pytest.fixture
 def db(tmp_path):
     """A real Database on a temp file (schema and migrations applied)."""

@@ -13,6 +13,10 @@ services:
     volumes:
       - ".:/src:ro"
       - "pip-cache:/root/.cache/pip"
+    # pytest's tmp_path lives here: every test opens fresh SQLite files, and
+    # fsync on the Docker Desktop overlay is what makes the suite slow
+    tmpfs:
+      - /tmp
     environment:
       - PYTHONDONTWRITEBYTECODE=1
       - PIP_DISABLE_PIP_VERSION_CHECK=1
