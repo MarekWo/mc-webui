@@ -38,6 +38,7 @@ class RadioGateway:
         self.thread: Optional[threading.Thread] = None
         self.mc = None              # meshcore.MeshCore instance
         self.connected = False
+        self.stopping = False   # set once by stop(); never cleared
 
         self._ble_keepalive_task = None   # asyncio.Task for BLE keepalive
         self._ble_permanently_failed = False  # True when all reconnect attempts exhausted
@@ -74,35 +75,84 @@ class RadioGateway:
     def _run_loop(self) -> None:
         asyncio.set_event_loop(self.loop)
         if self.on_loop_start is not None:
-            self.loop.run_until_complete(self.on_loop_start())
-        self.loop.run_forever()
+            # A task, not run_until_complete(): stop() may end the loop while
+            # the startup connect is still retrying.
+            self.loop.create_task(self.on_loop_start())
+        try:
+            self.loop.run_forever()
+        finally:
+            try:
+                self.loop.run_until_complete(self.loop.shutdown_asyncgens())
+            except Exception:
+                pass
+            self.loop.close()
 
     def execute(self, coro, timeout: float = 30) -> Any:
         """Run ``coro`` on the loop from another thread and wait for its result."""
-        if not self.loop or not self.loop.is_running():
+        if self.stopping or not self.loop or not self.loop.is_running():
+            coro.close()
             raise RuntimeError("DeviceManager event loop not running")
         future = asyncio.run_coroutine_threadsafe(coro, self.loop)
         return future.result(timeout=timeout)
 
-    def disconnect_and_stop(self) -> None:
-        """Disconnect the radio, stop the loop, join the thread (bounded)."""
-        if self.mc and self.loop and self.loop.is_running():
+    def stop(self, timeout: float = 6.0, extra_tasks=()) -> bool:
+        """Shut the radio down within ``timeout`` seconds. Idempotent.
+
+        Sets ``stopping`` first, so execute() refuses new work and neither the
+        DISCONNECTED backoff nor the liveness watcher reconnects. Then, on the
+        loop thread: cancel the keepalive, the watcher and ``extra_tasks``,
+        disconnect the radio (3 s at most), cancel whatever else is still
+        running. Finally stop the loop and join the thread. Returns True when
+        all of that finished in time; a wedged loop (a blocking call on it)
+        returns False, and the daemon thread does not keep the process alive.
+        """
+        if self.stopping:
+            return True
+        self.stopping = True
+        deadline = time.monotonic() + timeout
+        clean = True
+
+        loop = self.loop
+        if loop and loop.is_running():
+            future = asyncio.run_coroutine_threadsafe(self._shutdown_on_loop(list(extra_tasks)), loop)
             try:
-                future = asyncio.run_coroutine_threadsafe(
-                    self.mc.disconnect(), self.loop
-                )
-                future.result(timeout=5)
+                future.result(timeout=max(0.0, deadline - time.monotonic()))
             except Exception as e:
-                logger.warning(f"Error during disconnect: {e}")
+                clean = False
+                logger.warning(f"Radio shutdown did not finish cleanly: {e!r}")
+            loop.call_soon_threadsafe(loop.stop)
 
-        if self.loop and self.loop.is_running():
-            self.loop.call_soon_threadsafe(self.loop.stop)
-
-        if self.thread:
-            self.thread.join(timeout=5)
+        if self.thread and self.thread is not threading.current_thread():
+            self.thread.join(timeout=max(0.0, deadline - time.monotonic()))
+            if self.thread.is_alive():
+                clean = False
+                logger.warning("Radio loop thread did not end in time")
 
         self.connected = False
         self.mc = None
+        return clean
+
+    async def _shutdown_on_loop(self, extra_tasks):
+        current = asyncio.current_task()
+        for task in [self._ble_keepalive_task, self._liveness_task, *extra_tasks]:
+            if task is not None and task is not current and not task.done():
+                task.cancel()
+        self._ble_keepalive_task = None
+        self._liveness_task = None
+
+        mc = self.mc
+        if mc is not None:
+            self._intentional_disconnect = True
+            try:
+                await asyncio.wait_for(mc.disconnect(), 3.0)
+            except Exception as e:
+                logger.warning(f"Error during disconnect: {e!r}")
+
+        others = [t for t in asyncio.all_tasks() if t is not current and not t.done()]
+        for t in others:
+            t.cancel()
+        if others:
+            await asyncio.wait(others, timeout=1.0)
 
     # -- reconnect and liveness (moved verbatim from DeviceManager, R3) ------
 
@@ -167,8 +217,8 @@ class RadioGateway:
 
     async def on_disconnected(self, event):
         """Handle device disconnection with auto-reconnect."""
-        if self._intentional_disconnect:
-            logger.debug("Device disconnected (intentional — force_reconnect in progress)")
+        if self._intentional_disconnect or self.stopping:
+            logger.debug("Device disconnected (intentional — force_reconnect or shutdown)")
             self.connected = False
             return
         logger.warning("Device disconnected")
@@ -200,6 +250,8 @@ class RadioGateway:
             delay = 5 * attempt
             logger.info(f"Reconnecting in {delay}s (attempt {attempt}/3)...")
             await asyncio.sleep(delay)
+            if self.stopping:
+                return
             # One reconnect owner at a time (audit 10.1): the liveness watcher
             # or a route's force_reconnect may have run while we slept.
             if self.connected:

@@ -765,28 +765,14 @@ class DeviceManager:
         """
         return self._gateway.execute(coro, timeout)
 
-    def stop(self):
-        """Disconnect from device and stop the background thread."""
+    def stop(self) -> bool:
+        """Disconnect from device and stop the background thread (bounded, R3)."""
         logger.info("Stopping DeviceManager...")
-
-        # Cancel BLE keepalive
-        if self._ble_keepalive_task and not self._ble_keepalive_task.done():
-            self._ble_keepalive_task.cancel()
-            self._ble_keepalive_task = None
-
-        # Cancel liveness watcher
-        if self._liveness_task and not self._liveness_task.done():
-            self._liveness_task.cancel()
-            self._liveness_task = None
-
-        # Cancel device-clock sync
-        if self._clock_sync_task and not self._clock_sync_task.done():
-            self._clock_sync_task.cancel()
-            self._clock_sync_task = None
-
-        self._gateway.disconnect_and_stop()
+        clean = self._gateway.stop(extra_tasks=[self._clock_sync_task])
+        self._clock_sync_task = None
         self._subscriptions.clear()
-        logger.info("DeviceManager stopped")
+        logger.info("DeviceManager stopped" if clean else "DeviceManager stopped (not cleanly)")
+        return clean
 
     # ================================================================
     # Event Handlers (async — run in device manager thread)
