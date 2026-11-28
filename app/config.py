@@ -35,6 +35,8 @@ class Config:
 
         # v2: Database
         self.MC_DB_PATH = env.get('MC_DB_PATH', '')  # empty = auto: {MC_CONFIG_DIR}/mc_{pubkey_prefix}.db
+        # Server-level database (R5): empty = {MC_CONFIG_DIR}/server/mc-server.db
+        self.MC_SERVER_DB_PATH = env.get('MC_SERVER_DB_PATH', '')
 
         # v2: TCP connection (alternative to serial, e.g. meshcore-proxy)
         self.MC_TCP_HOST = env.get('MC_TCP_HOST', '')  # empty = use serial
@@ -100,6 +102,13 @@ class Config:
         if self.MC_DB_PATH:
             return Path(self.MC_DB_PATH)
         return Path(self.MC_CONFIG_DIR) / 'mc-webui.db'
+
+    @property
+    def server_db_path(self) -> Path:
+        """The server-level database; never in the radio database directory."""
+        if self.MC_SERVER_DB_PATH:
+            return Path(self.MC_SERVER_DB_PATH)
+        return Path(self.MC_CONFIG_DIR) / 'server' / 'mc-server.db'
 
     @property
     def use_ble(self) -> bool:
