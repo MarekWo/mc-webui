@@ -11,7 +11,7 @@ Run: python -m pytest tests/test_repeater_cli_replies.py -v
 
 import pytest
 
-from app.routes.api import (
+from app.domain.repeater_cli import (
     _parse_region_tree,
     _region_command,
     _region_descendants,
