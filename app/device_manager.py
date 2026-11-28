@@ -249,6 +249,11 @@ def describe_contact_flags(flags: int) -> str:
     return ', '.join(names) or 'none'
 
 
+def _device_contact_name(contact: Dict) -> str:
+    """Name of an mc.contacts entry: the library stores it as 'adv_name'."""
+    return (contact or {}).get('adv_name') or (contact or {}).get('name') or ''
+
+
 def _device_contact_record(contact: Dict) -> Dict:
     """Complete a contact dict for meshcore's add_contact()/update_contact().
 
@@ -1066,10 +1071,10 @@ class DeviceManager:
             return '', ''
         if len(key) == 64:
             contact = (self.mc.contacts or {}).get(key) or {} if self.mc else {}
-            return key, contact.get('name', '')
+            return key, _device_contact_name(contact)
         matches = self._match_contact_key(key)
         if len(matches) == 1:
-            return matches[0]['public_key'].lower(), matches[0].get('name', '')
+            return matches[0]['public_key'].lower(), _device_contact_name(matches[0])
         if matches:
             logger.warning(f"DM sender prefix {key} matches {len(matches)} contacts")
             return key, ''
@@ -1084,7 +1089,7 @@ class DeviceManager:
             matches = self._match_contact_key(key)
             if len(matches) == 1:
                 logger.info(f"DM sender {key} resolved after a contacts refresh")
-                return matches[0]['public_key'].lower(), matches[0].get('name', '')
+                return matches[0]['public_key'].lower(), _device_contact_name(matches[0])
         return key, ''
 
     async def _on_dm_received(self, event):
