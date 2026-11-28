@@ -15,6 +15,13 @@ from typing import Optional, List, Dict, Any
 from app.geo import is_valid_contact_type, sanitize_contact_latlon
 from app.storage.backup import is_pre_migrate_backup
 from app.storage.connection import ConnectionProvider, open_connection
+from app.storage.radio_db.repeaters import RepeaterRepository
+from app.storage.radio_db.observer_brokers import ObserverBrokerRepository
+from app.storage.radio_db.analyzers import AnalyzerRepository
+from app.storage.radio_db.regions import RegionRepository
+from app.storage.radio_db.channels import ChannelRepository
+from app.storage.radio_db.settings import SettingsRepository
+from app.storage.radio_db.device import DeviceRepository
 from app.storage.migrations.runner import discover, migrate
 
 logger = logging.getLogger(__name__)
@@ -39,6 +46,13 @@ class Database:
         self.backup_dir = Path(backup_dir) if backup_dir else self.db_path.parent / 'backups'
         # Follows self.db_path, which main.py re-points at device connect.
         self._provider = ConnectionProvider(lambda: self.db_path)
+        self.repeater_repo = RepeaterRepository(self._provider)
+        self.observer_broker_repo = ObserverBrokerRepository(self._provider)
+        self.analyzer_repo = AnalyzerRepository(self._provider)
+        self.region_repo = RegionRepository(self._provider)
+        self.channel_repo = ChannelRepository(self._provider)
+        self.settings_repo = SettingsRepository(self._provider)
+        self.device_repo = DeviceRepository(self._provider)
         self._init_db()
 
     def _init_db(self):
@@ -55,28 +69,14 @@ class Database:
     # Device
     # ================================================================
 
-    def set_device_info(self, public_key: str, name: str, self_info: str = None) -> None:
-        with self._connect() as conn:
-            conn.execute(
-                """INSERT INTO device (id, public_key, name, self_info)
-                   VALUES (1, ?, ?, ?)
-                   ON CONFLICT(id) DO UPDATE SET
-                       public_key = excluded.public_key,
-                       name = excluded.name,
-                       self_info = COALESCE(excluded.self_info, device.self_info)""",
-                (public_key, name, self_info)
-            )
+    def set_device_info(self, *args, **kwargs):
+        return self.device_repo.set_device_info(*args, **kwargs)
 
-    def get_device_info(self) -> Optional[Dict]:
-        with self._connect() as conn:
-            row = conn.execute("SELECT * FROM device WHERE id = 1").fetchone()
-            return dict(row) if row else None
+    def get_device_info(self, *args, **kwargs):
+        return self.device_repo.get_device_info(*args, **kwargs)
 
-    def get_public_key(self) -> Optional[str]:
-        """Get device public key (used for DB filename resolution)."""
-        with self._connect() as conn:
-            row = conn.execute("SELECT public_key FROM device WHERE id = 1").fetchone()
-            return row['public_key'] if row and row['public_key'] else None
+    def get_public_key(self, *args, **kwargs):
+        return self.device_repo.get_public_key(*args, **kwargs)
 
     # ================================================================
     # Contacts
@@ -347,41 +347,17 @@ class Database:
     # App Settings (key-value store)
     # ================================================================
 
-    def get_setting(self, key: str) -> Optional[str]:
-        """Get a setting value (JSON string) by key."""
-        with self._connect() as conn:
-            row = conn.execute(
-                "SELECT value FROM app_settings WHERE key = ?", (key,)
-            ).fetchone()
-            return row['value'] if row else None
+    def get_setting(self, *args, **kwargs):
+        return self.settings_repo.get_setting(*args, **kwargs)
 
-    def set_setting(self, key: str, value: str) -> None:
-        """Set a setting value (JSON string)."""
-        with self._connect() as conn:
-            conn.execute(
-                """INSERT INTO app_settings (key, value)
-                   VALUES (?, ?)
-                   ON CONFLICT(key) DO UPDATE SET
-                       value = excluded.value,
-                       updated_at = datetime('now')""",
-                (key, value)
-            )
+    def set_setting(self, *args, **kwargs):
+        return self.settings_repo.set_setting(*args, **kwargs)
 
-    def get_setting_json(self, key: str, default=None):
-        """Get a setting, JSON-decoded. Returns default if not found."""
-        import json
-        raw = self.get_setting(key)
-        if raw is None:
-            return default
-        try:
-            return json.loads(raw)
-        except (json.JSONDecodeError, TypeError):
-            return default
+    def get_setting_json(self, *args, **kwargs):
+        return self.settings_repo.get_setting_json(*args, **kwargs)
 
-    def set_setting_json(self, key: str, value) -> None:
-        """Set a setting, JSON-encoding the value."""
-        import json
-        self.set_setting(key, json.dumps(value, ensure_ascii=False))
+    def set_setting_json(self, *args, **kwargs):
+        return self.settings_repo.set_setting_json(*args, **kwargs)
 
     def migrate_protected_contacts_from_file(self, settings_path) -> int:
         """One-time migration: import protected_contacts from .webui_settings.json into DB.
@@ -466,88 +442,39 @@ class Database:
     # Channels
     # ================================================================
 
-    def upsert_channel(self, idx: int, name: str, secret: str = None) -> None:
-        with self._connect() as conn:
-            conn.execute(
-                """INSERT INTO channels (idx, name, secret)
-                   VALUES (?, ?, ?)
-                   ON CONFLICT(idx) DO UPDATE SET
-                       name = excluded.name,
-                       secret = COALESCE(excluded.secret, channels.secret),
-                       updated_at = datetime('now')""",
-                (idx, name, secret)
-            )
+    def upsert_channel(self, *args, **kwargs):
+        return self.channel_repo.upsert_channel(*args, **kwargs)
 
-    def get_channels(self) -> List[Dict]:
-        with self._connect() as conn:
-            rows = conn.execute(
-                "SELECT * FROM channels ORDER BY idx"
-            ).fetchall()
-            return [dict(r) for r in rows]
+    def get_channels(self, *args, **kwargs):
+        return self.channel_repo.get_channels(*args, **kwargs)
 
-    def delete_channel(self, idx: int) -> bool:
-        with self._connect() as conn:
-            cursor = conn.execute("DELETE FROM channels WHERE idx = ?", (idx,))
-            return cursor.rowcount > 0
+    def delete_channel(self, *args, **kwargs):
+        return self.channel_repo.delete_channel(*args, **kwargs)
 
     # ================================================================
     # Regions (MeshCore flood scopes)
     # ================================================================
 
-    def create_region(self, name: str, key_hex: str) -> int:
-        """Insert a new region. Raises sqlite3.IntegrityError on duplicate name."""
-        with self._connect() as conn:
-            cursor = conn.execute(
-                """INSERT INTO regions (name, key_hex) VALUES (?, ?)""",
-                (name, key_hex)
-            )
-            return cursor.lastrowid
+    def create_region(self, *args, **kwargs):
+        return self.region_repo.create_region(*args, **kwargs)
 
-    def list_regions(self) -> List[Dict]:
-        with self._connect() as conn:
-            rows = conn.execute(
-                "SELECT * FROM regions ORDER BY name COLLATE NOCASE"
-            ).fetchall()
-            return [dict(r) for r in rows]
+    def list_regions(self, *args, **kwargs):
+        return self.region_repo.list_regions(*args, **kwargs)
 
-    def get_region(self, region_id: int) -> Optional[Dict]:
-        with self._connect() as conn:
-            row = conn.execute(
-                "SELECT * FROM regions WHERE id = ?", (region_id,)
-            ).fetchone()
-            return dict(row) if row else None
+    def get_region(self, *args, **kwargs):
+        return self.region_repo.get_region(*args, **kwargs)
 
-    def get_region_by_name(self, name: str) -> Optional[Dict]:
-        with self._connect() as conn:
-            row = conn.execute(
-                "SELECT * FROM regions WHERE name = ?", (name,)
-            ).fetchone()
-            return dict(row) if row else None
+    def get_region_by_name(self, *args, **kwargs):
+        return self.region_repo.get_region_by_name(*args, **kwargs)
 
-    def delete_region(self, region_id: int) -> bool:
-        with self._connect() as conn:
-            cursor = conn.execute("DELETE FROM regions WHERE id = ?", (region_id,))
-            return cursor.rowcount > 0
+    def delete_region(self, *args, **kwargs):
+        return self.region_repo.delete_region(*args, **kwargs)
 
-    def set_default_region(self, region_id: Optional[int]) -> None:
-        """Clear any existing default, then set the given region as default.
+    def set_default_region(self, *args, **kwargs):
+        return self.region_repo.set_default_region(*args, **kwargs)
 
-        Passing None clears the default flag on all regions.
-        """
-        with self._connect() as conn:
-            conn.execute("UPDATE regions SET is_default = 0, updated_at = datetime('now') WHERE is_default = 1")
-            if region_id is not None:
-                conn.execute(
-                    "UPDATE regions SET is_default = 1, updated_at = datetime('now') WHERE id = ?",
-                    (region_id,)
-                )
-
-    def get_default_region(self) -> Optional[Dict]:
-        with self._connect() as conn:
-            row = conn.execute(
-                "SELECT * FROM regions WHERE is_default = 1 LIMIT 1"
-            ).fetchone()
-            return dict(row) if row else None
+    def get_default_region(self, *args, **kwargs):
+        return self.region_repo.get_default_region(*args, **kwargs)
 
     # ================================================================
     # Analyzers (user-configured MeshCore Analyzer services)
@@ -572,232 +499,73 @@ class Database:
             )
         self.set_setting(self._LETSMESH_SEED_FLAG, '1')
 
-    def create_analyzer(self, name: str, url_template: str) -> int:
-        """Insert a new analyzer. Raises sqlite3.IntegrityError on duplicate name."""
-        with self._connect() as conn:
-            cursor = conn.execute(
-                "INSERT INTO analyzers (name, url_template) VALUES (?, ?)",
-                (name, url_template)
-            )
-            return cursor.lastrowid
+    def create_analyzer(self, *args, **kwargs):
+        return self.analyzer_repo.create_analyzer(*args, **kwargs)
 
-    def list_analyzers(self) -> List[Dict]:
-        with self._connect() as conn:
-            rows = conn.execute(
-                "SELECT * FROM analyzers ORDER BY name COLLATE NOCASE"
-            ).fetchall()
-            return [dict(r) for r in rows]
+    def list_analyzers(self, *args, **kwargs):
+        return self.analyzer_repo.list_analyzers(*args, **kwargs)
 
-    def get_analyzer(self, analyzer_id: int) -> Optional[Dict]:
-        with self._connect() as conn:
-            row = conn.execute(
-                "SELECT * FROM analyzers WHERE id = ?", (analyzer_id,)
-            ).fetchone()
-            return dict(row) if row else None
+    def get_analyzer(self, *args, **kwargs):
+        return self.analyzer_repo.get_analyzer(*args, **kwargs)
 
-    def update_analyzer(self, analyzer_id: int, name: Optional[str] = None,
-                        url_template: Optional[str] = None,
-                        is_disabled: Optional[bool] = None) -> bool:
-        """Update fields on an analyzer. Pass None to leave a field unchanged."""
-        sets = []
-        params: List[Any] = []
-        if name is not None:
-            sets.append("name = ?")
-            params.append(name)
-        if url_template is not None:
-            sets.append("url_template = ?")
-            params.append(url_template)
-        if is_disabled is not None:
-            sets.append("is_disabled = ?")
-            params.append(1 if is_disabled else 0)
-        if not sets:
-            return False
-        sets.append("updated_at = datetime('now')")
-        params.append(analyzer_id)
-        with self._connect() as conn:
-            cursor = conn.execute(
-                f"UPDATE analyzers SET {', '.join(sets)} WHERE id = ?",
-                params
-            )
-            return cursor.rowcount > 0
+    def update_analyzer(self, *args, **kwargs):
+        return self.analyzer_repo.update_analyzer(*args, **kwargs)
 
-    def delete_analyzer(self, analyzer_id: int) -> bool:
-        with self._connect() as conn:
-            cursor = conn.execute("DELETE FROM analyzers WHERE id = ?", (analyzer_id,))
-            return cursor.rowcount > 0
+    def delete_analyzer(self, *args, **kwargs):
+        return self.analyzer_repo.delete_analyzer(*args, **kwargs)
 
-    def set_default_analyzer(self, analyzer_id: Optional[int]) -> None:
-        """Clear any existing default, then set the given analyzer as default.
-
-        Passing None clears the default flag on all analyzers.
-        """
-        with self._connect() as conn:
-            conn.execute(
-                "UPDATE analyzers SET is_default = 0, updated_at = datetime('now') "
-                "WHERE is_default = 1"
-            )
-            if analyzer_id is not None:
-                conn.execute(
-                    "UPDATE analyzers SET is_default = 1, updated_at = datetime('now') "
-                    "WHERE id = ?",
-                    (analyzer_id,)
-                )
+    def set_default_analyzer(self, *args, **kwargs):
+        return self.analyzer_repo.set_default_analyzer(*args, **kwargs)
 
     # ================================================================
     # Observer brokers (MQTT targets for packet capture publishing)
     # ================================================================
 
-    def create_observer_broker(self, name: str, host: str, port: int = 1883,
-                               username: str = '', password: str = '',
-                               use_tls: bool = False, tls_verify: bool = True) -> int:
-        """Insert a new observer broker. Raises sqlite3.IntegrityError on duplicate name."""
-        with self._connect() as conn:
-            cursor = conn.execute(
-                """INSERT INTO observer_brokers
-                       (name, host, port, username, password, use_tls, tls_verify)
-                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
-                (name, host, port, username, password,
-                 1 if use_tls else 0, 1 if tls_verify else 0)
-            )
-            return cursor.lastrowid
+    def create_observer_broker(self, *args, **kwargs):
+        return self.observer_broker_repo.create_observer_broker(*args, **kwargs)
 
-    def list_observer_brokers(self) -> List[Dict]:
-        with self._connect() as conn:
-            rows = conn.execute(
-                "SELECT * FROM observer_brokers ORDER BY name COLLATE NOCASE"
-            ).fetchall()
-            return [dict(r) for r in rows]
+    def list_observer_brokers(self, *args, **kwargs):
+        return self.observer_broker_repo.list_observer_brokers(*args, **kwargs)
 
-    def get_observer_broker(self, broker_id: int) -> Optional[Dict]:
-        with self._connect() as conn:
-            row = conn.execute(
-                "SELECT * FROM observer_brokers WHERE id = ?", (broker_id,)
-            ).fetchone()
-            return dict(row) if row else None
+    def get_observer_broker(self, *args, **kwargs):
+        return self.observer_broker_repo.get_observer_broker(*args, **kwargs)
 
-    def update_observer_broker(self, broker_id: int, name: Optional[str] = None,
-                               host: Optional[str] = None, port: Optional[int] = None,
-                               username: Optional[str] = None, password: Optional[str] = None,
-                               use_tls: Optional[bool] = None,
-                               tls_verify: Optional[bool] = None,
-                               is_disabled: Optional[bool] = None) -> bool:
-        """Update fields on an observer broker. Pass None to leave a field unchanged."""
-        sets = []
-        params: List[Any] = []
-        for column, value in (("name", name), ("host", host), ("port", port),
-                              ("username", username), ("password", password)):
-            if value is not None:
-                sets.append(f"{column} = ?")
-                params.append(value)
-        for column, value in (("use_tls", use_tls), ("tls_verify", tls_verify),
-                              ("is_disabled", is_disabled)):
-            if value is not None:
-                sets.append(f"{column} = ?")
-                params.append(1 if value else 0)
-        if not sets:
-            return False
-        sets.append("updated_at = datetime('now')")
-        params.append(broker_id)
-        with self._connect() as conn:
-            cursor = conn.execute(
-                f"UPDATE observer_brokers SET {', '.join(sets)} WHERE id = ?",
-                params
-            )
-            return cursor.rowcount > 0
+    def update_observer_broker(self, *args, **kwargs):
+        return self.observer_broker_repo.update_observer_broker(*args, **kwargs)
 
-    def delete_observer_broker(self, broker_id: int) -> bool:
-        with self._connect() as conn:
-            cursor = conn.execute("DELETE FROM observer_brokers WHERE id = ?", (broker_id,))
-            return cursor.rowcount > 0
+    def delete_observer_broker(self, *args, **kwargs):
+        return self.observer_broker_repo.delete_observer_broker(*args, **kwargs)
 
     # ================================================================
     # My Repeaters (saved repeater logins for the admin panel)
     # ================================================================
 
-    def get_repeaters(self) -> List[Dict]:
-        with self._connect() as conn:
-            rows = conn.execute(
-                "SELECT * FROM repeaters ORDER BY added_at"
-            ).fetchall()
-            return [dict(r) for r in rows]
+    def get_repeaters(self, *args, **kwargs):
+        return self.repeater_repo.get_repeaters(*args, **kwargs)
 
-    def get_repeater(self, public_key: str) -> Optional[Dict]:
-        with self._connect() as conn:
-            row = conn.execute(
-                "SELECT * FROM repeaters WHERE public_key = ?", (public_key,)
-            ).fetchone()
-            return dict(row) if row else None
+    def get_repeater(self, *args, **kwargs):
+        return self.repeater_repo.get_repeater(*args, **kwargs)
 
-    def add_repeater(self, public_key: str) -> bool:
-        """Add a repeater entry. Returns False if it already exists."""
-        with self._connect() as conn:
-            cursor = conn.execute(
-                "INSERT OR IGNORE INTO repeaters (public_key) VALUES (?)",
-                (public_key,)
-            )
-            return cursor.rowcount > 0
+    def add_repeater(self, *args, **kwargs):
+        return self.repeater_repo.add_repeater(*args, **kwargs)
 
-    def set_repeater_password(self, public_key: str, password: str) -> bool:
-        with self._connect() as conn:
-            cursor = conn.execute(
-                "UPDATE repeaters SET password = ? WHERE public_key = ?",
-                (password, public_key)
-            )
-            return cursor.rowcount > 0
+    def set_repeater_password(self, *args, **kwargs):
+        return self.repeater_repo.set_repeater_password(*args, **kwargs)
 
-    def update_repeater_login(self, public_key: str, role: str) -> bool:
-        with self._connect() as conn:
-            cursor = conn.execute(
-                "UPDATE repeaters SET last_login_at = datetime('now'), "
-                "last_login_role = ? WHERE public_key = ?",
-                (role, public_key)
-            )
-            return cursor.rowcount > 0
+    def update_repeater_login(self, *args, **kwargs):
+        return self.repeater_repo.update_repeater_login(*args, **kwargs)
 
-    def delete_repeater(self, public_key: str) -> bool:
-        with self._connect() as conn:
-            cursor = conn.execute("DELETE FROM repeaters WHERE public_key = ?", (public_key,))
-            return cursor.rowcount > 0
+    def delete_repeater(self, *args, **kwargs):
+        return self.repeater_repo.delete_repeater(*args, **kwargs)
 
-    def set_channel_scope(self, channel_idx: int, region_id: Optional[int]) -> None:
-        """Set or clear the region mapping for a channel.
+    def set_channel_scope(self, *args, **kwargs):
+        return self.region_repo.set_channel_scope(*args, **kwargs)
 
-        region_id=None removes the mapping (firmware default will apply).
-        """
-        with self._connect() as conn:
-            if region_id is None:
-                conn.execute("DELETE FROM channel_scopes WHERE channel_idx = ?", (channel_idx,))
-            else:
-                conn.execute(
-                    """INSERT INTO channel_scopes (channel_idx, region_id)
-                       VALUES (?, ?)
-                       ON CONFLICT(channel_idx) DO UPDATE SET
-                           region_id = excluded.region_id,
-                           updated_at = datetime('now')""",
-                    (channel_idx, region_id)
-                )
+    def get_channel_scope(self, *args, **kwargs):
+        return self.region_repo.get_channel_scope(*args, **kwargs)
 
-    def get_channel_scope(self, channel_idx: int) -> Optional[Dict]:
-        """Return the region dict assigned to this channel, or None."""
-        with self._connect() as conn:
-            row = conn.execute(
-                """SELECT r.id AS region_id, r.name, r.key_hex, r.is_default
-                   FROM channel_scopes cs
-                   JOIN regions r ON r.id = cs.region_id
-                   WHERE cs.channel_idx = ?""",
-                (channel_idx,)
-            ).fetchone()
-            return dict(row) if row else None
-
-    def get_all_channel_scopes(self) -> Dict[int, Dict]:
-        """Bulk-load the full channel->region mapping for UI rendering."""
-        with self._connect() as conn:
-            rows = conn.execute(
-                """SELECT cs.channel_idx, r.id AS region_id, r.name, r.key_hex, r.is_default
-                   FROM channel_scopes cs
-                   JOIN regions r ON r.id = cs.region_id"""
-            ).fetchall()
-            return {r['channel_idx']: dict(r) for r in rows}
+    def get_all_channel_scopes(self, *args, **kwargs):
+        return self.region_repo.get_all_channel_scopes(*args, **kwargs)
 
     # ================================================================
     # Channel Messages
