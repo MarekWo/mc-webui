@@ -263,6 +263,10 @@ class DeviceManager:
     def self_info(self) -> Optional[dict]:
         return self._self_info
 
+    def _publish(self, topic: str, payload=None) -> None:
+        """The one place DeviceManager announces a change to the UI."""
+        self.socketio.emit(topic, payload, namespace='/chat')
+
     def _set_device_name(self, name: str) -> None:
         """Adopt the name the device reports, wherever we keep a copy of it.
 
@@ -277,7 +281,7 @@ class DeviceManager:
         runtime_config.set_device_name(name, "device")
         if self.socketio:
             try:
-                self.socketio.emit('device_name', {'name': name}, namespace='/chat')
+                self._publish('device_name', {'name': name})
             except Exception as e:
                 # _connect calls this and must not fail over a page update
                 logger.warning(f"Could not announce the device name: {e}")
@@ -704,9 +708,9 @@ class DeviceManager:
                 self._connected = False
                 self._ble_permanently_failed = True
                 if self.socketio:
-                    self.socketio.emit('device_status', {
+                    self._publish('device_status', {
                         'connected': False,
-                    }, namespace='/chat')
+                    })
                 return
 
     def _sync_contacts_to_db(self):
@@ -900,7 +904,7 @@ class DeviceManager:
                     except (ValueError, TypeError):
                         pass
 
-                self.socketio.emit('new_message', {
+                self._publish('new_message', {
                     'type': 'channel',
                     'channel_idx': channel_idx,
                     'sender': sender,
@@ -913,7 +917,7 @@ class DeviceManager:
                     'path_hash_size': path_hash_size,
                     'pkt_payload': pkt_payload,
                     'packet_hash': packet_hash,
-                }, namespace='/chat')
+                })
                 logger.debug(f"SocketIO emitted new_message for ch{channel_idx} msg #{msg_id}")
 
         except Exception as e:
@@ -1049,7 +1053,7 @@ class DeviceManager:
                 return
 
             if self.socketio:
-                self.socketio.emit('new_message', {
+                self._publish('new_message', {
                     'type': 'dm',
                     'contact_pubkey': sender_key,
                     'sender': sender_name or sender_key[:12],
@@ -1057,7 +1061,7 @@ class DeviceManager:
                     'timestamp': ts,
                     'id': dm_id,
                     'txt_type': txt_type,
-                }, namespace='/chat')
+                })
 
         except Exception as e:
             logger.error(f"Error handling DM: {e}")
@@ -1115,13 +1119,13 @@ class DeviceManager:
                     dm = self.db.get_dm_by_id(dm_id)
                     if dm and dm.get('expected_ack'):
                         original_ack = dm['expected_ack']
-                self.socketio.emit('ack', {
+                self._publish('ack', {
                     'expected_ack': original_ack,
                     'dm_id': dm_id,
                     'snr': data.get('snr'),
                     'rssi': data.get('rssi'),
                     'route_type': data.get('route_type', ''),
-                }, namespace='/chat')
+                })
 
             # Store delivery info and cancel retry task
             if dm_id:
@@ -1132,13 +1136,13 @@ class DeviceManager:
                         dm_id, ctx['attempt'], ctx['max_attempts'], ctx['path'],
                         ctx.get('hash_size', 1))
                     if self.socketio:
-                        self.socketio.emit('dm_delivered_info', {
+                        self._publish('dm_delivered_info', {
                             'dm_id': dm_id,
                             'attempt': ctx['attempt'],
                             'max_attempts': ctx['max_attempts'],
                             'path': ctx['path'],
                             'hash_size': ctx.get('hash_size', 1),
-                        }, namespace='/chat')
+                        })
                     # If path is empty (FLOOD delivery), schedule delayed read from device
                     if not ctx['path']:
                         dm_rec = self.db.get_dm_by_id(dm_id)
@@ -1253,11 +1257,11 @@ class DeviceManager:
                 }
                 logger.info(f"Cache contact added to pending (advert): {name} ({pubkey[:8]}...)")
                 if self.socketio:
-                    self.socketio.emit('pending_contact', {
+                    self._publish('pending_contact', {
                         'public_key': pubkey,
                         'name': name,
                         'type': adv_type,
-                    }, namespace='/chat')
+                    })
 
             logger.info(f"Advert from '{name}' ({pubkey[:8]}...) type={adv_type}")
 
@@ -1304,9 +1308,9 @@ class DeviceManager:
 
             # Notify UI about path change
             if self.socketio:
-                self.socketio.emit('path_changed', {
+                self._publish('path_changed', {
                     'public_key': pubkey,
-                }, namespace='/chat')
+                })
 
             # Backup: check for pending DM to this contact
             for ack_code, dm_id in list(self._pending_acks.items()):
@@ -1321,11 +1325,11 @@ class DeviceManager:
                         )
                         logger.info(f"PATH delivery confirmed for dm_id={dm_id}")
                         if self.socketio:
-                            self.socketio.emit('ack', {
+                            self._publish('ack', {
                                 'expected_ack': ack_code,
                                 'dm_id': dm_id,
                                 'route_type': 'PATH_FLOOD',
-                            }, namespace='/chat')
+                            })
                         # Store delivery info — use path from PATH event (actual discovered route)
                         ctx = self._retry_context.pop(dm_id, None)
                         discovered_path = data.get('path', '')
@@ -1339,13 +1343,13 @@ class DeviceManager:
                                 dm_id, ctx['attempt'], ctx['max_attempts'], discovered_path,
                                 disc_hash_size)
                             if self.socketio:
-                                self.socketio.emit('dm_delivered_info', {
+                                self._publish('dm_delivered_info', {
                                     'dm_id': dm_id,
                                     'attempt': ctx['attempt'],
                                     'max_attempts': ctx['max_attempts'],
                                     'path': discovered_path,
                                     'hash_size': disc_hash_size,
-                                }, namespace='/chat')
+                                })
                             # If path still empty, schedule delayed read from device contacts
                             if not discovered_path and pubkey:
                                 asyncio.ensure_future(
@@ -1378,13 +1382,13 @@ class DeviceManager:
                             recent['delivery_max_attempts'], discovered_path,
                             backfill_hash_size)
                         if self.socketio:
-                            self.socketio.emit('dm_delivered_info', {
+                            self._publish('dm_delivered_info', {
                                 'dm_id': recent['id'],
                                 'attempt': recent['delivery_attempt'],
                                 'max_attempts': recent['delivery_max_attempts'],
                                 'path': discovered_path,
                                 'hash_size': backfill_hash_size,
-                            }, namespace='/chat')
+                            })
                         logger.debug(f"Updated delivery path for dm_id={recent['id']} "
                                      f"with discovered path {discovered_path[:16]}")
                 else:
@@ -1658,7 +1662,7 @@ class DeviceManager:
                 }
                 if correlated_msg_id is not None:
                     payload['msg_id'] = correlated_msg_id
-                self.socketio.emit('echo', payload, namespace='/chat')
+                self._publish('echo', payload)
 
     def _is_manual_approval_enabled(self) -> bool:
         """Check if manual contact approval is enabled (from database)."""
@@ -1777,11 +1781,11 @@ class DeviceManager:
                     return  # no socket emit -> no badge -> no notification
 
                 if self.socketio:
-                    self.socketio.emit('pending_contact', {
+                    self._publish('pending_contact', {
                         'public_key': pubkey,
                         'name': name,
                         'type': data.get('type', data.get('adv_type', 0)),
-                    }, namespace='/chat')
+                    })
                 return
 
             # Auto mode: add to DB immediately
@@ -1825,9 +1829,9 @@ class DeviceManager:
             self._ble_keepalive_task = None
 
         if self.socketio:
-            self.socketio.emit('device_status', {
+            self._publish('device_status', {
                 'connected': False,
-            }, namespace='/chat')
+            })
 
         # BLE: reconnection from inside a running container is unreliable
         # because bleak leaves stale GATT notification handles that block
@@ -1850,9 +1854,9 @@ class DeviceManager:
                 if self._connected:
                     logger.info("Reconnected successfully")
                     if self.socketio:
-                        self.socketio.emit('device_status', {
+                        self._publish('device_status', {
                             'connected': True,
-                        }, namespace='/chat')
+                        })
                     return
             except Exception as e:
                 logger.error(f"Reconnect attempt {attempt} failed: {e}")
@@ -1871,10 +1875,10 @@ class DeviceManager:
             self.mc = None
             self._connected = False
             if self.socketio:
-                self.socketio.emit('device_status', {'connected': False}, namespace='/chat')
+                self._publish('device_status', {'connected': False})
             await self._connect()
             if self._connected and self.socketio:
-                self.socketio.emit('device_status', {'connected': True}, namespace='/chat')
+                self._publish('device_status', {'connected': True})
             return self._connected
         except Exception as e:
             logger.error(f"Force reconnect failed: {e}")
@@ -2151,7 +2155,7 @@ class DeviceManager:
 
             # Emit SocketIO event so sender's UI updates immediately
             if self.socketio:
-                self.socketio.emit('new_message', {
+                self._publish('new_message', {
                     'type': 'channel',
                     'channel_idx': channel_idx,
                     'sender': sender,
@@ -2159,7 +2163,7 @@ class DeviceManager:
                     'timestamp': ts,
                     'is_own': True,
                     'id': msg_id,
-                }, namespace='/chat')
+                })
 
             return {'success': True, 'message': 'Message sent', 'id': msg_id, 'timestamp': ts}
 
@@ -2449,23 +2453,23 @@ class DeviceManager:
                             attempt: int, max_attempts: int):
         """Notify frontend about retry progress."""
         if self.socketio:
-            self.socketio.emit('dm_retry_status', {
+            self._publish('dm_retry_status', {
                 'dm_id': dm_id,
                 'expected_ack': expected_ack,
                 'attempt': attempt,
                 'max_attempts': max_attempts,
-            }, namespace='/chat')
+            })
 
     def _emit_retry_failed(self, dm_id: int, expected_ack: str,
                             attempt: int = 0, max_attempts: int = 0):
         """Notify frontend that all retry attempts were exhausted."""
         if self.socketio:
-            self.socketio.emit('dm_retry_failed', {
+            self._publish('dm_retry_failed', {
                 'dm_id': dm_id,
                 'expected_ack': expected_ack,
                 'attempt': attempt,
                 'max_attempts': max_attempts,
-            }, namespace='/chat')
+            })
 
     @staticmethod
     def _paths_match(contact_out_path: str, contact_out_path_len: int,
@@ -2530,13 +2534,13 @@ class DeviceManager:
                 path_hex,
                 bf_hash_size)
             if self.socketio:
-                self.socketio.emit('dm_delivered_info', {
+                self._publish('dm_delivered_info', {
                     'dm_id': dm_id,
                     'attempt': dm.get('delivery_attempt') or 1,
                     'max_attempts': dm.get('delivery_max_attempts') or 1,
                     'path': path_hex,
                     'hash_size': bf_hash_size,
-                }, namespace='/chat')
+                })
             logger.info(f"Delayed path backfill: updated dm_id={dm_id} with path {path_hex[:16]}")
         except asyncio.CancelledError:
             pass
@@ -2851,21 +2855,21 @@ class DeviceManager:
             dm = self.db.get_dm_by_id(dm_id)
             if dm and dm.get('expected_ack'):
                 original_ack = dm['expected_ack']
-            self.socketio.emit('ack', {
+            self._publish('ack', {
                 'expected_ack': original_ack,
                 'dm_id': dm_id,
                 'snr': data.get('snr'),
-            }, namespace='/chat')
+            })
 
             # Emit delivery info so frontend shows attempt count + route immediately
             if ctx:
-                self.socketio.emit('dm_delivered_info', {
+                self._publish('dm_delivered_info', {
                     'dm_id': dm_id,
                     'attempt': ctx['attempt'],
                     'max_attempts': ctx['max_attempts'],
                     'path': ctx['path'],
                     'hash_size': ctx.get('hash_size', 1),
-                }, namespace='/chat')
+                })
 
         # Cleanup pending acks for this DM
         stale = [k for k, v in self._pending_acks.items() if v == dm_id]
