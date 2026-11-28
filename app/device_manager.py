@@ -1728,10 +1728,16 @@ class DeviceManager:
                         if last_adv and isinstance(last_adv, (int, float)) and last_adv > 0
                         else str(int(time.time()))
                     )
+                    # Flags and path from the device's own record: in manual
+                    # mode the frame comes from the advert, not from it
+                    on_device = self.mc.contacts[pubkey] or {}
                     self.db.upsert_contact(
                         public_key=pubkey,
                         name=name,
                         type=data.get('type', data.get('adv_type', 0)),
+                        flags=on_device.get('flags'),
+                        out_path=on_device.get('out_path', ''),
+                        out_path_len=on_device.get('out_path_len', 0),
                         adv_lat=data.get('adv_lat'),
                         adv_lon=data.get('adv_lon'),
                         last_advert=last_advert_val,

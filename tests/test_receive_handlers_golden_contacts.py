@@ -274,9 +274,12 @@ class TestNewContact:
         assert [e[0] for e in emits(device)] == ['pending_contact']
 
     def test_manual_mode_already_on_the_device(self, device, db, manual):
-        device.mc.add(contact(KEY, name='Kosu'))
+        # Flags and path come from the device's own record, not from the
+        # advert frame (dev de044eb; before it the path was reset to empty).
+        device.mc.add(contact(KEY, name='Kosu', flags=1, out_path='aabb', out_path_len=2))
         device.receive(new_contact())
-        assert rows(db, 'contacts') == [contact_row(source='device')]
+        assert rows(db, 'contacts') == [contact_row(
+            source='device', flags=1, out_path='aabb', out_path_len=2)]
         assert emits(device) == []
 
     def test_manual_mode_auto_ignore(self, device, db, manual):
