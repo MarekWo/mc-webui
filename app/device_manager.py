@@ -2391,14 +2391,18 @@ class DeviceManager:
                                           timestamp=timestamp, attempt=0)
             )
 
-            from meshcore.events import EventType
-            event_data = getattr(event, 'payload', {})
+            event_data = getattr(event, 'payload', None) or {}
 
-            if event.type == EventType.ERROR:
-                err_detail = event_data.get('error', event_data.get('message', ''))
+            if _event_failed(event):
+                # The ERROR payload is a device ERR frame ({error_code,
+                # code_string}) or a client-side {reason}; say which.
                 logger.warning(f"Device error sending DM to {recipient_pubkey[:12]}: "
                                f"payload={event_data}, contact_type={type(contact).__name__}")
-                return {'success': False, 'error': f'Device error sending DM: {err_detail}'}
+                if _reply_was_lost(event):
+                    return {'success': False, 'timed_out': True,
+                            'error': 'Device error sending DM: device not responding (timeout)'}
+                return {'success': False,
+                        'error': f'Device error sending DM: {_event_error_text(event)}'}
 
             ack = _to_str(event_data.get('expected_ack'))
             suggested_timeout = event_data.get('suggested_timeout', 15000)

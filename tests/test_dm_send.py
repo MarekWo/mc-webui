@@ -1,5 +1,7 @@
 """
-Regression tests: a DM addressed by public-key prefix.
+Regression tests for DeviceManager.send_dm() and its callers.
+
+A DM addressed by public-key prefix:
 
 send_dm() used to find the contact by prefix, send the message on air and
 then store the row under the prefix, which broke the contacts foreign key:
@@ -11,7 +13,7 @@ before anything goes on air.
 Every recipient path (web UI / API via app.meshcore.cli.send_dm, console
 `msg`) ends in DeviceManager.send_dm, so these tests cover them all.
 
-Run: python -m pytest tests/test_dm_key_prefix.py -v
+Run: python -m pytest tests/test_dm_send.py -v
 """
 
 import asyncio
@@ -39,9 +41,12 @@ ACK = 'deadbeef'
 class FakeCommands:
     def __init__(self):
         self.sent = []
+        self.reply = None       # event to answer send_msg with, instead of MSG_SENT
 
     def send_msg(self, contact, text, timestamp=None, attempt=0):
         self.sent.append(contact['public_key'])
+        if self.reply is not None:
+            return self.reply
         return Event(EventType.MSG_SENT, {'type': 0, 'expected_ack': bytes.fromhex(ACK),
                                           'suggested_timeout': 10000})
 
@@ -196,3 +201,33 @@ class TestCallers:
 
         assert 'matches 2 contacts' in reply
         assert dm.mc.commands.sent == []
+
+
+class TestErrorReply:
+    """An ERROR reply to send_msg says why, and stores nothing."""
+
+    @pytest.mark.parametrize('payload, expected', [
+        ({'error_code': 3, 'code_string': 'ERR_CODE_TABLE_FULL'},
+         'Device error sending DM: ERR_CODE_TABLE_FULL'),
+        ({'error_code': 7}, 'Device error sending DM: error_code=7'),
+        ({'reason': 'invalid_contact'}, 'Device error sending DM: invalid_contact'),
+    ])
+    def test_refusal_reason_is_reported(self, loop, payload, expected):
+        dm = make_manager(loop, PUB)
+        dm.mc.commands.reply = Event(EventType.ERROR, payload)
+
+        result = dm.send_dm(PUB, TEXT)
+
+        assert result == {'success': False, 'error': expected}
+        assert dm.db.get_dm_by_id(1) is None
+        assert dm._retry_tasks == {}
+
+    def test_lost_reply_is_a_timeout(self, loop):
+        dm = make_manager(loop, PUB)
+        dm.mc.commands.reply = Event(EventType.ERROR, {'reason': 'no_event_received'})
+
+        result = dm.send_dm(PUB, TEXT)
+
+        assert result == {'success': False, 'timed_out': True,
+                          'error': 'Device error sending DM: device not responding (timeout)'}
+        assert dm.db.get_dm_by_id(1) is None
