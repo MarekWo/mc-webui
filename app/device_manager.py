@@ -458,6 +458,14 @@ class DeviceManager:
         logger.error(f"Failed to connect after {max_retries} attempts")
         if self.config.use_ble:
             self._ble_permanently_failed = True
+            return
+        # Serial/TCP: keep trying. The liveness watcher normally starts only
+        # after the first successful connection, and it is what retries after
+        # a lost one; a radio that was down when the app started would
+        # otherwise stay disconnected until the container is restarted.
+        logger.warning("Will keep trying to connect every 60s")
+        if not self._liveness_task or self._liveness_task.done():
+            self._liveness_task = asyncio.ensure_future(self._liveness_watcher_loop())
 
     def _detect_serial_port(self) -> str:
         """Auto-detect serial port when configured as 'auto'."""
