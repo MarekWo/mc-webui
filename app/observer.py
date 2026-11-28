@@ -33,7 +33,7 @@ import threading
 import time
 from datetime import datetime, timezone
 
-from app.version import VERSION_STRING
+from app import version as app_version  # resolved on first use, not at import
 
 logger = logging.getLogger(__name__)
 
@@ -392,7 +392,7 @@ class ObserverManager:
             'model': self._status_extras.get('model', 'unknown'),
             'firmware_version': self._status_extras.get('firmware_version', 'unknown'),
             'radio': self._status_extras.get('radio', 'unknown'),
-            'client_version': f"mc-webui/{VERSION_STRING}",
+            'client_version': f"mc-webui/{app_version.VERSION_STRING}",
         }
 
     def _lwt_payload(self) -> dict:

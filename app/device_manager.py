@@ -25,8 +25,8 @@ from Crypto.Cipher import AES
 
 GRP_TXT_TYPE_BYTE = 0x05
 
+# Forced to DEBUG by app.main.configure_logging() at startup, not here at import.
 logger = logging.getLogger(__name__)
-logger.setLevel(logging.DEBUG)
 
 
 def decode_path_len(path_len_raw: int) -> tuple:

@@ -8,16 +8,17 @@ import logging
 from functools import wraps
 from pathlib import Path
 from datetime import datetime, time
-from typing import List, Dict, Optional
-from apscheduler.schedulers.background import BackgroundScheduler
-from apscheduler.triggers.cron import CronTrigger
+from typing import TYPE_CHECKING, List, Dict, Optional
+
+if TYPE_CHECKING:
+    from apscheduler.schedulers.background import BackgroundScheduler
 
 from app.config import config, runtime_config
 
 logger = logging.getLogger(__name__)
 
 # Global scheduler instance
-_scheduler: Optional[BackgroundScheduler] = None
+_scheduler: Optional['BackgroundScheduler'] = None
 
 # Job IDs
 CLEANUP_JOB_ID = 'daily_cleanup'
@@ -27,6 +28,14 @@ BACKUP_JOB_ID = 'daily_backup'
 # Module-level references (set by set_flask_app / init_retention_schedule)
 _db = None
 _app = None
+
+
+def _cron_trigger(**fields):
+    # apscheduler is imported where a job is scheduled, not at module import:
+    # routes.api imports this module, and importing the routes must not need
+    # the scheduler package.
+    from apscheduler.triggers.cron import CronTrigger
+    return CronTrigger(**fields)
 
 
 def set_flask_app(app):
@@ -480,7 +489,7 @@ def schedule_cleanup(enabled: bool, hour: int = 1) -> bool:
                 hour = 1
 
             # Add cleanup job at specified hour (local time)
-            trigger = CronTrigger(hour=hour, minute=0)
+            trigger = _cron_trigger(hour=hour, minute=0)
 
             _scheduler.add_job(
                 func=_cleanup_job,
@@ -595,7 +604,7 @@ def schedule_retention(enabled: bool, hour: int = 2) -> bool:
             if not isinstance(hour, int) or hour < 0 or hour > 23:
                 hour = 2
 
-            trigger = CronTrigger(hour=hour, minute=30)
+            trigger = _cron_trigger(hour=hour, minute=30)
 
             _scheduler.add_job(
                 func=_retention_job,
@@ -664,13 +673,14 @@ def schedule_daily_archiving():
         # Use local timezone (from TZ env variable or system default)
         tz_name = get_local_timezone_name()
 
+        from apscheduler.schedulers.background import BackgroundScheduler
         _scheduler = BackgroundScheduler(
             daemon=True
             # No timezone specified = uses system local timezone
         )
 
         # Schedule job for midnight every day (local time)
-        trigger = CronTrigger(hour=0, minute=0)
+        trigger = _cron_trigger(hour=0, minute=0)
 
         _scheduler.add_job(
             func=_archive_job,
@@ -707,7 +717,7 @@ def init_backup_schedule():
 
     try:
         backup_hour = config.MC_BACKUP_HOUR
-        trigger = CronTrigger(hour=backup_hour, minute=0)
+        trigger = _cron_trigger(hour=backup_hour, minute=0)
         backup_dir = Path(config.MC_CONFIG_DIR) / 'backups'
 
         _scheduler.add_job(

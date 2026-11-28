@@ -42,7 +42,7 @@ from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
 
-from app.version import RELEASE_VERSION, VERSION_STRING
+from app import version as app_version  # resolved on first use, not at import
 
 logger = logging.getLogger(__name__)
 
@@ -479,8 +479,8 @@ class DiagnosticsManager:
             'note': session.note,
             'timestamps': 'UTC epoch seconds',
             'app': {
-                'release': RELEASE_VERSION,
-                'build': VERSION_STRING,
+                'release': app_version.RELEASE_VERSION,
+                'build': app_version.VERSION_STRING,
             },
             'transport': getattr(self.config, 'transport_type', None),
             'options': session.options,

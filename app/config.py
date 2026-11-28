@@ -11,69 +11,77 @@ logger = logging.getLogger(__name__)
 
 
 class Config:
-    """Application configuration from environment variables"""
+    """Application configuration from environment variables.
 
-    # MeshCore device configuration
-    MC_SERIAL_PORT = os.getenv('MC_SERIAL_PORT', '/dev/ttyUSB0')
-    MC_DEVICE_NAME = os.getenv('MC_DEVICE_NAME', 'MeshCore')
-    MC_CONFIG_DIR = os.getenv('MC_CONFIG_DIR', '/root/.config/meshcore')
+    The environment is read when the object is built, not when the module is
+    imported, so a test can build its own Config from a dict. The app still
+    builds exactly one, `config` below, at import.
+    """
 
-    # MC_BRIDGE_URL removed in v2 (direct device communication)
+    def __init__(self, environ=None):
+        env = os.environ if environ is None else environ
 
-    # Archive configuration (v1 — archives move to SQLite in v2)
-    MC_ARCHIVE_DIR = os.getenv('MC_ARCHIVE_DIR', '/root/.archive/meshcore')
-    MC_ARCHIVE_ENABLED = os.getenv('MC_ARCHIVE_ENABLED', 'true').lower() == 'true'
-    MC_ARCHIVE_RETENTION_DAYS = int(os.getenv('MC_ARCHIVE_RETENTION_DAYS', '7'))
+        # MeshCore device configuration
+        self.MC_SERIAL_PORT = env.get('MC_SERIAL_PORT', '/dev/ttyUSB0')
+        self.MC_DEVICE_NAME = env.get('MC_DEVICE_NAME', 'MeshCore')
+        self.MC_CONFIG_DIR = env.get('MC_CONFIG_DIR', '/root/.config/meshcore')
 
-    # v2: Database
-    MC_DB_PATH = os.getenv('MC_DB_PATH', '')  # empty = auto: {MC_CONFIG_DIR}/mc_{pubkey_prefix}.db
+        # MC_BRIDGE_URL removed in v2 (direct device communication)
 
-    # v2: TCP connection (alternative to serial, e.g. meshcore-proxy)
-    MC_TCP_HOST = os.getenv('MC_TCP_HOST', '')  # empty = use serial
-    MC_TCP_PORT = int(os.getenv('MC_TCP_PORT', '5555'))
+        # Archive configuration (v1 — archives move to SQLite in v2)
+        self.MC_ARCHIVE_DIR = env.get('MC_ARCHIVE_DIR', '/root/.archive/meshcore')
+        self.MC_ARCHIVE_ENABLED = env.get('MC_ARCHIVE_ENABLED', 'true').lower() == 'true'
+        self.MC_ARCHIVE_RETENTION_DAYS = int(env.get('MC_ARCHIVE_RETENTION_DAYS', '7'))
 
-    # v2: BLE connection (alternative to serial/TCP, for BLE companion devices)
-    # Device must be paired and trusted on host before starting (see docs/meshcore_bluetooth_pairing.md)
-    MC_BLE_ADDRESS = os.getenv('MC_BLE_ADDRESS', '')  # BLE MAC address or device name filter
+        # v2: Database
+        self.MC_DB_PATH = env.get('MC_DB_PATH', '')  # empty = auto: {MC_CONFIG_DIR}/mc_{pubkey_prefix}.db
 
-    # v2: Backup
-    MC_BACKUP_ENABLED = os.getenv('MC_BACKUP_ENABLED', 'true').lower() == 'true'
-    MC_BACKUP_HOUR = int(os.getenv('MC_BACKUP_HOUR', '2'))
-    MC_BACKUP_RETENTION_DAYS = int(os.getenv('MC_BACKUP_RETENTION_DAYS', '7'))
+        # v2: TCP connection (alternative to serial, e.g. meshcore-proxy)
+        self.MC_TCP_HOST = env.get('MC_TCP_HOST', '')  # empty = use serial
+        self.MC_TCP_PORT = int(env.get('MC_TCP_PORT', '5555'))
 
-    # v2: Connection
-    MC_AUTO_RECONNECT = os.getenv('MC_AUTO_RECONNECT', 'true').lower() == 'true'
-    MC_LOG_LEVEL = os.getenv('MC_LOG_LEVEL', 'INFO')
+        # v2: BLE connection (alternative to serial/TCP, for BLE companion devices)
+        # Device must be paired and trusted on host before starting (see docs/meshcore_bluetooth_pairing.md)
+        self.MC_BLE_ADDRESS = env.get('MC_BLE_ADDRESS', '')  # BLE MAC address or device name filter
 
-    # Reverse proxy: trust X-Forwarded-* headers (see docs/https-setup.md).
-    # Only enable when mc-webui is reachable exclusively through a proxy — a client
-    # talking to the port directly can forge those headers.
-    MC_TRUST_PROXY = os.getenv('MC_TRUST_PROXY', 'false').lower() == 'true'
+        # v2: Backup
+        self.MC_BACKUP_ENABLED = env.get('MC_BACKUP_ENABLED', 'true').lower() == 'true'
+        self.MC_BACKUP_HOUR = int(env.get('MC_BACKUP_HOUR', '2'))
+        self.MC_BACKUP_RETENTION_DAYS = int(env.get('MC_BACKUP_RETENTION_DAYS', '7'))
 
-    # Demo mode: the instance is shared with people who should be able to look
-    # around and chat, but not reconfigure the radio, wipe data or reach the
-    # console. Everything that writes is refused unless the caller is unlocked
-    # (see app/demo_guard.py). Off by default — a private install is unaffected.
-    MC_DEMO = os.getenv('MC_DEMO', 'false').lower() == 'true'
+        # v2: Connection
+        self.MC_AUTO_RECONNECT = env.get('MC_AUTO_RECONNECT', 'true').lower() == 'true'
+        self.MC_LOG_LEVEL = env.get('MC_LOG_LEVEL', 'INFO')
 
-    # Networks that get full access without typing anything, as comma-separated
-    # CIDRs (e.g. "192.168.0.0/16,10.0.0.0/8"). Empty by default, and DELIBERATELY
-    # so: when the app is published through a tunnel or a proxy, every visitor
-    # arrives from that one address, and a network listed here would unlock the
-    # instance for all of them. demo_guard refuses to match on address alone when
-    # a forwarded header is present and MC_TRUST_PROXY is off, but the safe setup
-    # is still to leave this empty unless the port is reached directly.
-    MC_DEMO_TRUSTED_NETS = os.getenv('MC_DEMO_TRUSTED_NETS', '')
+        # Reverse proxy: trust X-Forwarded-* headers (see docs/https-setup.md).
+        # Only enable when mc-webui is reachable exclusively through a proxy — a client
+        # talking to the port directly can forge those headers.
+        self.MC_TRUST_PROXY = env.get('MC_TRUST_PROXY', 'false').lower() == 'true'
 
-    # Shared secret that unlocks the UI from anywhere — typed once in Settings,
-    # remembered in a signed cookie. Empty = no unlock code, only the networks
-    # above (or nothing at all) can write.
-    MC_DEMO_UNLOCK_CODE = os.getenv('MC_DEMO_UNLOCK_CODE', '')
+        # Demo mode: the instance is shared with people who should be able to look
+        # around and chat, but not reconfigure the radio, wipe data or reach the
+        # console. Everything that writes is refused unless the caller is unlocked
+        # (see app/demo_guard.py). Off by default — a private install is unaffected.
+        self.MC_DEMO = env.get('MC_DEMO', 'false').lower() == 'true'
 
-    # Flask server configuration
-    FLASK_HOST = os.getenv('FLASK_HOST', '0.0.0.0')
-    FLASK_PORT = int(os.getenv('FLASK_PORT', '5000'))
-    FLASK_DEBUG = os.getenv('FLASK_DEBUG', 'false').lower() == 'true'
+        # Networks that get full access without typing anything, as comma-separated
+        # CIDRs (e.g. "192.168.0.0/16,10.0.0.0/8"). Empty by default, and DELIBERATELY
+        # so: when the app is published through a tunnel or a proxy, every visitor
+        # arrives from that one address, and a network listed here would unlock the
+        # instance for all of them. demo_guard refuses to match on address alone when
+        # a forwarded header is present and MC_TRUST_PROXY is off, but the safe setup
+        # is still to leave this empty unless the port is reached directly.
+        self.MC_DEMO_TRUSTED_NETS = env.get('MC_DEMO_TRUSTED_NETS', '')
+
+        # Shared secret that unlocks the UI from anywhere — typed once in Settings,
+        # remembered in a signed cookie. Empty = no unlock code, only the networks
+        # above (or nothing at all) can write.
+        self.MC_DEMO_UNLOCK_CODE = env.get('MC_DEMO_UNLOCK_CODE', '')
+
+        # Flask server configuration
+        self.FLASK_HOST = env.get('FLASK_HOST', '0.0.0.0')
+        self.FLASK_PORT = int(env.get('FLASK_PORT', '5000'))
+        self.FLASK_DEBUG = env.get('FLASK_DEBUG', 'false').lower() == 'true'
 
     # Derived paths
     @property

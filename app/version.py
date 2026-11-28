@@ -12,12 +12,6 @@ import subprocess
 import shlex
 import os
 
-RELEASE_VERSION = "0.0.0"
-VERSION_STRING = "0.0.0+unknown"
-DOCKER_TAG = "0.0.0-unknown"
-GIT_BRANCH = "unknown"
-
-
 def get_release_version():
     """Read the release number from the VERSION file next to the app package."""
     path = os.path.join(
@@ -84,21 +78,55 @@ def get_git_version():
     return git_version, docker_tag, git_branch
 
 
-# Load version: frozen file takes priority, then git, then fallback.
-# The release number comes from the VERSION file either way - a frozen file
-# written before releases existed simply has no RELEASE_VERSION to override it.
-RELEASE_VERSION = get_release_version()
-try:
-    from app import version_frozen
-    VERSION_STRING = version_frozen.VERSION_STRING
-    DOCKER_TAG = version_frozen.DOCKER_TAG
-    GIT_BRANCH = version_frozen.GIT_BRANCH
-    RELEASE_VERSION = getattr(version_frozen, "RELEASE_VERSION", None) or RELEASE_VERSION
-except ImportError:
+_FIELDS = ("RELEASE_VERSION", "VERSION_STRING", "DOCKER_TAG", "GIT_BRANCH")
+_resolved = None
+
+
+def _resolve():
+    """Frozen file takes priority, then git, then the fallback defaults.
+
+    The release number comes from the VERSION file either way - a frozen file
+    written before releases existed simply has no RELEASE_VERSION to override it.
+    """
+    info = {
+        "RELEASE_VERSION": get_release_version(),
+        "VERSION_STRING": "0.0.0+unknown",
+        "DOCKER_TAG": "0.0.0-unknown",
+        "GIT_BRANCH": "unknown",
+    }
     try:
-        VERSION_STRING, DOCKER_TAG, GIT_BRANCH = get_git_version()
-    except Exception:
-        pass  # Keep defaults
+        from app import version_frozen
+        info["VERSION_STRING"] = version_frozen.VERSION_STRING
+        info["DOCKER_TAG"] = version_frozen.DOCKER_TAG
+        info["GIT_BRANCH"] = version_frozen.GIT_BRANCH
+        info["RELEASE_VERSION"] = (
+            getattr(version_frozen, "RELEASE_VERSION", None) or info["RELEASE_VERSION"]
+        )
+    except ImportError:
+        try:
+            info["VERSION_STRING"], info["DOCKER_TAG"], info["GIT_BRANCH"] = get_git_version()
+        except Exception:
+            pass  # Keep defaults
+    return info
+
+
+def get_version_info():
+    """The four version fields, resolved once on first use (not at import).
+
+    Resolving runs git when there is no frozen file, so it is kept out of
+    import time: importing the app (e.g. in a test process) runs no subprocess.
+    """
+    global _resolved
+    if _resolved is None:
+        _resolved = _resolve()
+    return _resolved
+
+
+def __getattr__(name):
+    # app.version.VERSION_STRING etc. keep working, resolved lazily (PEP 562).
+    if name in _FIELDS:
+        return get_version_info()[name]
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 if __name__ == "__main__":
@@ -118,8 +146,13 @@ GIT_BRANCH = "{GIT_BRANCH}"
         print(f"Version frozen: {RELEASE_VERSION} ({VERSION_STRING}, {GIT_BRANCH})")
     elif len(sys.argv) >= 2 and sys.argv[1] == "release":
         # Plain release number, for scripts/release.sh and CI
-        print(RELEASE_VERSION)
+        print(get_version_info()["RELEASE_VERSION"])
     else:
+        info = get_version_info()
+        RELEASE_VERSION = info["RELEASE_VERSION"]
+        VERSION_STRING = info["VERSION_STRING"]
+        DOCKER_TAG = info["DOCKER_TAG"]
+        GIT_BRANCH = info["GIT_BRANCH"]
         print(f'RELEASE_VERSION="{RELEASE_VERSION}"')
         print(f'VERSION_STRING="{VERSION_STRING}"')
         print(f'DOCKER_TAG="{DOCKER_TAG}"')
