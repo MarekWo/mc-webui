@@ -6,6 +6,12 @@
 #   docker compose -f docker-compose.test.yml run --rm tests -k retry -v
 #
 # Extra arguments go straight to pytest.
+
+# Own project name: sharing the app's ('mc-webui') makes Compose call the
+# live mc-webui container an orphan and suggest --remove-orphans, which would
+# remove it.
+name: mc-webui-tests
+
 services:
   tests:
     image: python:3.11-slim-trixie   # same base as the Dockerfile

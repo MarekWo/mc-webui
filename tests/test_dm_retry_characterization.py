@@ -581,20 +581,17 @@ class TestLifecycle:
         public = {name for name in dir(DeviceManager) if not name.startswith('_')}
         assert not {n for n in public if 'cancel' in n}
 
-    def test_two_dms_to_one_contact_path_update_confirms_one(self, device, db):
-        """_on_path_update confirms the first pending entry it finds, then stops."""
+    def test_path_update_confirms_the_oldest_pending_dm_only(self, device, db):
+        """Two DMs pending to one contact: one PATH_UPDATE confirms the first
+        entry of _pending_acks (insertion order = the older DM) and stops,
+        although the code comment says 'most recent'."""
         add_contact(device, db)
-        first, task1 = send(device, text='one')
-        # second DM: its first wait is wait #2 overall; hold it with a path update
-        device.dispatcher.answer(3, lambda w: path_update(PUB))
-        second = device.dm.send_dm(PUB, 'two')
-        task2 = device.dm._retry_tasks.get(second['id'])
-        for t in (task1, task2):
-            try:
-                device.wait(t)
-            except BaseException:
-                pass
-        device.settle()
+        older = db.insert_direct_message(PUB, 'out', 'one', 1, expected_ack='aa000001')
+        newer = db.insert_direct_message(PUB, 'out', 'two', 2, expected_ack='aa000002')
+        device.dm._pending_acks.update({'aa000001': older, 'aa000002': newer})
 
-        confirmed = [r['dm_id'] for r in acks_rows(db) if r['route_type'] == 'PATH_FLOOD']
-        assert len(confirmed) == 1
+        device.receive(path_update(PUB))
+
+        assert acks_rows(db) == [{'expected_ack': 'aa000001', 'route_type': 'PATH_FLOOD',
+                                  'dm_id': older}]
+        assert device.dm._pending_acks == {'aa000002': newer}

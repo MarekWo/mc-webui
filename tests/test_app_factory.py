@@ -169,3 +169,28 @@ def test_config_reads_the_environment_it_is_given():
     assert defaults.transport_type == 'serial'
     assert defaults.MC_SERIAL_PORT == '/dev/ttyUSB0'
     assert defaults.FLASK_PORT == 5000
+
+
+@pytest.mark.parametrize('frozen_release', ['2.19.0', None])
+def test_frozen_version_file_wins_over_git(monkeypatch, frozen_release):
+    """Published images carry app/version_frozen.py (CI runs 'freeze' before
+    the build); its fields win, RELEASE_VERSION only when the file has one."""
+    import types
+    from app import version
+    frozen = types.ModuleType('app.version_frozen')
+    frozen.VERSION_STRING = '2026.11.28+abc1234'
+    frozen.DOCKER_TAG = '2026.11.28-abc1234'
+    frozen.GIT_BRANCH = 'main'
+    if frozen_release:
+        frozen.RELEASE_VERSION = frozen_release
+    monkeypatch.setitem(sys.modules, 'app.version_frozen', frozen)
+    monkeypatch.setattr(version, '_resolved', None)
+    monkeypatch.setattr(version, 'get_git_version',
+                        lambda: pytest.fail('git must not run when a frozen file exists'))
+
+    info = version.get_version_info()
+
+    assert info['VERSION_STRING'] == '2026.11.28+abc1234'
+    assert info['DOCKER_TAG'] == '2026.11.28-abc1234'
+    assert info['GIT_BRANCH'] == 'main'
+    assert info['RELEASE_VERSION'] == (frozen_release or version.get_release_version())
