@@ -344,10 +344,11 @@ class TestDirectMessage:
 # MSG_SENT
 # ----------------------------------------------------------------------------
 
-@pytest.mark.pinned_bug('audit-11-msg-sent-dead')
-def test_msg_sent_is_a_no_op(device, db):
-    # Audit section 11: _on_msg_sent is dead weight (and reads 'txt_type'
-    # where the library sends 'type'). Stage 3 removes it.
+def test_msg_sent_is_not_subscribed(device, db):
+    # Was pinned_bug audit-11-msg-sent-dead: _on_msg_sent was a no-op handler
+    # (reading 'txt_type' where the library sends 'type'). R11 removed it;
+    # MSG_SENT replies are read where a command awaits them.
+    assert not hasattr(device.dm, '_on_msg_sent')
     before = counts(db)
     device.receive(msg_sent('a0000001'), msg_sent('a0000002', txt_type=1))
     assert written(before, counts(db)) == {}

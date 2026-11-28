@@ -684,7 +684,6 @@ class DeviceManager:
         handlers = [
             (EventType.CHANNEL_MSG_RECV, self._on_channel_message),
             (EventType.CONTACT_MSG_RECV, self._on_dm_received),
-            (EventType.MSG_SENT, self._on_msg_sent),
             (EventType.ACK, self._on_ack),
             (EventType.ADVERTISEMENT, self._on_advertisement),
             (EventType.PATH_UPDATE, self._on_path_update),
@@ -916,21 +915,6 @@ class DeviceManager:
 
         except Exception as e:
             logger.error(f"Error handling DM: {e}")
-
-    async def _on_msg_sent(self, event):
-        """Handle confirmation that our message was sent."""
-        try:
-            data = getattr(event, 'payload', {})
-            expected_ack = _to_str(data.get('expected_ack'))
-            msg_type = data.get('txt_type', 0)
-
-            # txt_type 0 = DM, 1 = channel
-            if msg_type == 0 and expected_ack:
-                # DM sent confirmation — store expected_ack for delivery tracking
-                logger.debug(f"DM sent, expected_ack={expected_ack}")
-
-        except Exception as e:
-            logger.error(f"Error handling msg_sent: {e}")
 
     async def _on_ack(self, event):
         """Handle ACK (delivery confirmation for DM)."""
