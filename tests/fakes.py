@@ -71,10 +71,11 @@ def ack(code_hex: str, trip_time: int = 1200):
                  {'code': code_hex})
 
 
-def path_update(public_key: str, path: str = '', path_len: int = 0,
-                path_hash_mode: int = 0, **extra):
-    payload = {'public_key': public_key, 'path': path, 'path_len': path_len,
-               'path_hash_mode': path_hash_mode, **extra}
+def path_update(public_key: str, **extra):
+    """PATH_UPDATE push. meshcore 2.3.19 sends only the public key (reader.py);
+    ``extra`` fields (path, path_len, path_hash_mode) exist only to exercise
+    handler branches that the library never feeds today."""
+    payload = {'public_key': public_key, **extra}
     return Event(EventType.PATH_UPDATE, payload, dict(payload))
 
 
@@ -328,6 +329,7 @@ class FakeMeshCore:
         self.pending_contacts: Dict[str, dict] = {}
         self.self_info: Dict[str, Any] = {}
         self.ensure_contacts_calls: List[dict] = []
+        self.contacts_dirty = False   # read by DeviceManager._on_advertisement
 
     def subscribe(self, event_type, callback, attribute_filters=None):
         return self.dispatcher.subscribe(event_type, callback, attribute_filters)

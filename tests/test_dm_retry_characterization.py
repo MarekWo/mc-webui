@@ -427,10 +427,14 @@ class TestDelivery:
 
     @pytest.mark.pinned_bug('D11')
     def test_path_update_confirms_and_cancels_without_status(self, device, db):
-        """PATH_UPDATE for the contact while a DM is pending counts as delivery."""
+        """PATH_UPDATE for the contact while a DM is pending counts as delivery.
+
+        meshcore 2.3.19 sends PATH_UPDATE with the public key only, so the
+        'discovered path' is always empty: delivery info keeps the context's
+        hash size, the path stays '' and a delayed backfill is scheduled.
+        """
         add_contact(device, db)
-        device.dispatcher.answer(2, lambda w: path_update(PUB, path='e1f2', path_len=2,
-                                                          path_hash_mode=0))
+        device.dispatcher.answer(2, lambda w: path_update(PUB))
         dm_id, task = run(device)
 
         assert task.cancelled()
@@ -440,15 +444,19 @@ class TestDelivery:
         row = db.get_dm_by_id(dm_id)
         assert row['delivery_status'] is None
         assert (row['delivery_attempt'], row['delivery_path'], row['delivery_path_hash_size']) == (
-            2, 'e1f2', 1)
+            2, '', 1)
         assert device.socketio.events('ack') == [
             {'expected_ack': code(device, 1), 'dm_id': dm_id, 'route_type': 'PATH_FLOOD'}]
         assert device.mc.ensure_contacts_calls == [{'follow': True}]
+        # two delayed path backfills for the same DM: one from the confirmation
+        # branch, one from the 'PATH event had no path' branch, which finds the
+        # DM again because its delivery_status is still NULL
+        assert device.clock.sleeps == [3.0, 3.0]
         assert device.dm._pending_acks == {}
 
     def test_path_update_for_another_contact_does_not_confirm(self, device, db):
         add_contact(device, db)
-        device.dispatcher.answer(2, lambda w: path_update(OTHER, path='e1', path_len=1))
+        device.dispatcher.answer(2, lambda w: path_update(OTHER))
         dm_id, _ = run(device)
         assert attempts(device) == [0, 1, 2, 3]
         assert db.get_dm_by_id(dm_id)['delivery_status'] == 'failed'
@@ -578,7 +586,7 @@ class TestLifecycle:
         add_contact(device, db)
         first, task1 = send(device, text='one')
         # second DM: its first wait is wait #2 overall; hold it with a path update
-        device.dispatcher.answer(3, lambda w: path_update(PUB, path='e1', path_len=1))
+        device.dispatcher.answer(3, lambda w: path_update(PUB))
         second = device.dm.send_dm(PUB, 'two')
         task2 = device.dm._retry_tasks.get(second['id'])
         for t in (task1, task2):
