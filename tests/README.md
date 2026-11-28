@@ -31,9 +31,12 @@ a Linux host service and imports `fcntl`. Run them in Docker.
 - `characterization`: freezes what the code does today, ahead of the v3
   refactor (stage 2). A failure means behaviour changed, which is not
   necessarily a bug, but it must be a decision.
-- `pinned_bug("<id>")`: the asserted behaviour is one `docs/v3/audit.md` calls
-  wrong (the id names the defect or section). Stage 3 is expected to flip these
-  assertions on purpose. List them with `-m pinned_bug`.
+- `pinned_bug("<id>")`: the asserted behaviour is believed wrong. Ids: `D1`-`D11`
+  for the defects in `docs/v3/audit.md`, `audit-<section>-<slug>` for issues an
+  audit section describes, `new-<slug>` for possible bugs found while writing
+  stage 2. Stage 3 is expected to flip these assertions on purpose; a fix
+  landing on `dev` turns its pin red at the next dev -> v3 merge, and the pin
+  is then updated with the fix. List them with `-m pinned_bug`.
 
 ## Shared fixtures and fakes
 

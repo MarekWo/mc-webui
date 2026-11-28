@@ -306,10 +306,11 @@ def D(rule, path=None, **kw):
     return Case('DELETE', rule, path, **kw)
 
 
-# pinned_bug ids (docs/v3/audit.md; "T11-*" were found by this file, not in the audit)
-NC_STATUS = 'sec3-not-connected-status'    # "not connected" answered 500/400, not 503
-BAD_JSON = 'sec3-malformed-json-500'       # get_json() inside except Exception
-RPT_401 = 'sec3-repeater-401'              # 401 means "not logged into the repeater"
+# pinned_bug ids: audit-<section>-* from docs/v3/audit.md, new-* found by this file (not in the audit)
+NC_STATUS = 'audit-3-not-connected-status'    # "not connected" answered 500/400, not 503
+BAD_JSON = 'audit-3-malformed-json-500'       # get_json() inside except Exception
+RPT_401 = 'audit-3-repeater-401'              # 401 means "not logged into the repeater"
+NC_200 = 'new-device-route-200-not-connected'  # device part skipped, still 200 success
 
 CASES = [
     # --- messages -----------------------------------------------------------
@@ -325,7 +326,7 @@ CASES = [
     G('/api/messages/search', query={'q': 'hello'}),
     G('/api/archives'),
     # copies <device>.msgs, which nothing writes since v2: always 500
-    P('/api/archive/trigger', bug='sec11-msgs-archive'),
+    P('/api/archive/trigger', bug='audit-11-msgs-archive'),
     P('/api/sync'),
 
     # --- status, device -----------------------------------------------------
@@ -396,8 +397,10 @@ CASES = [
     P('/api/contacts/pending/approve', json={'public_key': '{pending}'}, bug_nc=NC_STATUS),
     P('/api/contacts/pending/reject', json={'public_key': '{pending}'}, bug_nc=NC_STATUS),
     P('/api/contacts/pending/clear'),
-    P('/api/contacts/preview-cleanup', json={'types': [1], 'date_field': 'last_advert', 'days': 0}),
-    P('/api/contacts/cleanup', json={'types': [1], 'date_field': 'last_advert', 'days': 0}),
+    P('/api/contacts/preview-cleanup', json={'types': [1], 'date_field': 'last_advert', 'days': 0},
+      bug_nc=NC_200),
+    P('/api/contacts/cleanup', json={'types': [1], 'date_field': 'last_advert', 'days': 0},
+      bug_nc=NC_200),
     P('/api/contacts/delete', json={'selector': '{contact}'}, bug_nc=NC_STATUS),
     P('/api/contacts/cached/delete', json={'public_key': '{cached}'}),
     P('/api/contacts/manual-add',
@@ -409,9 +412,9 @@ CASES = [
     P('/api/contacts/<public_key>/protect', '/api/contacts/{contact}/protect',
       json={'protected': True}),
     P('/api/contacts/<public_key>/ignore', '/api/contacts/{contact}/ignore',
-      json={'ignored': True}),
+      json={'ignored': True}, bug_nc=NC_200),
     P('/api/contacts/<public_key>/block', '/api/contacts/{contact}/block',
-      json={'blocked': True}),
+      json={'blocked': True}, bug_nc=NC_200),
     P('/api/contacts/block-name', json={'name': 'Spammer', 'blocked': True}),
     G('/api/contacts/cleanup-settings'),
     P('/api/contacts/cleanup-settings',
@@ -423,7 +426,7 @@ CASES = [
       bug_nc=NC_STATUS),
     # get_all_names() returns a list and the route calls .get() on it: 500
     # whenever an advert exists (the UI does not call this route)
-    G('/api/advertisements', bug='T11-advertisements-names'),
+    G('/api/advertisements', bug='new-advertisements-names'),
 
     # --- settings -----------------------------------------------------------
     G('/api/chat/settings'),
@@ -448,7 +451,8 @@ CASES = [
     P('/api/regions', json={'name': '#waw'}),
     D('/api/regions/<int:region_id>', '/api/regions/{region_id}'),
     D('/api/regions/default'),
-    P('/api/regions/<int:region_id>/default', '/api/regions/{region_id}/default'),
+    P('/api/regions/<int:region_id>/default', '/api/regions/{region_id}/default',
+      bug_nc=NC_200),
     G('/api/analyzers'),
     P('/api/analyzers', json={'name': 'Other',
                               'url_template': 'https://other.invalid/{packetHash}'}),
@@ -543,7 +547,7 @@ for _case in _REMOTE:
 for _tail in ('status', 'telemetry', 'neighbours', 'clock'):
     CASES.append(G(f'/api/repeaters/<public_key>/{_tail}', f'/api/repeaters/{{repeater}}/{_tail}',
                    states=(ON,), variant='logged in, no answer', setup=_logged_in_no_answer,
-                   bug='T11-repeater-timeout-500'))
+                   bug='new-repeater-timeout-500'))
 
 #: /api rules deliberately without a case, with the reason. Part of the contract.
 NOT_PINNED = {

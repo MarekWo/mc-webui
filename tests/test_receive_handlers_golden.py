@@ -167,6 +167,7 @@ class AsyncRecorder(Recorder):
 # ----------------------------------------------------------------------------
 
 class TestChannelMessage:
+    @pytest.mark.pinned_bug('new-channel-recv-no-pkt-payload')
     def test_golden_row_and_emit(self, device, db):
         event = channel_msg('Kosu: hello mesh', channel_idx=1)
         before = counts(db)
@@ -215,6 +216,7 @@ class TestChannelMessage:
         assert (row['sender'], row['content']) == ('Unknown', 'no sender here')
         assert emits(device)[0][2]['sender'] == 'Unknown'
 
+    @pytest.mark.pinned_bug('new-channel-recv-txt-type-dropped')
     def test_txt_type_from_the_frame_is_not_stored(self, device, db):
         # insert_channel_message is never given txt_type: the column stays 0
         device.receive(channel_msg('Kosu: signed?', txt_type=2))
@@ -246,6 +248,7 @@ class TestChannelMessage:
 # ----------------------------------------------------------------------------
 
 class TestDirectMessage:
+    @pytest.mark.pinned_bug('new-dm-sender-reads-name')
     def test_golden_sender_known_on_the_device(self, device, db):
         device.mc.add(contact(KEY, name='Kosu', type=1))
         event = dm_msg('hi there')
@@ -274,6 +277,7 @@ class TestDirectMessage:
             'content': 'hi there', 'timestamp': NOW, 'id': 1, 'txt_type': 0,
         })]
 
+    @pytest.mark.pinned_bug('new-dm-upsert-resets-type-flags')
     def test_sender_resolved_from_the_db_cache(self, device, db):
         db.upsert_contact(KEY, name='Kosu', type=2, flags=1, source='advert')
         device.receive(dm_msg('hi'))
@@ -292,6 +296,7 @@ class TestDirectMessage:
         device.receive(dm_msg('hi'))
         assert rows(db, 'contacts')[0]['source'] == 'device'
 
+    @pytest.mark.pinned_bug('new-dm-prefix-stored-as-key')
     def test_unresolved_prefix_is_stored_as_the_key(self, device, db):
         device.receive(dm_msg('who am i'))
         # Possible bug (not in the audit): the 12-hex prefix becomes a
@@ -347,7 +352,7 @@ class TestDirectMessage:
 # MSG_SENT
 # ----------------------------------------------------------------------------
 
-@pytest.mark.pinned_bug('11')
+@pytest.mark.pinned_bug('audit-11-msg-sent-dead')
 def test_msg_sent_is_a_no_op(device, db):
     # Audit section 11: _on_msg_sent is dead weight (and reads 'txt_type'
     # where the library sends 'type'). Stage 3 removes it.
@@ -363,6 +368,7 @@ def test_msg_sent_is_a_no_op(device, db):
 # ----------------------------------------------------------------------------
 
 class TestAck:
+    @pytest.mark.pinned_bug('new-ack-fields-empty')
     def test_ack_with_no_pending_dm(self, device, db):
         before = counts(db)
         device.receive(ack('a0000001'))
@@ -578,7 +584,7 @@ class TestRxLog:
         assert device.dm._last_rx_at == NOW
 
 
-@pytest.mark.pinned_bug('10.1')
+@pytest.mark.pinned_bug('audit-10.1-liveness-rx-log-only')
 @pytest.mark.parametrize('event', [
     channel_msg('Kosu: hi'), dm_msg('hi'), ack('a0000001'),
     Event(EventType.ADVERTISEMENT, {'public_key': KEY}, {'public_key': KEY}),
@@ -644,7 +650,7 @@ class TestDisconnected:
         assert task.cancelled is False
         assert written(before, counts(db)) == {}
 
-    @pytest.mark.pinned_bug('10.1')
+    @pytest.mark.pinned_bug('audit-10.1-reconnect-race')
     def test_reconnects_on_first_attempt(self, device, db, reconnect):
         # Audit 10.1: this loop calls _connect() without checking whether the
         # liveness watcher already reconnected. Stage 3: one reconnect owner.

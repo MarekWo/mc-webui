@@ -170,7 +170,14 @@ class TestSendDm:
 
     def test_happy_path_row_ack_mapping_and_task(self, device, db):
         add_contact(device, db)
-        result, task = send(device)
+        # hold the task at its first wait until the in-flight state is checked
+        gate = threading.Event()
+
+        async def hold(wait):
+            await asyncio.get_running_loop().run_in_executor(None, gate.wait, 5)
+        device.dispatcher.answer(1, hold)
+        result = device.dm.send_dm(PUB, TEXT)
+        task = device.dm._retry_tasks.get(result['id'])
 
         assert result == {'success': True, 'message': 'DM sent', 'id': 1,
                           'expected_ack': code(device, 1)}
@@ -185,6 +192,7 @@ class TestSendDm:
         assert row['delivery_status'] is None
         assert device.dm._pending_acks[code(device, 1)] == 1
         assert task is not None
+        gate.set()
         device.wait(task)
 
     def test_no_expected_ack_means_no_initial_wait(self, device, db):

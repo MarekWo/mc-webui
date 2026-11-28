@@ -466,6 +466,7 @@ class TestSendFailures:
         assert result == {'success': False, 'error': 'serial gone'}
         assert_nothing_sent_after_send(radio, db)
 
+    @pytest.mark.pinned_bug('new-send-timeout-empty-error')
     def test_timed_out_send_reports_an_empty_error(self, radio, db):
         """execute() raises a bare TimeoutError whose text is empty, and the
         outer handler returns str(e). Not named in the audit; listed in the
@@ -496,6 +497,7 @@ class TestChannelRereadFailures:
 
     @pytest.mark.parametrize('reply', [TimeoutError(), None, OK],
                              ids=['timeout', 'none', 'empty_ok'])
+    @pytest.mark.pinned_bug('new-reread-failure-deletes-channel')
     def test_unanswered_reread_forgets_the_channel(self, radio, db, reply):
         """get_channel_info() returns None for an exception, a None reply or
         an empty payload, and _refresh_channel_secret reads None as "slot is
@@ -514,7 +516,7 @@ class TestChannelRereadFailures:
         assert radio.dm._pending_echoes[0]['expected_payloads'] is None
         assert radio.dm._pending_echoes[0]['guess_pkt_payload'] is None
 
-    @pytest.mark.pinned_bug('10.2')
+    @pytest.mark.pinned_bug('audit-10.2-error-reread-as-no-secret')
     @pytest.mark.parametrize('reply', [LOST, REFUSED], ids=['lost', 'refused'])
     def test_error_reread_is_read_as_no_secret(self, radio, db, reply):
         # ERROR from get_channel is not treated as a failure: it reads as
@@ -556,6 +558,7 @@ class TestChannelRereadFailures:
         assert radio.dm._pending_echoes[0]['expected_payloads'] is None
         assert db.get_channel_message_by_id(result['id'])['raw_packet'] is None
 
+    @pytest.mark.pinned_bug('new-empty-slot-keeps-stale-secret')
     def test_empty_slot_keeps_cache_and_row_but_loses_candidates(self, radio, db):
         """An empty slot comes back as a CHANNEL_INFO with no name and a zero
         key. That is a non-empty dict, so it is *not* the "slot is empty"
@@ -592,7 +595,7 @@ class TestEchoEndToEnd:
                       'direction': 'sent', 'hash_size': 1, 'msg_id': msg_id}, '/chat'),
         ]
 
-    @pytest.mark.pinned_bug('8')
+    @pytest.mark.pinned_bug('audit-8-echo-cm-id-unused')
     def test_echo_row_has_no_message_link(self, radio, db):
         # audit section 8: echoes.cm_id is never populated; the link to the
         # message is only the shared pkt_payload. Stage 3 may fill it.
@@ -638,6 +641,7 @@ class TestEchoEndToEnd:
 
         assert db.get_channel_message_by_id(msg_id)['raw_packet'] == '1500' + drifted
 
+    @pytest.mark.pinned_bug('new-echo-drift-over-3s-incoming')
     def test_drift_beyond_three_seconds_is_not_ours(self, radio, db):
         """Raw notes section 6 item 1: candidates cover ±3 s, and the loose
         fallback is skipped once candidates exist."""
@@ -664,6 +668,7 @@ class TestEchoEndToEnd:
         assert payload(TS, 'hello') not in expected        # firmware's stamp
         assert payload(TS + 2, 'hello') in expected
 
+    @pytest.mark.pinned_bug('new-echo-before-arming-incoming')
     def test_echo_before_arming_is_filed_as_incoming(self, radio, db):
         """Raw notes section 6 item 3: the entry is armed only after the DB
         insert and the channel re-read, so an echo in that gap is foreign.

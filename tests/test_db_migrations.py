@@ -169,6 +169,7 @@ class TestUpgradedSchema:
         _, db, _ = upgraded
         assert shape(db.db_path)['columns'] == fresh_shape['columns']
 
+    @pytest.mark.pinned_bug('new-stale-list-fks-no-cascade')
     def test_foreign_keys_match_fresh_except_pre_april_lists(self, upgraded, fresh_shape):
         """Files that got ignored_contacts/blocked_contacts before 8ccb310 (2026-04-15)
         keep their FKs without ON DELETE CASCADE: CREATE TABLE IF NOT EXISTS never
@@ -192,6 +193,7 @@ class TestUpgradedSchema:
         assert db.get_contact(REPEATER) is None
         assert REPEATER not in db.get_ignored_keys() | db.get_blocked_keys()
 
+    @pytest.mark.pinned_bug('new-stale-list-fks-no-cascade')
     def test_raw_contact_delete_fails_on_stale_fk(self, upgraded):
         """Any future delete path that skips the manual clean-up breaks only on old files."""
         label, db, _ = upgraded
@@ -590,6 +592,7 @@ class TestLegacyReadStatusJson:
         assert not (config_dir / '.read_status.json').exists()
         assert (config_dir / '.read_status.json.bak').exists()
 
+    @pytest.mark.pinned_bug('new-read-markers-partial-write')
     def test_bad_entry_aborts_midway_and_keeps_the_file(self, db, config_dir, migrate):
         """Rows before the bad one stay; the file is not renamed, so it runs again next start."""
         migrate({'channels': {'0': 1000, '1': 'yesterday', '2': 3000}})

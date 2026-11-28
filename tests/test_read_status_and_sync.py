@@ -98,6 +98,7 @@ class TestMarkReadDatabase:
         assert (row['last_seen_ts'], row['is_muted'], row['is_favorite']) == (1764000000, 1, 1)
         assert db.get_muted_channels() == [3]
 
+    @pytest.mark.pinned_bug('new-read-marker-outlives-contact')
     def test_marker_survives_hard_contact_delete(self, db):
         db.upsert_contact(KOSU, 'Kosu', source='device')
         db.mark_read(f'dm_pk_{KOSU}', 100)
@@ -139,6 +140,7 @@ class TestReadStatusModule:
         assert status['channels'] == {'abc': 7, '1': 0}
         assert status['favorite_channels'] == [1]
 
+    @pytest.mark.pinned_bug('new-read-status-swallows-db-errors')
     def test_db_failure_reads_as_no_markers(self, app, db, monkeypatch):
         """Errors are swallowed: a broken DB looks like 'nothing read, nothing muted'."""
         from app import read_status as rs
@@ -225,7 +227,10 @@ class TestReadStatusRoutes:
         assert markers(db) == {'chan_0': 1764000000}
 
     @pytest.mark.parametrize('body, error', [
-        ({'type': 'channel', 'channel_idx': 0, 'timestamp': 0}, 'Missing required fields: type and timestamp'),
+        # timestamp 0 is falsy, so a valid "never read" marker is refused
+        pytest.param({'type': 'channel', 'channel_idx': 0, 'timestamp': 0},
+                     'Missing required fields: type and timestamp',
+                     marks=pytest.mark.pinned_bug('new-mark-read-zero-timestamp')),
         ({'type': 'channel', 'channel_idx': 0}, 'Missing required fields: type and timestamp'),
         ({'channel_idx': 0, 'timestamp': 5}, 'Missing required fields: type and timestamp'),
         ({'type': 'channel', 'timestamp': 5}, 'Missing required field: channel_idx'),
@@ -244,6 +249,7 @@ class TestReadStatusRoutes:
         assert resp.status_code == 400
         assert resp.get_json()['error'] == 'Missing JSON body'
 
+    @pytest.mark.pinned_bug('new-bad-input-500')
     def test_non_numeric_timestamp_is_500(self, client, db):
         resp = post(client, '/api/read_status/mark_read',
                     {'type': 'channel', 'channel_idx': 0, 'timestamp': 'now'})
@@ -251,6 +257,7 @@ class TestReadStatusRoutes:
         assert resp.get_json() == {'success': False, 'error': 'Failed to save read status'}
         assert db.get_read_status() == {}
 
+    @pytest.mark.pinned_bug('new-mark-read-ids-unvalidated')
     def test_channel_idx_is_not_validated(self, client, db):
         """A string index is stored as is and comes back from GET /api/read_status."""
         resp = post(client, '/api/read_status/mark_read',
@@ -259,6 +266,7 @@ class TestReadStatusRoutes:
         assert markers(db) == {'chan_abc': 9}
         assert client.get('/api/read_status').get_json()['channels'] == {'abc': 9}
 
+    @pytest.mark.pinned_bug('new-mark-read-ids-unvalidated')
     def test_dm_conversation_id_is_not_validated(self, client, db):
         """Any id is accepted; only pk_<pubkey> ids are ever looked up again."""
         post(client, '/api/read_status/mark_read',
@@ -277,6 +285,7 @@ class TestReadStatusRoutes:
         assert resp.status_code == 400
         assert resp.get_json()['error'] == 'Missing channels timestamps'
 
+    @pytest.mark.pinned_bug('new-bad-input-500')
     def test_mark_all_read_with_a_list_is_500(self, client, db):
         """A list (no .items()) fails inside read_status and reports 'Failed to save'."""
         resp = post(client, '/api/read_status/mark_all_read', {'channels': [0, 3]})
@@ -284,6 +293,7 @@ class TestReadStatusRoutes:
         assert resp.get_json() == {'success': False, 'error': 'Failed to save'}
         assert db.get_read_status() == {}
 
+    @pytest.mark.pinned_bug('new-read-markers-partial-write')
     def test_mark_all_read_stops_at_a_bad_value(self, client, db):
         """Rows before the bad entry are kept (one connection per channel, no transaction)."""
         resp = post(client, '/api/read_status/mark_all_read',
@@ -386,6 +396,7 @@ class TestChannelUnreadCounts:
         assert body['total_unread'] == 1
         assert body['muted_channels'] == [1]
 
+    @pytest.mark.pinned_bug('new-own-messages-unread')
     def test_own_messages_count_as_unread(self, client, channels, now):
         channels.insert_channel_message(0, 'MarWoj', 'sent by me', now - 10, is_own=True)
         body, ch = updates(client)
@@ -406,6 +417,7 @@ class TestChannelUnreadCounts:
         body, ch = updates(client)
         assert ch[0]['unread_count'] == 1
 
+    @pytest.mark.pinned_bug('new-updates-unknown-slot-dropped')
     def test_messages_in_an_unknown_slot_are_dropped(self, client, channels, now):
         channels.insert_channel_message(5, 'Kosu', 'ghost slot', now - 10)
         body, ch = updates(client)
@@ -425,6 +437,7 @@ class TestChannelUnreadCounts:
         body, ch = updates(client, raw=raw)
         assert ch[0]['unread_count'] == 1
 
+    @pytest.mark.pinned_bug('new-bad-input-500')
     def test_last_seen_list_is_a_500(self, client, channels, now):
         """A JSON list has no .items(): AttributeError escapes the parse guard."""
         resp = client.get('/api/messages/updates?last_seen=[1,2]')
@@ -468,6 +481,7 @@ def dms(db, now):
 
 
 class TestDmUnreadCounts:
+    @pytest.mark.pinned_bug('new-own-messages-unread')
     def test_counts_per_conversation(self, client, dms, now):
         body, conv = dm_updates(client, {f'pk_{KOSU}': now - 300})
         # outgoing k2 counts as unread too
@@ -480,6 +494,7 @@ class TestDmUnreadCounts:
         body, conv = dm_updates(client, {f'pk_{KOSU}': now - 100, f'pk_{ANNA}': now})
         assert conv == {} and body['total_unread'] == 0
 
+    @pytest.mark.pinned_bug('new-own-messages-unread')
     def test_outgoing_messages_count_as_unread(self, client, db, now):
         db.upsert_contact(KOSU, 'Kosu', source='device')
         db.insert_direct_message(KOSU, 'out', 'only mine', now - 10)
@@ -496,6 +511,7 @@ class TestDmUnreadCounts:
         body, conv = dm_updates(client, {'name_Kosu': now})
         assert conv[f'pk_{KOSU}']['unread_count'] == 3
 
+    @pytest.mark.pinned_bug('new-dm-unread-cap-200')
     def test_unread_count_caps_at_200(self, client, db, now):
         """Counted over get_dm_messages(limit=200): a 250-message backlog reads as 200."""
         db.upsert_contact(KOSU, 'Kosu', source='device')
@@ -539,6 +555,7 @@ class TestDmUnreadCounts:
 # ============================================================================
 
 class TestContactSync:
+    @pytest.mark.pinned_bug('new-last-advert-digit-string')
     def test_device_contacts_are_upserted_as_device(self, device, db):
         from tests.fakes import contact
         device.mc.add(contact(KOSU, 'Kosu', out_path='5e34', out_path_len=2,
@@ -586,6 +603,7 @@ class TestContactSync:
         device.dm._sync_contacts_to_db()
         assert db.get_contact(KOSU)['source'] == 'device'
 
+    @pytest.mark.pinned_bug('new-sync-empty-list-no-downgrade')
     def test_empty_device_list_skips_the_downgrade(self, device, db):
         """No contacts on the device -> early return: stale 'device' rows stay 'device'."""
         db.upsert_contact(ANNA, 'Anna', source='device')
@@ -599,6 +617,7 @@ class TestContactSync:
         device.dm._sync_contacts_to_db()
         assert db.get_contact(KOSU)['name'] == 'Kosu'
 
+    @pytest.mark.pinned_bug('new-sync-flood-keeps-stale-path')
     def test_flood_on_device_does_not_clear_the_stored_path(self, device, db):
         """out_path '' and out_path_len <= 0 never overwrite: a reset path stays in the DB."""
         from tests.fakes import contact
@@ -608,6 +627,7 @@ class TestContactSync:
         kosu = db.get_contact(KOSU)
         assert (kosu['out_path'], kosu['out_path_len']) == ('5e34', 2)
 
+    @pytest.mark.pinned_bug('new-sync-zero-position-overwrites')
     def test_zero_position_overwrites_a_stored_one(self, device, db):
         """(0.0, 0.0) is a valid coordinate, so it replaces a real position; None would not."""
         from tests.fakes import contact

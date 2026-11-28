@@ -168,6 +168,7 @@ class TestAdvertisement:
         assert rows(db, 'contacts')[0]['type'] == 3
         assert emits(device) == []      # already pending: no second announcement
 
+    @pytest.mark.pinned_bug('new-advert-pending-nameless')
     def test_manual_mode_puts_a_cache_only_contact_on_the_pending_list(
             self, device, db, manual):
         device.mc.contacts_dirty = False
@@ -206,6 +207,7 @@ class TestAdvertisement:
         assert device.mc.pending_contacts == {}
         assert emits(device) == []
 
+    @pytest.mark.pinned_bug('new-advert-resets-flags')
     def test_upsert_over_a_synced_device_contact(self, device, db):
         db.upsert_contact(KEY, name='Kosu', type=2, flags=1, out_path='aabb',
                           out_path_len=2, last_advert='1700000000', source='device',
@@ -240,6 +242,7 @@ class TestAdvertisement:
 # ----------------------------------------------------------------------------
 
 class TestNewContact:
+    @pytest.mark.pinned_bug('new-new-contact-drops-flags-path')
     def test_golden_auto_mode(self, device, db):
         before = counts(db)
         device.receive(new_contact())
