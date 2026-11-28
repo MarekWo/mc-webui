@@ -12,6 +12,8 @@ For deep technical notes, see [architecture.md](architecture.md). For the full g
 
 ### Fixes
 
+- **A repeater or contact command given a shortened key no longer goes to a guessed contact.** Console commands that take a contact (`login`, `cmd`, `req_status`, `change_path`, `remove_contact` and the rest) accepted the start of a public key and used the first contact it matched. When two contacts start the same way, the command now stops and asks for a longer prefix or the full key. Names work as before.
+
 - **A direct message the radio refused now says why.** The error used to read only *Device error sending DM:* with nothing after it. It now names the radio's reason, for example a full table, and when the radio did not answer at all it says so.
 
 - **A direct message addressed by the start of a public key is stored and retried.** When the recipient was given as a key prefix rather than the full key (in the web UI or the API, or with the console's `msg`), the message went out over the radio, but the app then reported an error, kept no copy and never retried it. The prefix is now turned into the contact's full key before anything is sent. A prefix that matches more than one contact is refused before sending, and the error asks for a longer prefix, so a message can no longer go to whichever of two contacts happened to come first.

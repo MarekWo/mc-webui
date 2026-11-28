@@ -2343,31 +2343,43 @@ class DeviceManager:
             logger.error(f"resend_channel_message #{msg_id} failed: {e}")
             return {'success': False, 'error': str(e)}
 
-    def _resolve_dm_recipient(self, key: str):
-        """Find the device contact for a full public key or a unique prefix.
+    def _match_contact_key(self, key: str):
+        """Device contacts for a full public key or a key prefix.
 
-        Returns (contact, None) or (None, error). Unlike
-        mc.get_contact_by_key_prefix(), which returns the first match, an
-        ambiguous prefix is refused, so a DM never goes to a guessed contact.
+        Returns a list: [contact] for an exact key or a unique prefix, every
+        match for an ambiguous prefix, [] when nothing matches. Unlike
+        mc.get_contact_by_key_prefix(), which returns the first match, the
+        caller sees the ambiguity and can refuse it, so a command never goes
+        to a guessed contact.
         """
         key = (key or '').strip().lower()
-        not_found = (f'Contact not on device. '
-                     f'Re-add {key[:12]}... via Contacts page.')
-        if not key:
-            return None, not_found
+        if not key or not self.mc:
+            return []
         contacts = self.mc.contacts or {}
         contact = contacts.get(key)
         if contact and contact.get('public_key'):
-            return contact, None
-        matches = [c for c in contacts.values()
-                   if (c.get('public_key') or '').lower().startswith(key)]
-        if not matches:
-            # Contact must exist on device to send DM
-            return None, not_found
-        if len(matches) > 1:
-            return None, (f'Key prefix {key} matches {len(matches)} contacts. '
-                          f'Use a longer prefix or the full public key.')
-        return matches[0], None
+            return [contact]
+        return [c for c in contacts.values()
+                if (c.get('public_key') or '').lower().startswith(key)]
+
+    @staticmethod
+    def _ambiguous_prefix_error(key: str, count: int) -> str:
+        return (f'Key prefix {(key or "").strip().lower()} matches {count} contacts. '
+                f'Use a longer prefix or the full public key.')
+
+    def _resolve_dm_recipient(self, key: str):
+        """Find the device contact for a full public key or a unique prefix.
+
+        Returns (contact, None) or (None, error).
+        """
+        matches = self._match_contact_key(key)
+        if len(matches) == 1:
+            return matches[0], None
+        if matches:
+            return None, self._ambiguous_prefix_error(key, len(matches))
+        # Contact must exist on device to send DM
+        return None, (f'Contact not on device. '
+                      f'Re-add {(key or "").strip().lower()[:12]}... via Contacts page.')
 
     def send_dm(self, recipient_pubkey: str, text: str) -> Dict:
         """Send a direct message with background retry. Returns result dict."""
@@ -3496,14 +3508,25 @@ class DeviceManager:
             logger.error(f"Trace failed: {e}")
             return {'success': False, 'error': str(e)}
 
-    def resolve_contact(self, name_or_key: str) -> Optional[Dict]:
-        """Resolve a contact by name or public key prefix."""
-        if not self.is_connected or not self.mc:
-            return None
+    def find_contact(self, name_or_key: str):
+        """Resolve a device contact by name, full public key or unique key prefix.
+
+        Returns (contact, None) or (None, error). A name is tried first (the
+        first contact with that name, as before); a key prefix that matches
+        more than one contact is refused rather than sent to the first one.
+        """
+        not_found = f"Contact not found: {name_or_key}"
+        if not self.is_connected or not self.mc or not name_or_key:
+            return None, not_found
         contact = self.mc.get_contact_by_name(name_or_key)
-        if not contact:
-            contact = self.mc.get_contact_by_key_prefix(name_or_key)
-        return contact
+        if contact:
+            return contact, None
+        matches = self._match_contact_key(name_or_key)
+        if len(matches) == 1:
+            return matches[0], None
+        if matches:
+            return None, self._ambiguous_prefix_error(name_or_key, len(matches))
+        return None, not_found
 
     # ── Repeater Management ──────────────────────────────────────────
 
@@ -3536,9 +3559,9 @@ class DeviceManager:
         """
         if not self.is_connected:
             return {'success': False, 'error': 'Device not connected'}
-        contact = self.resolve_contact(name_or_key)
-        if not contact:
-            return {'success': False, 'error': f"Contact not found: {name_or_key}"}
+        contact, error = self.find_contact(name_or_key)
+        if error:
+            return {'success': False, 'error': error}
         coro = self._repeater_login_async(contact, password)
         if not self._repeater_lock.acquire(timeout=180):
             coro.close()
@@ -3599,9 +3622,9 @@ class DeviceManager:
         """Log out of a repeater."""
         if not self.is_connected:
             return {'success': False, 'error': 'Device not connected'}
-        contact = self.resolve_contact(name_or_key)
-        if not contact:
-            return {'success': False, 'error': f"Contact not found: {name_or_key}"}
+        contact, error = self.find_contact(name_or_key)
+        if error:
+            return {'success': False, 'error': error}
         coro = self.mc.commands.send_logout(contact)
         if not self._repeater_lock.acquire(timeout=180):
             coro.close()
@@ -3620,9 +3643,9 @@ class DeviceManager:
         """Send a command to a repeater (fire-and-forget; reply arrives as a DM)."""
         if not self.is_connected:
             return {'success': False, 'error': 'Device not connected'}
-        contact = self.resolve_contact(name_or_key)
-        if not contact:
-            return {'success': False, 'error': f"Contact not found: {name_or_key}"}
+        contact, error = self.find_contact(name_or_key)
+        if error:
+            return {'success': False, 'error': error}
         coro = self.mc.commands.send_cmd(contact, cmd)
         if not self._repeater_lock.acquire(timeout=180):
             coro.close()
@@ -3647,9 +3670,9 @@ class DeviceManager:
         """
         if not self.is_connected:
             return {'success': False, 'error': 'Device not connected'}
-        contact = self.resolve_contact(name_or_key)
-        if not contact:
-            return {'success': False, 'error': f"Contact not found: {name_or_key}"}
+        contact, error = self.find_contact(name_or_key)
+        if error:
+            return {'success': False, 'error': error}
         coro = self.mc.commands.send_cmd(contact, cmd)
         if not self._repeater_lock.acquire(timeout=180):
             coro.close()
@@ -3684,9 +3707,9 @@ class DeviceManager:
         """Request status from a repeater."""
         if not self.is_connected:
             return {'success': False, 'error': 'Device not connected'}
-        contact = self.resolve_contact(name_or_key)
-        if not contact:
-            return {'success': False, 'error': f"Contact not found: {name_or_key}"}
+        contact, error = self.find_contact(name_or_key)
+        if error:
+            return {'success': False, 'error': error}
         try:
             contact_timeout = contact.get('timeout', 0) or 0
             return self._locked_repeater_execute(
@@ -3702,9 +3725,9 @@ class DeviceManager:
         """Request regions from a repeater."""
         if not self.is_connected:
             return {'success': False, 'error': 'Device not connected'}
-        contact = self.resolve_contact(name_or_key)
-        if not contact:
-            return {'success': False, 'error': f"Contact not found: {name_or_key}"}
+        contact, error = self.find_contact(name_or_key)
+        if error:
+            return {'success': False, 'error': error}
         try:
             contact_timeout = contact.get('timeout', 0) or 0
             return self._locked_repeater_execute(
@@ -3720,9 +3743,9 @@ class DeviceManager:
         """Request owner info from a repeater."""
         if not self.is_connected:
             return {'success': False, 'error': 'Device not connected'}
-        contact = self.resolve_contact(name_or_key)
-        if not contact:
-            return {'success': False, 'error': f"Contact not found: {name_or_key}"}
+        contact, error = self.find_contact(name_or_key)
+        if error:
+            return {'success': False, 'error': error}
         try:
             contact_timeout = contact.get('timeout', 0) or 0
             return self._locked_repeater_execute(
@@ -3738,9 +3761,9 @@ class DeviceManager:
         """Request access control list from a repeater."""
         if not self.is_connected:
             return {'success': False, 'error': 'Device not connected'}
-        contact = self.resolve_contact(name_or_key)
-        if not contact:
-            return {'success': False, 'error': f"Contact not found: {name_or_key}"}
+        contact, error = self.find_contact(name_or_key)
+        if error:
+            return {'success': False, 'error': error}
         try:
             contact_timeout = contact.get('timeout', 0) or 0
             return self._locked_repeater_execute(
@@ -3756,9 +3779,9 @@ class DeviceManager:
         """Request clock/basic info from a repeater."""
         if not self.is_connected:
             return {'success': False, 'error': 'Device not connected'}
-        contact = self.resolve_contact(name_or_key)
-        if not contact:
-            return {'success': False, 'error': f"Contact not found: {name_or_key}"}
+        contact, error = self.find_contact(name_or_key)
+        if error:
+            return {'success': False, 'error': error}
         try:
             contact_timeout = contact.get('timeout', 0) or 0
             return self._locked_repeater_execute(
@@ -3774,9 +3797,9 @@ class DeviceManager:
         """Request min/max/avg sensor data from a repeater."""
         if not self.is_connected:
             return {'success': False, 'error': 'Device not connected'}
-        contact = self.resolve_contact(name_or_key)
-        if not contact:
-            return {'success': False, 'error': f"Contact not found: {name_or_key}"}
+        contact, error = self.find_contact(name_or_key)
+        if error:
+            return {'success': False, 'error': error}
         try:
             contact_timeout = contact.get('timeout', 0) or 0
             return self._locked_repeater_execute(
@@ -3792,9 +3815,9 @@ class DeviceManager:
         """Request telemetry (Cayenne LPP) from a repeater."""
         if not self.is_connected:
             return {'success': False, 'error': 'Device not connected'}
-        contact = self.resolve_contact(name_or_key)
-        if not contact:
-            return {'success': False, 'error': f"Contact not found: {name_or_key}"}
+        contact, error = self.find_contact(name_or_key)
+        if error:
+            return {'success': False, 'error': error}
         try:
             contact_timeout = contact.get('timeout', 0) or 0
             return self._locked_repeater_execute(
@@ -3810,9 +3833,9 @@ class DeviceManager:
         """Request neighbours from a repeater."""
         if not self.is_connected:
             return {'success': False, 'error': 'Device not connected'}
-        contact = self.resolve_contact(name_or_key)
-        if not contact:
-            return {'success': False, 'error': f"Contact not found: {name_or_key}"}
+        contact, error = self.find_contact(name_or_key)
+        if error:
+            return {'success': False, 'error': error}
         try:
             contact_timeout = contact.get('timeout', 0) or 0
             return self._locked_repeater_execute(
@@ -3841,18 +3864,18 @@ class DeviceManager:
         """Get full info for a contact."""
         if not self.is_connected:
             return {'success': False, 'error': 'Device not connected'}
-        contact = self.resolve_contact(name_or_key)
-        if not contact:
-            return {'success': False, 'error': f"Contact not found: {name_or_key}"}
+        contact, error = self.find_contact(name_or_key)
+        if error:
+            return {'success': False, 'error': error}
         return {'success': True, 'data': dict(contact)}
 
     def contact_path(self, name_or_key: str) -> Dict:
         """Get path info for a contact."""
         if not self.is_connected:
             return {'success': False, 'error': 'Device not connected'}
-        contact = self.resolve_contact(name_or_key)
-        if not contact:
-            return {'success': False, 'error': f"Contact not found: {name_or_key}"}
+        contact, error = self.find_contact(name_or_key)
+        if error:
+            return {'success': False, 'error': error}
         return {'success': True, 'data': {
             'out_path': contact.get('out_path', ''),
             'out_path_len': contact.get('out_path_len', -1),
@@ -3863,9 +3886,9 @@ class DeviceManager:
         """Discover a new path to a contact."""
         if not self.is_connected:
             return {'success': False, 'error': 'Device not connected'}
-        contact = self.resolve_contact(name_or_key)
-        if not contact:
-            return {'success': False, 'error': f"Contact not found: {name_or_key}"}
+        contact, error = self.find_contact(name_or_key)
+        if error:
+            return {'success': False, 'error': error}
         try:
             from meshcore.events import EventType
             res = self.execute(
@@ -3891,9 +3914,9 @@ class DeviceManager:
         """Change the path to a contact. hash_size: 1/2/3 bytes per hop."""
         if not self.is_connected:
             return {'success': False, 'error': 'Device not connected'}
-        contact = self.resolve_contact(name_or_key)
-        if not contact:
-            return {'success': False, 'error': f"Contact not found: {name_or_key}"}
+        contact, error = self.find_contact(name_or_key)
+        if error:
+            return {'success': False, 'error': error}
         try:
             self.execute(self._change_path_async(contact, path, hash_size=hash_size), timeout=10)
             return {'success': True, 'message': f'Path changed for {contact.get("adv_name", name_or_key)}'}
@@ -3905,9 +3928,9 @@ class DeviceManager:
         """Get advertisement path for a contact."""
         if not self.is_connected:
             return {'success': False, 'error': 'Device not connected'}
-        contact = self.resolve_contact(name_or_key)
-        if not contact:
-            return {'success': False, 'error': f"Contact not found: {name_or_key}"}
+        contact, error = self.find_contact(name_or_key)
+        if error:
+            return {'success': False, 'error': error}
         try:
             event = self.execute(self.mc.commands.get_advert_path(contact), timeout=10)
             if event and hasattr(event, 'payload'):
@@ -3921,9 +3944,9 @@ class DeviceManager:
         """Share a contact with others on the mesh."""
         if not self.is_connected:
             return {'success': False, 'error': 'Device not connected'}
-        contact = self.resolve_contact(name_or_key)
-        if not contact:
-            return {'success': False, 'error': f"Contact not found: {name_or_key}"}
+        contact, error = self.find_contact(name_or_key)
+        if error:
+            return {'success': False, 'error': error}
         try:
             self.execute(self.mc.commands.share_contact(contact), timeout=10)
             return {'success': True, 'message': f'Contact shared: {contact.get("adv_name", name_or_key)}'}
@@ -3935,9 +3958,9 @@ class DeviceManager:
         """Export a contact as URI."""
         if not self.is_connected:
             return {'success': False, 'error': 'Device not connected'}
-        contact = self.resolve_contact(name_or_key)
-        if not contact:
-            return {'success': False, 'error': f"Contact not found: {name_or_key}"}
+        contact, error = self.find_contact(name_or_key)
+        if error:
+            return {'success': False, 'error': error}
         try:
             event = self.execute(self.mc.commands.export_contact(contact), timeout=10)
             if event and hasattr(event, 'payload'):
@@ -3988,9 +4011,9 @@ class DeviceManager:
             return {'success': False, 'error': 'Device not connected'}
         if not 0 <= flags <= 0xFF:
             return {'success': False, 'error': 'Flags must be 0-255'}
-        contact = self.resolve_contact(name_or_key)
-        if not contact:
-            return {'success': False, 'error': f"Contact not found: {name_or_key}"}
+        contact, error = self.find_contact(name_or_key)
+        if error:
+            return {'success': False, 'error': error}
         name = contact.get('adv_name', name_or_key)
         old_flags = int(contact.get('flags') or 0)
         try:

@@ -973,9 +973,9 @@ def _execute_console_command(args: list) -> str:
 
     elif cmd == 'reset_path' and len(args) >= 2:
         name = ' '.join(args[1:])
-        contact = device_manager.resolve_contact(name)
-        if not contact:
-            return f"Error: Contact not found: {name}"
+        contact, error = device_manager.find_contact(name)
+        if error:
+            return f"Error: {error}"
         result = device_manager.reset_path(contact.get('public_key', name))
         if result.get('success'):
             return f"Path reset for {contact.get('adv_name', name)}"
@@ -1063,18 +1063,18 @@ def _execute_console_command(args: list) -> str:
 
     elif cmd == 'remove_contact' and len(args) >= 2:
         name = ' '.join(args[1:])
-        contact = device_manager.resolve_contact(name)
-        if not contact:
-            return f"Error: Contact not found: {name}"
+        contact, error = device_manager.find_contact(name)
+        if error:
+            return f"Error: {error}"
         result = device_manager.delete_contact(contact.get('public_key', name))
         if result.get('success'):
             return f"Contact removed: {contact.get('adv_name', name)}"
         return f"Error: {result.get('error')}"
 
     elif cmd == 'change_flags' and len(args) == 2:
-        contact = device_manager.resolve_contact(args[1])
-        if not contact:
-            return f"Error: Contact not found: {args[1]}"
+        contact, error = device_manager.find_contact(args[1])
+        if error:
+            return f"Error: {error}"
         flags = int(contact.get('flags') or 0)
         return (f"{contact.get('adv_name', args[1])}: flags {flags} (0x{flags:02x}) — "
                 f"{describe_contact_flags(flags)}")

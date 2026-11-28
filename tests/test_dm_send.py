@@ -231,3 +231,54 @@ class TestErrorReply:
         assert result == {'success': False, 'timed_out': True,
                           'error': 'Device error sending DM: device not responding (timeout)'}
         assert dm.db.get_dm_by_id(1) is None
+
+
+class TestFindContact:
+    """Repeater, remote-CLI and contact commands resolve a name or key the same way."""
+
+    def test_name_wins(self, loop):
+        dm = make_manager(loop, PUB, TWIN)
+        assert dm.find_contact('n1') == (dm.mc.contacts[TWIN], None)
+
+    def test_full_key_and_unique_prefix(self, loop):
+        dm = make_manager(loop, PUB, TWIN, OTHER)
+        assert dm.find_contact(PUB) == (dm.mc.contacts[PUB], None)
+        assert dm.find_contact(OTHER[:8].upper()) == (dm.mc.contacts[OTHER], None)
+
+    def test_ambiguous_prefix_is_refused(self, loop):
+        dm = make_manager(loop, PUB, TWIN)
+        contact, error = dm.find_contact(PUB[:12])
+        assert contact is None
+        assert error == (f'Key prefix {PUB[:12]} matches 2 contacts. '
+                         f'Use a longer prefix or the full public key.')
+
+    @pytest.mark.parametrize('key', ['a0a0a0', ''])
+    def test_unknown(self, loop, key):
+        dm = make_manager(loop, PUB)
+        assert dm.find_contact(key) == (None, f'Contact not found: {key}')
+
+    def test_not_connected(self, loop):
+        dm = make_manager(loop, PUB)
+        dm._connected = False
+        assert dm.find_contact(PUB) == (None, f'Contact not found: {PUB}')
+
+    def test_repeater_command_with_ambiguous_prefix_sends_nothing(self, loop):
+        dm = make_manager(loop, PUB, TWIN)
+        executed = []
+        dm.execute = lambda coro, timeout=None: executed.append(coro)
+
+        result = dm.repeater_req_status(PUB[:12])
+
+        assert result['success'] is False
+        assert 'matches 2 contacts' in result['error']
+        assert executed == []
+
+    def test_console_change_flags(self, loop, monkeypatch):
+        from app import main
+        dm = make_manager(loop, PUB, TWIN, OTHER)
+        monkeypatch.setattr(main, 'device_manager', dm)
+
+        assert 'matches 2 contacts' in main._execute_console_command(['change_flags', PUB[:12]])
+        assert main._execute_console_command(['change_flags', OTHER[:12]]).startswith('n2: flags 0')
+        assert main._execute_console_command(['change_flags', 'nobody']) \
+            == 'Error: Contact not found: nobody'
