@@ -1,7 +1,9 @@
 # mc-webui v2 Dockerfile
 # Single container with direct MeshCore device access (serial/TCP)
 
-FROM python:3.11-slim
+# Python minor and Debian release pinned: a silent base switch (bookworm ->
+# trixie, 2026-08) once invalidated the layer cache and surfaced a DNS fault.
+FROM python:3.11-slim-trixie
 
 # Install runtime + build deps, pip install, then remove build-only packages
 # Build deps (gcc, *-dev) needed for Pillow/pycryptodome wheels on ARM
