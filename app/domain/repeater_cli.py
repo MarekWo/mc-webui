@@ -177,3 +177,74 @@ def _region_command(action, name, parent):
     }
     cmd = commands.get(action)
     return (cmd, None) if cmd else (None, f'Unknown action: {action}')
+
+
+# -- settings batches (moved from app/routes/api.py in R8) --------------------
+
+# Settings section → ordered CLI-readable fields (`get <field>`), mirrored by
+# SETTINGS_SECTIONS in repeater-manage.js. The admin password is write-only
+# (`password <pw>`, no get), so it is POST-able but never part of a GET batch.
+REPEATER_SETTINGS_FIELDS = {
+    'basic':    ('name', 'guest.password'),
+    'radio':    ('radio', 'tx', 'radio.rxgain'),
+    'location': ('lat', 'lon'),
+    'features': ('repeat', 'allow.read.only', 'multi.acks'),
+    'network':  ('loop.detect', 'dutycycle'),
+    'advert':   ('advert.interval', 'flood.advert.interval', 'flood.max',
+                 'flood.max.unscoped', 'flood.max.advert'),
+    'operator': ('owner.info',),
+    'advanced': ('path.hash.mode', 'rxdelay', 'txdelay', 'direct.txdelay',
+                 'int.thresh', 'agc.reset.interval', 'cad'),
+}
+
+REPEATER_SETTINGS_WRITABLE = frozenset(
+    field for fields in REPEATER_SETTINGS_FIELDS.values() for field in fields
+) | {'password'}
+
+
+def read_get_reply(reply):
+    """Classify a `get <field>` reply: ('value', v) | ('unsupported', r) | ('error', msg)."""
+    reply = (reply or '').strip()
+    if reply.startswith('>'):
+        return 'value', reply[1:].strip()
+    if _reply_is_unsupported(reply):
+        return 'unsupported', reply
+    return 'error', (f'Unexpected reply: {reply}' if reply else 'Empty reply')
+
+
+def set_command(field, raw):
+    """(command, error) for writing ``raw`` to ``field``; CR/LF become spaces."""
+    value = str('' if raw is None else raw)
+    value = value.replace('\r', ' ').replace('\n', ' ').strip()
+    if not value and field != 'owner.info':
+        return None, 'Empty value not allowed'
+    return (f'password {value}' if field == 'password' else f'set {field} {value}'), None
+
+
+def classify_set_reply(reply):
+    """Per-field result of a `set`: ok | reboot_required | unsupported | failed."""
+    reply = (reply or '').strip()
+    low = reply.lower()
+    if _reply_is_unsupported(reply):
+        return {'status': 'unsupported', 'reply': reply}
+    if 'reboot' in low:
+        return {'status': 'reboot_required', 'reply': reply}
+    if low.startswith('ok') or low.startswith('password now'):
+        return {'status': 'ok', 'reply': reply}
+    return {'status': 'failed', 'reply': reply, 'error': reply or 'Empty reply'}
+
+
+def region_reply_ok(reply):
+    """A region action took effect: not `Err...` and not empty."""
+    reply = (reply or '').strip()
+    return not (reply.lower().startswith('err') or not reply)
+
+
+def parse_default_scope(reply):
+    """`region default` reply → ('scope', name|None) or ('error', text)."""
+    reply = (reply or '').strip()
+    marker = 'default scope is'   # ` default scope is <name>` / `<null>`
+    if marker in reply:
+        name = reply.split(marker, 1)[1].strip()
+        return 'scope', (None if name in ('<null>', '') else name.lstrip('#'))
+    return 'error', reply or 'Empty reply'

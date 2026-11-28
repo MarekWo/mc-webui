@@ -39,7 +39,9 @@ from app.services.device import DeviceService
 from app.services.regions import RegionsService
 from app.services.telemetry import TelemetryService
 from app.services.operations import OperationRegistry
-from app.services.repeaters import BUSY_ERROR, RepeaterBusy, RepeaterService
+from app.services.repeaters import (
+    BUSY_ERROR, RegionMoveRefused, RepeaterBusy, RepeaterRefused, RepeaterService,
+)
 from app.services.legacy import failure
 
 # Forced to DEBUG by app.main.configure_logging() at startup, not here at import.
@@ -3326,16 +3328,23 @@ class DeviceManager:
     def _repeater_op(self, kind: str, target: str, fn, ok, timeout_flag: bool = False) -> Dict:
         try:
             result = self.operations.run(f'repeater.{kind}', target, lambda op: fn())
-        except RepeaterBusy as e:
-            return {'success': False, 'error': str(e), 'busy': True}
-        except RadioTimeout as e:
-            out = {'success': False, 'error': str(e)}
-            if timeout_flag:
-                out['timeout'] = True
-            return out
         except Exception as e:
-            return failure(e)
+            return self.repeater_failure(e, timeout_flag)
         return ok(result)
+
+    @staticmethod
+    def repeater_failure(e: Exception, timeout_flag: bool = True) -> Dict:
+        """The 2.x failure dict of a repeater call (routes map it to a status)."""
+        out = failure(e)
+        if isinstance(e, RepeaterBusy):
+            out['busy'] = True
+        elif isinstance(e, RadioTimeout) and timeout_flag:
+            out['timeout'] = True
+        elif isinstance(e, RepeaterRefused):
+            out['refused'] = True
+        elif isinstance(e, RegionMoveRefused):
+            out['invalid'] = True
+        return out
 
     def repeater_login(self, name_or_key: str, password: str) -> Dict:
         """Log into a repeater and capture the granted role (RepeaterService)."""
@@ -3394,6 +3403,27 @@ class DeviceManager:
 
     def repeater_req_neighbours(self, name_or_key: str) -> Dict:
         return self._repeater_req('neighbours', name_or_key)
+
+    def repeater_settings_read(self, name_or_key: str, fields) -> Dict:
+        return self._repeater_op(
+            'settings.read', name_or_key, lambda: self.repeaters.read_settings(name_or_key, fields),
+            lambda r: {'success': True, **r})
+
+    def repeater_settings_apply(self, name_or_key: str, values: Dict) -> Dict:
+        return self._repeater_op(
+            'settings.apply', name_or_key, lambda: self.repeaters.apply_settings(name_or_key, values),
+            lambda r: {'success': True, 'results': r})
+
+    def repeater_regions_read(self, name_or_key: str) -> Dict:
+        return self._repeater_op(
+            'regions.read', name_or_key, lambda: self.repeaters.read_regions(name_or_key),
+            lambda r: {'success': True, **r}, timeout_flag=True)
+
+    def repeater_region_move(self, name_or_key: str, name: str, parent: str) -> Dict:
+        return self._repeater_op(
+            'regions.move', name_or_key,
+            lambda: self.repeaters.move_region(name_or_key, name, parent),
+            lambda r: {'success': True, **r}, timeout_flag=True)
 
     def resolve_contact_name(self, pubkey_prefix: str) -> str:
         """Resolve a contact name from pubkey prefix using device memory and DB cache."""

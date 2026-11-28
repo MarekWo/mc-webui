@@ -23,12 +23,9 @@ from app.domain.regions import (
 )
 from app.domain.repeater_cli import (
     _REGION_DIRTYING,
-    _parse_region_tree,
     _region_command,
-    _region_descendants,
-    _region_tree_truncated,
-    _reply_is_unsupported,
-    _settings_batch_fatal,
+    REPEATER_SETTINGS_FIELDS as _REPEATER_SETTINGS_FIELDS,
+    REPEATER_SETTINGS_WRITABLE as _REPEATER_SETTINGS_WRITABLE,
 )
 from app.config import config, runtime_config
 from app.domain.packets import (
@@ -6678,28 +6675,7 @@ def repeater_cli(public_key):
         return jsonify({'success': False, 'error': str(e)}), 500
 
 
-# Settings section → ordered CLI-readable fields (`get <field>`), mirrored by
-# SETTINGS_SECTIONS in repeater-manage.js. The admin password is write-only
-# (`password <pw>`, no get), so it is POST-able but never part of a GET batch.
-_REPEATER_SETTINGS_FIELDS = {
-    'basic':    ('name', 'guest.password'),
-    'radio':    ('radio', 'tx', 'radio.rxgain'),
-    'location': ('lat', 'lon'),
-    'features': ('repeat', 'allow.read.only', 'multi.acks'),
-    'network':  ('loop.detect', 'dutycycle'),
-    'advert':   ('advert.interval', 'flood.advert.interval', 'flood.max',
-                 'flood.max.unscoped', 'flood.max.advert'),
-    'operator': ('owner.info',),
-    'advanced': ('path.hash.mode', 'rxdelay', 'txdelay', 'direct.txdelay',
-                 'int.thresh', 'agc.reset.interval', 'cad'),
-}
-
-_REPEATER_SETTINGS_WRITABLE = frozenset(
-    field for fields in _REPEATER_SETTINGS_FIELDS.values() for field in fields
-) | {'password'}
-
-# Per CLI round-trip; a lost packet should not stall the batch for long.
-_SETTINGS_FIELD_TIMEOUT = 30.0
+# The settings field tables live in app/domain/repeater_cli.py (R8).
 
 @api_bp.route('/repeaters/<public_key>/settings', methods=['GET'])
 def repeater_settings_get(public_key):
@@ -6739,29 +6715,11 @@ def repeater_settings_get(public_key):
         if not fields:
             return jsonify({'success': False, 'error': 'No fields requested'}), 400
 
-    values = {}
-    errors = {}
-    unsupported = {}
-    abort_error = None
     try:
-        for field in fields:
-            if abort_error:
-                errors[field] = abort_error
-                continue
-            result = dm.repeater_cmd_wait(pk, f'get {field}',
-                                          timeout=_SETTINGS_FIELD_TIMEOUT)
-            if not result.get('success'):
-                errors[field] = result.get('error') or 'Request failed'
-                if _settings_batch_fatal(result):
-                    abort_error = errors[field]
-                continue
-            reply = (result.get('reply') or '').strip()
-            if reply.startswith('>'):
-                values[field] = reply[1:].strip()
-            elif _reply_is_unsupported(reply):
-                unsupported[field] = reply
-            else:
-                errors[field] = f'Unexpected reply: {reply}' if reply else 'Empty reply'
+        result = dm.repeater_settings_read(pk, fields)
+        if not result.get('success'):
+            raise RuntimeError(result.get('error'))
+        values, errors, unsupported = result['values'], result['errors'], result['unsupported']
         return jsonify({'success': True, 'section': section,
                         'values': values, 'errors': errors,
                         'unsupported': unsupported}), 200
@@ -6804,37 +6762,11 @@ def repeater_settings_post(public_key):
         return jsonify({'success': False,
                         'error': f"Unknown fields: {', '.join(unknown)}"}), 400
 
-    results = {}
-    abort_error = None
     try:
-        for field, raw in values.items():
-            if abort_error:
-                results[field] = {'status': 'failed', 'error': abort_error}
-                continue
-            value = str('' if raw is None else raw)
-            value = value.replace('\r', ' ').replace('\n', ' ').strip()
-            if not value and field != 'owner.info':
-                results[field] = {'status': 'failed', 'error': 'Empty value not allowed'}
-                continue
-            cmd = f'password {value}' if field == 'password' else f'set {field} {value}'
-            result = dm.repeater_cmd_wait(pk, cmd, timeout=_SETTINGS_FIELD_TIMEOUT)
-            if not result.get('success'):
-                results[field] = {'status': 'failed',
-                                  'error': result.get('error') or 'Request failed'}
-                if _settings_batch_fatal(result):
-                    abort_error = results[field]['error']
-                continue
-            reply = (result.get('reply') or '').strip()
-            low = reply.lower()
-            if _reply_is_unsupported(reply):
-                results[field] = {'status': 'unsupported', 'reply': reply}
-            elif 'reboot' in low:
-                results[field] = {'status': 'reboot_required', 'reply': reply}
-            elif low.startswith('ok') or low.startswith('password now'):
-                results[field] = {'status': 'ok', 'reply': reply}
-            else:
-                results[field] = {'status': 'failed', 'reply': reply,
-                                  'error': reply or 'Empty reply'}
+        result = dm.repeater_settings_apply(pk, values)
+        if not result.get('success'):
+            raise RuntimeError(result.get('error'))
+        results = result['results']
         return jsonify({'success': True, 'results': results}), 200
     except Exception as e:
         logger.error(f"Error applying repeater settings: {e}")
@@ -6864,109 +6796,17 @@ def repeater_regions_get(public_key):
     if auth_error:
         return auth_error
     try:
-        tree = dm.repeater_cmd_wait(pk, 'region', timeout=_SETTINGS_FIELD_TIMEOUT)
-        if not tree.get('success'):
+        result = dm.repeater_regions_read(pk)
+        if result.get('refused'):
+            return jsonify({'success': False, 'error': result['error']}), 502
+        if not result.get('success'):
             return jsonify({'success': False,
-                            'error': tree.get('error', 'Could not read regions')}), \
-                _repeater_result_status(tree)
-        raw = tree.get('reply') or ''
-        if raw.strip().lower().startswith('err'):
-            return jsonify({'success': False, 'error': raw.strip()}), 502
-
-        payload = {
-            'success': True,
-            'entries': _parse_region_tree(raw),
-            'truncated': _region_tree_truncated(raw),
-            'raw': raw,
-        }
-
-        # The default scope is a separate command, and a failure there is not
-        # fatal to the read: it is reported alongside the tree, not over it.
-        default = dm.repeater_cmd_wait(pk, 'region default',
-                                       timeout=_SETTINGS_FIELD_TIMEOUT)
-        if default.get('success'):
-            reply = (default.get('reply') or '').strip()
-            marker = 'default scope is'   # ` default scope is <name>` / `<null>`
-            if marker in reply:
-                name = reply.split(marker, 1)[1].strip()
-                payload['default_scope'] = None if name in ('<null>', '') else name.lstrip('#')
-            else:
-                payload['default_error'] = reply or 'Empty reply'
-        else:
-            payload['default_error'] = default.get('error') or 'Request failed'
-        return jsonify(payload), 200
+                            'error': result.get('error', 'Could not read regions')}), \
+                _repeater_result_status(result)
+        return jsonify(result), 200
     except Exception as e:
         logger.error(f"Error reading repeater regions: {e}")
         return jsonify({'success': False, 'error': str(e)}), 500
-
-
-def _repeater_region_move(dm, pk, name, parent):
-    """Re-parent a region, reading the tree first to do it safely.
-
-    `region put <name> <parent>` on a name that already exists re-parents it
-    (RegionMap::putRegion), which is the only way to move a region without
-    deleting and recreating it. Two firmware behaviours make a blind `put`
-    unsafe, and both are settled by the one tree read this does up front:
-
-    1. **Cycles are not checked.** The firmware refuses only to make a region
-       its own parent (`region->id == parent_id`); moving a region into one of
-       its own descendants is accepted and detaches that whole branch from the
-       root. `printChildRegions()` recurses down from the wildcard, so the
-       branch vanishes from the `region` listing while still occupying table
-       slots and still matching packets (`findMatch()` scans the flat array).
-       It is invisible in the UI and therefore unrecoverable from it, so the
-       descendant set is computed here and the move refused.
-    2. **`put` resets the flags.** The CLI branch sets `region->flags = 0`
-       after every put, so moving a flood-denied region silently re-allows
-       flood. The reply says `OK - (flood allowed)` without mentioning that it
-       changed anything. The pre-move flag is captured from the same read and
-       re-applied with `denyf` afterwards, so a move moves and nothing else.
-
-    Returns the same shape as the other region actions, plus `flood_restored`
-    when the deny had to be re-applied.
-    """
-    tree = dm.repeater_cmd_wait(pk, 'region', timeout=_SETTINGS_FIELD_TIMEOUT)
-    if not tree.get('success'):
-        return None, tree
-
-    entries = _parse_region_tree(tree.get('reply') or '')
-    by_name = {e['name']: e for e in entries}
-    if name not in by_name:
-        return {'error': f'Unknown region: {name}'}, None
-    if parent and parent not in by_name:
-        return {'error': f'Unknown parent: {parent}'}, None
-    if parent == name:
-        return {'error': 'A region cannot be moved into itself'}, None
-    if parent and parent in _region_descendants(entries, name):
-        return {'error': f'{name} cannot be moved into {parent}, '
-                         f'which is already nested under it'}, None
-
-    was_denied = not by_name[name]['flood_allowed']
-    cmd = f'region put {name} {parent}' if parent else f'region put {name}'
-    result = dm.repeater_cmd_wait(pk, cmd, timeout=_SETTINGS_FIELD_TIMEOUT)
-    if not result.get('success'):
-        return None, result
-
-    reply = (result.get('reply') or '').strip()
-    ok = not (reply.lower().startswith('err') or not reply)
-    payload = {'success': True, 'ok': ok, 'action': 'move', 'command': cmd,
-               'reply': reply, 'error': None if ok else (reply or 'Empty reply'),
-               'dirty': ok, 'elapsed_ms': result.get('elapsed_ms')}
-    if not (ok and was_denied):
-        return payload, None
-
-    # Put cleared the deny flag; put it back so the move changed only the
-    # position. A failure here is reported rather than swallowed — the region
-    # has moved but is now forwarding flood traffic it was set to drop.
-    restore = dm.repeater_cmd_wait(pk, f'region denyf {name}',
-                                   timeout=_SETTINGS_FIELD_TIMEOUT)
-    restore_reply = (restore.get('reply') or '').strip()
-    if restore.get('success') and restore_reply.lower().startswith('ok'):
-        payload['flood_restored'] = True
-    else:
-        payload['flood_restore_failed'] = True
-        payload['flood_restore_error'] = restore_reply or restore.get('error') or 'Request failed'
-    return payload, None
 
 
 @api_bp.route('/repeaters/<public_key>/regions', methods=['POST'])
@@ -7014,15 +6854,14 @@ def repeater_regions_post(public_key):
         else:
             parent = ''   # '*' and '' both mean the wildcard root
         try:
-            payload, failure = _repeater_region_move(dm, pk, name, parent)
-            if failure is not None:
+            result = dm.repeater_region_move(pk, name, parent)
+            if result.get('invalid'):
+                return jsonify({'success': False, 'error': result['error']}), 400
+            if not result.get('success'):
                 return jsonify({'success': False,
-                                'error': failure.get('error', 'Region move failed')}), \
-                    _repeater_result_status(failure)
-            # A validation refusal comes back without a 'success' key.
-            if 'success' not in payload:
-                return jsonify({'success': False, 'error': payload['error']}), 400
-            return jsonify(payload), 200
+                                'error': result.get('error', 'Region move failed')}), \
+                    _repeater_result_status(result)
+            return jsonify(result), 200
         except Exception as e:
             logger.error(f"Error moving repeater region: {e}")
             return jsonify({'success': False, 'error': str(e)}), 500
@@ -7031,7 +6870,7 @@ def repeater_regions_post(public_key):
     if error:
         return jsonify({'success': False, 'error': error}), 400
     try:
-        result = dm.repeater_cmd_wait(pk, cmd, timeout=_SETTINGS_FIELD_TIMEOUT)
+        result = dm.repeater_cmd_wait(pk, cmd, timeout=30.0)
         if not result.get('success'):
             return jsonify({'success': False,
                             'error': result.get('error', 'Region command failed')}), \

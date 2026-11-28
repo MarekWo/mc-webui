@@ -141,3 +141,97 @@ class TestRefusals:
             t.join(5)
         assert rpt.commands.called('send_cmd') == []
         assert rpt.ops[-1][1]['error_type'] == 'RepeaterBusy'
+
+
+def cli_replies(rpt, answers):
+    """send_cmd answers each CLI text from ``answers`` (missing: no reply)."""
+    sent = []
+
+    def send(call):
+        cmd = call.args[1]
+        sent.append(cmd)
+        if cmd in answers:
+            rpt.dm.repeaters.offer_cli_reply(RPT[:12], answers[cmd])
+        return ok()
+    rpt.commands.default('send_cmd', send)
+    return sent
+
+
+class TestSettingsBatches:
+    def test_read_classifies_each_field(self, rpt):
+        cli_replies(rpt, {'get name': '> Rpt', 'get guest.password': '??: guest.password'})
+        result = rpt.dm.repeater_settings_read('Rpt', ('name', 'guest.password'))
+        assert result == {'success': True, 'values': {'name': 'Rpt'},
+                          'errors': {}, 'unsupported': {'guest.password': '??: guest.password'}}
+
+    def test_a_busy_lock_fails_every_remaining_field(self, rpt, monkeypatch):
+        from app.services.repeaters import RepeaterBusy
+        calls = []
+
+        def busy(*a, **k):
+            calls.append(a)
+            raise RepeaterBusy()
+        monkeypatch.setattr(rpt.dm.repeaters, 'cli', busy)
+        result = rpt.dm.repeater_settings_read('Rpt', ('name', 'tx', 'lat'))
+        assert len(calls) == 1
+        assert set(result['errors']) == {'name', 'tx', 'lat'}
+        assert set(result['errors'].values()) == {'Another repeater operation is in progress'}
+
+    def test_apply(self, rpt):
+        sent = cli_replies(rpt, {'set tx 20': 'OK', 'password s3': 'password now: s3',
+                                 'set cad 1': 'OK - reboot to apply', 'set owner.info a b': 'OK'})
+        result = rpt.dm.repeater_settings_apply(
+            'Rpt', {'tx': '20', 'password': 's3', 'cad': '1', 'name': '  ', 'owner.info': 'a\nb'})
+        r = result['results']
+        assert r['tx']['status'] == 'ok' and r['password']['status'] == 'ok'
+        assert r['cad']['status'] == 'reboot_required'
+        assert r['name'] == {'status': 'failed', 'error': 'Empty value not allowed'}
+        assert 'set owner.info a b' in sent
+
+    def test_progress_carries_no_values(self, rpt):
+        events = []
+        cli_replies(rpt, {'get guest.password': '> hunter2'})
+        rpt.dm.repeaters.read_settings('Rpt', ('guest.password',),
+                                       progress=lambda **i: events.append(i))
+        assert events == [{'field': 'guest.password', 'status': 'value'}]
+
+
+TREE = '*^ F\n pl F\n  kra\n de F'
+
+
+class TestRegions:
+    def test_read_tree_and_default(self, rpt):
+        cli_replies(rpt, {'region': TREE, 'region default': ' default scope is #pl'})
+        result = rpt.dm.repeater_regions_read('Rpt')
+        assert result['success'] and result['default_scope'] == 'pl'
+        assert [e['name'] for e in result['entries']][:2] == ['*', 'pl']
+
+    def test_err_tree_is_refused(self, rpt):
+        cli_replies(rpt, {'region': 'Err - busy'})
+        assert rpt.dm.repeater_regions_read('Rpt') == {
+            'success': False, 'error': 'Err - busy', 'refused': True}
+
+    def test_null_default(self, rpt):
+        cli_replies(rpt, {'region': TREE, 'region default': ' default scope is <null>'})
+        assert rpt.dm.repeater_regions_read('Rpt')['default_scope'] is None
+
+    def test_move_into_a_descendant_is_refused_before_any_put(self, rpt):
+        sent = cli_replies(rpt, {'region': TREE})
+        result = rpt.dm.repeater_region_move('Rpt', 'pl', 'kra')
+        assert result == {'success': False, 'invalid': True,
+                          'error': 'pl cannot be moved into kra, which is already nested under it'}
+        assert sent == ['region']
+
+    def test_moving_a_denied_region_restores_the_deny(self, rpt):
+        sent = cli_replies(rpt, {'region': TREE, 'region put kra de': 'OK - (flood allowed)',
+                                 'region denyf kra': 'OK'})
+        result = rpt.dm.repeater_region_move('Rpt', 'kra', 'de')
+        assert result['ok'] and result['flood_restored'] is True
+        assert sent == ['region', 'region put kra de', 'region denyf kra']
+
+    def test_failed_restore_is_reported(self, rpt):
+        cli_replies(rpt, {'region': TREE, 'region put kra de': 'OK',
+                          'region denyf kra': 'Err - nope'})
+        result = rpt.dm.repeater_region_move('Rpt', 'kra', 'de')
+        assert result['flood_restore_failed'] is True
+        assert result['flood_restore_error'] == 'Err - nope'
