@@ -2,17 +2,13 @@
 REST API endpoints for mc-webui
 """
 
-import hashlib
-import hmac as hmac_mod
 import logging
 import json
 import re
 import base64
-import struct
 import threading
 import time
 import requests
-from Crypto.Cipher import AES
 from datetime import datetime
 from io import BytesIO
 from pathlib import Path
@@ -26,7 +22,12 @@ from app.domain.regions import (
     match_region_by_transport_code,
 )
 from app.config import config, runtime_config
-from app.device_manager import decode_path_len, transport_codes_from_raw_packet
+from app.domain.packets import (
+    compute_packet_hash,
+    compute_pkt_payload,
+    decode_path_len,
+    transport_codes_from_raw_packet,
+)
 from app.archiver import manager as archive_manager
 from app.contacts_cache import get_all_names, get_all_contacts
 from app.geo import sanitize_latlon, scrub_geo
@@ -126,46 +127,7 @@ _contacts_detailed_cache_timestamp = 0
 CONTACTS_DETAILED_CACHE_TTL = 60  # seconds
 
 
-GRP_TXT_TYPE_BYTE = 0x05
 ANALYZER_PLACEHOLDER = '{packetHash}'
-
-
-def compute_packet_hash(pkt_payload):
-    """Compute MeshCore Analyzer packet hash (16 uppercase hex chars) from a hex-encoded pkt_payload."""
-    try:
-        raw = bytes([GRP_TXT_TYPE_BYTE]) + bytes.fromhex(pkt_payload)
-        return hashlib.sha256(raw).hexdigest()[:16].upper()
-    except (ValueError, TypeError):
-        return None
-
-
-def compute_pkt_payload(channel_secret_hex, sender_timestamp, txt_type, text, attempt=0):
-    """Compute pkt_payload from message data + channel secret.
-
-    Reconstructs the encrypted GRP_TXT payload:
-      channel_hash(1) + HMAC-MAC(2) + AES-128-ECB(plaintext)
-    where plaintext = timestamp(4 LE) + flags(1) + text(UTF-8) [+ null + zero-pad].
-    Firmware omits null+padding when header+text exactly fills an AES block boundary.
-    """
-    secret = bytes.fromhex(channel_secret_hex)
-    flags = ((txt_type & 0x3F) << 2) | (attempt & 0x03)
-    core = struct.pack('<I', sender_timestamp) + bytes([flags]) + text.encode('utf-8')
-    if len(core) % 16 == 0:
-        # Text exactly fills block boundary — firmware sends as-is, no null/padding
-        plaintext = core
-    else:
-        plaintext = core + b'\x00'
-        # Pad to AES block boundary (16 bytes)
-        pad_len = (16 - len(plaintext) % 16) % 16
-        plaintext += b'\x00' * pad_len
-    # AES-128-ECB encrypt
-    cipher = AES.new(secret[:16], AES.MODE_ECB)
-    ciphertext = cipher.encrypt(plaintext)
-    # HMAC-SHA256 truncated to 2 bytes
-    mac = hmac_mod.new(secret, ciphertext, hashlib.sha256).digest()[:2]
-    # Channel hash: first byte of SHA256(secret)
-    chan_hash = hashlib.sha256(secret).digest()[0:1]
-    return (chan_hash + mac + ciphertext).hex()
 
 
 def get_channels_cached(force_refresh=False):

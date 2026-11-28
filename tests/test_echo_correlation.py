@@ -21,8 +21,8 @@ from app.device_manager import (  # noqa: E402
     _build_grp_txt_raw_packet,
     _compute_pkt_payload,
     _payload_from_raw_packet,
-    transport_codes_from_raw_packet,
 )
+from app.domain.packets import transport_codes_from_raw_packet  # noqa: E402
 from app.domain.regions import PAYLOAD_TYPE_GRP_TXT, calc_transport_code  # noqa: E402
 
 SECRET = '5c' * 32
