@@ -205,8 +205,14 @@ class Database:
         # every other contact. A bogus type is only logged - it already
         # renders as UNKNOWN and is filtered out of the maps, and keeping the
         # raw value preserves the evidence that the advert was corrupted.
-        contact_type = kwargs.get('type', 0)
-        if not is_valid_contact_type(contact_type):
+        #
+        # type and flags are kept as stored when the caller does not know
+        # them (omitted or None): a DM or an advert carries neither, and
+        # overwriting with 0 turned repeaters into plain contacts and cleared
+        # favourite/telemetry flags. A new row gets the schema default (0).
+        contact_type = kwargs.get('type')
+        flags = kwargs.get('flags')
+        if contact_type is not None and not is_valid_contact_type(contact_type):
             logger.warning(
                 f"Corrupted advert type for {name or public_key[:12]} "
                 f"({public_key[:8]}...): type={contact_type!r}"
@@ -220,7 +226,7 @@ class Database:
             'public_key': public_key,
             'name': name,
             'type': contact_type,
-            'flags': kwargs.get('flags', 0),
+            'flags': flags,
             'out_path': kwargs.get('out_path', ''),
             'out_path_len': kwargs.get('out_path_len', 0),
             'last_advert': kwargs.get('last_advert'),
@@ -234,12 +240,13 @@ class Database:
             conn.execute(
                 """INSERT INTO contacts (public_key, name, type, flags, out_path, out_path_len,
                        last_advert, adv_lat, adv_lon, source, is_protected)
-                   VALUES (:public_key, :name, :type, :flags, :out_path, :out_path_len,
+                   VALUES (:public_key, :name, COALESCE(:type, 0), COALESCE(:flags, 0),
+                       :out_path, :out_path_len,
                        :last_advert, :adv_lat, :adv_lon, :source, :is_protected)
                    ON CONFLICT(public_key) DO UPDATE SET
                        name = CASE WHEN excluded.name != '' THEN excluded.name ELSE contacts.name END,
-                       type = excluded.type,
-                       flags = excluded.flags,
+                       type = CASE WHEN :type IS NULL THEN contacts.type ELSE excluded.type END,
+                       flags = CASE WHEN :flags IS NULL THEN contacts.flags ELSE excluded.flags END,
                        out_path = CASE WHEN excluded.out_path != '' THEN excluded.out_path ELSE contacts.out_path END,
                        out_path_len = CASE WHEN excluded.out_path_len > 0 THEN excluded.out_path_len ELSE contacts.out_path_len END,
                        last_advert = COALESCE(excluded.last_advert, contacts.last_advert),
