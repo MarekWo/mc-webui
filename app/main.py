@@ -337,7 +337,7 @@ def create_app(testing=False, database=None, manager=None):
         db = database
     else:
         db_path = _resolve_db_path()
-        db = Database(db_path)
+        db = Database(db_path, backup_dir=Path(config.MC_CONFIG_DIR) / 'backups')
     app.db = db
 
     # One-time seed: add Letsmesh Analyzer row so it behaves like any other entry.

@@ -13,6 +13,7 @@ from datetime import datetime, timedelta
 from typing import Optional, List, Dict, Any
 
 from app.geo import is_valid_contact_type, sanitize_contact_latlon
+from app.storage.backup import is_pre_migrate_backup
 from app.storage.connection import ConnectionProvider, open_connection
 from app.storage.migrations.runner import discover, migrate
 
@@ -30,16 +31,19 @@ def _normalize_path_hex(path_hex: str) -> str:
 class Database:
     """SQLite database with WAL mode for mc-webui v2."""
 
-    def __init__(self, db_path: Path):
+    def __init__(self, db_path: Path, backup_dir: Optional[Path] = None):
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        # Where a backup goes before a schema upgrade (create_app passes the
+        # same MC_CONFIG_DIR/backups as the nightly backups).
+        self.backup_dir = Path(backup_dir) if backup_dir else self.db_path.parent / 'backups'
         # Follows self.db_path, which main.py re-points at device connect.
         self._provider = ConnectionProvider(lambda: self.db_path)
         self._init_db()
 
     def _init_db(self):
         """Create or upgrade the schema (app/storage/migrations/radio) and enable WAL."""
-        result = migrate(self.db_path, RADIO_MIGRATIONS)
+        result = migrate(self.db_path, RADIO_MIGRATIONS, backup_dir=self.backup_dir)
         self.schema_version = result.to_version
         logger.info(f"Database initialized: {self.db_path}")
 
@@ -1766,6 +1770,8 @@ class Database:
         cutoff = datetime.now() - timedelta(days=retention_days)
         removed = 0
         for f in backup_dir.glob("*.db"):
+            if is_pre_migrate_backup(f):
+                continue    # kept by count, not age (app/storage/backup.py)
             if datetime.fromtimestamp(f.stat().st_mtime) < cutoff:
                 f.unlink()
                 removed += 1

@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, List, Optional
 
+from app.storage.backup import InsufficientSpace, pre_migrate_backup
 from app.storage.connection import open_connection
 
 logger = logging.getLogger(__name__)
@@ -96,8 +97,12 @@ def user_version(path) -> int:
         conn.close()
 
 
-def migrate(path, migrations: List[Migration]) -> MigrationResult:
-    """Bring the database at ``path`` to the newest of ``migrations``."""
+def migrate(path, migrations: List[Migration], backup_dir=None) -> MigrationResult:
+    """Bring the database at ``path`` to the newest of ``migrations``.
+
+    With ``backup_dir``, a file that has tables and a pending migration is
+    backed up first (app/storage/backup.py); no backup, no upgrade.
+    """
     latest = migrations[-1].version if migrations else 0
     conn = open_connection(path, isolation_level=None)
     conn.row_factory = sqlite3.Row
@@ -109,6 +114,16 @@ def migrate(path, migrations: List[Migration]) -> MigrationResult:
             raise SchemaTooNewError(
                 f'{path}: schema version {start}, this build knows up to {latest}. '
                 f'Install a newer mc-webui or restore a backup made before the upgrade.')
+
+        backup = None
+        pending = [m.version for m in migrations if m.version > start]
+        has_tables = conn.execute(
+            "SELECT count(*) FROM sqlite_master WHERE type = 'table'").fetchone()[0] > 0
+        if pending and has_tables and backup_dir is not None:
+            try:
+                backup = pre_migrate_backup(Path(path), Path(backup_dir), pending[-1])
+            except (InsufficientSpace, OSError, sqlite3.Error) as e:
+                raise MigrationError(f'{e} - the database was not upgraded') from e
 
         version, applied = start, []
         for mig in migrations:
@@ -123,12 +138,13 @@ def migrate(path, migrations: List[Migration]) -> MigrationResult:
             except Exception as e:
                 conn.execute('ROLLBACK')
                 logger.critical(f'Migration {mig.version:04d} ({mig.name}) failed on {path}: {e!r}; '
-                                f'the file stays at schema version {version}')
+                                f'the file stays at schema version {version}'
+                                + (f'; backup taken before the upgrade: {backup}' if backup else ''))
                 raise MigrationError(f'migration {mig.version:04d} {mig.name} failed: {e}') from e
             if mig.version > version:
                 applied.append(mig.version)
                 logger.info(f'Migration {mig.version:04d} ({mig.name}) applied to {Path(path).name}')
             version = new_version
-        return MigrationResult(start, version, applied)
+        return MigrationResult(start, version, applied, backup)
     finally:
         conn.close()

@@ -516,14 +516,22 @@ class TestMigrationMechanism:
             assert conn.execute("PRAGMA user_version").fetchone()[0] == 1
         assert db.schema_version == 1
 
-    # no backup-before-migrate: the upgrade leaves nothing but the db and its WAL files
-    @pytest.mark.pinned_bug('audit-10.6-no-backup-before-migrate')
-    def test_no_backup_made_before_upgrade(self, tmp_path, label):
+    # Was pinned_bug audit-10.6-no-backup-before-migrate: the first open by a
+    # versioned build backs the old file up first (R4, app/storage/backup.py)
+    def test_backup_made_before_upgrade(self, tmp_path, label):
         path = build_old_file(tmp_path / 'mc_9cebbd27.db', label)
+        before = query(path, "SELECT count(*) AS n FROM contacts")[0]['n']
         Database(path)
         leftovers = {p.name for p in tmp_path.iterdir()} - {
             'mc_9cebbd27.db', 'mc_9cebbd27.db-wal', 'mc_9cebbd27.db-shm'}
-        assert leftovers == set()
+        assert leftovers == {'backups'}
+        [backup] = list((tmp_path / 'backups').iterdir())
+        assert backup.name.startswith('mc_9cebbd27.') and backup.name.endswith('.pre-v0001.db')
+        with contextlib.closing(sqlite3.connect(backup)) as conn:
+            assert conn.execute("PRAGMA user_version").fetchone()[0] == 0
+            assert conn.execute("SELECT count(*) FROM contacts").fetchone()[0] == before
+        Database(path)                     # already at v1: no second backup
+        assert len(list((tmp_path / 'backups').iterdir())) == 1
 
     # schema.sql alone does not describe the real schema: these columns exist only as ALTERs
     @pytest.mark.pinned_bug('audit-8-columns-only-in-code')

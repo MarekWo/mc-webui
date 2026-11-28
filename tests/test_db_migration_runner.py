@@ -116,3 +116,74 @@ def test_discover_rejects_a_gap(monkeypatch):
 def test_discover_sorts(monkeypatch):
     _package(monkeypatch, 2, 1)
     assert [m.version for m in discover('fake')] == [1, 2]
+
+
+# ----------------------------------------------------------------------------
+# Backup before a pending migration (app/storage/backup.py)
+# ----------------------------------------------------------------------------
+
+from app.storage import backup as backup_mod  # noqa: E402
+
+
+def _v1_file(path):
+    migrate(path, [_mig(1, lambda c: c.execute('CREATE TABLE IF NOT EXISTS t (a)'))])
+    return path
+
+
+def test_fresh_file_gets_no_backup(tmp_path):
+    result = migrate(tmp_path / 'x.db', [_mig(1, lambda c: c.execute('CREATE TABLE t (a)'))],
+                     backup_dir=tmp_path / 'b')
+    assert result.backup is None and not (tmp_path / 'b').exists()
+
+
+def test_backup_includes_rows_still_in_the_wal(tmp_path):
+    path = _v1_file(tmp_path / 'x.db')
+    writer = sqlite3.connect(path)
+    writer.execute('PRAGMA wal_autocheckpoint = 0')
+    writer.execute('INSERT INTO t VALUES (42)')
+    writer.commit()                              # in the WAL, not checkpointed
+    result = migrate(path, [_mig(1, lambda c: None), _mig(2, lambda c: None)],
+                     backup_dir=tmp_path / 'b')
+    writer.close()
+    with contextlib.closing(sqlite3.connect(result.backup)) as conn:
+        assert conn.execute('SELECT a FROM t').fetchall() == [(42,)]
+        assert conn.execute('PRAGMA user_version').fetchone()[0] == 1
+
+
+def test_not_enough_space_refuses_the_upgrade(tmp_path, monkeypatch):
+    path = _v1_file(tmp_path / 'x.db')
+    monkeypatch.setattr(backup_mod.shutil, 'disk_usage',
+                        lambda p: types.SimpleNamespace(free=0, total=1, used=1))
+    with pytest.raises(MigrationError, match='Not enough free space'):
+        migrate(path, [_mig(1, lambda c: None), _mig(2, lambda c: None)],
+                backup_dir=tmp_path / 'b')
+    assert user_version(path) == 1
+
+
+def test_keeps_the_newest_three_pre_migrate_backups(tmp_path):
+    bdir = tmp_path / 'b'
+    bdir.mkdir()
+    for stamp in ('2026-01-01_000000', '2026-01-02_000000', '2026-01-03_000000'):
+        (bdir / f'x.{stamp}.pre-v0001.db').write_bytes(b'')
+    (bdir / 'other.2026-01-01_000000.pre-v0001.db').write_bytes(b'')
+    (bdir / 'x.2026-01-01.db').write_bytes(b'')          # a nightly backup
+    path = _v1_file(tmp_path / 'x.db')
+    new = backup_mod.pre_migrate_backup(path, bdir, 2)
+    names = sorted(p.name for p in bdir.iterdir())
+    assert new.name in names
+    assert 'x.2026-01-01_000000.pre-v0001.db' not in names
+    assert 'other.2026-01-01_000000.pre-v0001.db' in names
+    assert 'x.2026-01-01.db' in names
+
+
+def test_nightly_cleanup_leaves_pre_migrate_backups(tmp_path):
+    import os
+    db = Database(tmp_path / 'x.db')
+    bdir = tmp_path / 'b'
+    bdir.mkdir()
+    old = [bdir / 'x.2020-01-01.db', bdir / 'x.2020-01-01_000000.pre-v0001.db']
+    for p in old:
+        p.write_bytes(b'')
+        os.utime(p, (0, 0))
+    assert db.cleanup_old_backups(bdir, 7) == 1
+    assert [p.exists() for p in old] == [False, True]
