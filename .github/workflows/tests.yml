@@ -1,0 +1,50 @@
+name: Tests
+
+on:
+  push:
+    branches: [dev, v3]
+  pull_request:
+    branches: [dev, v3, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'   # the image's Python (Dockerfile: python:3.11-slim)
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+
+      - name: Run pytest
+        run: python -m pytest
+
+  pip-audit:
+    runs-on: ubuntu-latest
+    # Reports known CVEs in the app's pinned dependencies. Advisory for now:
+    # several pins are old (audit.md T2/T14), so a red result here does not
+    # block the test job. Make it blocking once the pins are refreshed.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install pip-audit
+        run: pip install pip-audit==2.9.0
+
+      - name: Audit requirements.txt
+        run: pip-audit -r requirements.txt
