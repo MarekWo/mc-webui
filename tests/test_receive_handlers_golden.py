@@ -61,7 +61,7 @@ def no_swallowed_errors(caplog):
     caplog.set_level(logging.DEBUG, logger='app.device_manager')
     yield caplog
     swallowed = [r.getMessage() for r in caplog.get_records('call')
-                 if r.name == 'app.device_manager' and r.levelno >= logging.ERROR
+                 if (r.name == 'app.device_manager' or r.name.startswith('app.services')) and r.levelno >= logging.ERROR
                  and r.getMessage().startswith('Error handling')]
     assert not swallowed, f"handler crashed and swallowed it: {swallowed}"
 
