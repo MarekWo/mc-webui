@@ -92,6 +92,7 @@ def clean_globals(monkeypatch):
     monkeypatch.setattr(RuntimeConfig, '_device_name_source', 'config')
     monkeypatch.setattr(main, 'db', None)
     monkeypatch.setattr(main, 'device_manager', None)
+    monkeypatch.setattr(main, 'server_db', None)
     monkeypatch.setattr(archiver, '_app', None)
     _reset_route_state()
     root_handlers = list(logging.getLogger().handlers)

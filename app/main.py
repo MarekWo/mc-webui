@@ -21,6 +21,7 @@ from app.config import config, runtime_config
 from app import demo_guard
 from app.redact import redact_command, install_library_log_filter
 from app.database import Database
+from app.storage.server_db import ServerDatabase
 from app.device_manager import (
     CONTACT_FLAG_BITS, CONTACT_FLAG_REMOTE_CLI, DeviceManager, describe_contact_flags,
     parse_meshcore_uri,
@@ -70,6 +71,7 @@ socketio = SocketIO()
 # Global references (set in create_app)
 db = None
 device_manager = None
+server_db = None      # app.storage.server_db.ServerDatabase (R5)
 
 
 def _pubkey_db_name(public_key: str) -> str:
@@ -249,7 +251,7 @@ def _cleanup_legacy_jsonl(data_dir: Path):
                 logger.warning(f"Could not remove {f.name}: {e}")
 
 
-def create_app(testing=False, database=None, manager=None):
+def create_app(testing=False, database=None, manager=None, server_database=None):
     """Create and configure Flask application.
 
     testing=True builds the same app (blueprints, Socket.IO handlers, context
@@ -259,9 +261,11 @@ def create_app(testing=False, database=None, manager=None):
     thread, no background scheduler. `database` (a Database) and `manager`
     (a DeviceManager or a stand-in) are injected; without `manager` a real,
     never-started DeviceManager is built, i.e. "device not connected".
+    `server_database` (a ServerDatabase) is injected too; in test mode without
+    it, one is built next to the injected database, never in the data dir.
     The production path (testing=False, nothing injected) is unchanged.
     """
-    global db, device_manager
+    global db, device_manager, server_db
 
     if testing and database is None:
         raise ValueError("create_app(testing=True) needs an injected database")
@@ -339,6 +343,15 @@ def create_app(testing=False, database=None, manager=None):
         db_path = _resolve_db_path()
         db = Database(db_path, backup_dir=Path(config.MC_CONFIG_DIR) / 'backups')
     app.db = db
+
+    # Server-level state that outlives a radio swap (R5). Never re-pointed.
+    if server_database is not None:
+        server_db = server_database
+    elif testing:
+        server_db = ServerDatabase(Path(db.db_path).parent / 'server' / 'mc-server.db')
+    else:
+        server_db = ServerDatabase(config.server_db_path)
+    app.server_db = server_db
 
     # One-time seed: add Letsmesh Analyzer row so it behaves like any other entry.
     db.seed_default_analyzers()

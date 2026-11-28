@@ -197,3 +197,34 @@ def test_frozen_version_file_wins_over_git(monkeypatch, frozen_release):
     assert info['DOCKER_TAG'] == '2026.11.28-abc1234'
     assert info['GIT_BRANCH'] == 'main'
     assert info['RELEASE_VERSION'] == (frozen_release or version.get_release_version())
+
+
+# ================================================================
+# Server-level database (R5)
+# ================================================================
+
+class TestServerDatabaseWiring:
+    def test_test_mode_builds_it_next_to_the_injected_database(self, app, db):
+        assert app.server_db.path == db.db_path.parent / 'server' / 'mc-server.db'
+        assert main.server_db is app.server_db
+
+    def test_an_injected_one_is_used(self, db, config_dir, clean_globals, tmp_path):
+        from app.storage.server_db import ServerDatabase
+        sdb = ServerDatabase(tmp_path / 'elsewhere' / 's.db')
+        app = main.create_app(testing=True, database=db, server_database=sdb)
+        assert app.server_db is sdb
+
+    def test_production_opens_it_from_the_config(self, tmp_path, config_dir, clean_globals,
+                                                 monkeypatch):
+        for name in ('configure_logging', '_migrate_legacy_settings_files',
+                     '_start_device_name_watch'):
+            monkeypatch.setattr(main, name, lambda *a, **k: None)
+        monkeypatch.setattr(main, '_resolve_db_path', lambda: tmp_path / 'mc-webui.db')
+        monkeypatch.setattr(ObserverManager, 'start_advert_scheduler', lambda self: None)
+        monkeypatch.setattr(DeviceManager, 'start', lambda self: None)
+        monkeypatch.setattr(archiver, 'set_flask_app', lambda a: None)
+        monkeypatch.setattr(archiver, 'schedule_daily_archiving', lambda: None)
+        monkeypatch.setattr(archiver, 'init_retention_schedule', lambda db=None: None)
+        app = main.create_app()
+        assert app.server_db.path == main.config.server_db_path
+        assert app.server_db.path.is_relative_to(config_dir)
