@@ -5,16 +5,17 @@ Synchronous wrapper with WAL mode. Thread-safe via connection-per-call pattern.
 """
 
 import json
-import shutil
 import logging
 import time
 from pathlib import Path
 from datetime import datetime, timedelta
 from typing import Optional, List, Dict, Any
 
-from app.geo import is_valid_contact_type, sanitize_contact_latlon
 from app.storage.backup import is_pre_migrate_backup
 from app.storage.connection import ConnectionProvider, open_connection
+from app.storage.radio_db.contact_paths import ContactPathRepository
+from app.storage.radio_db.contacts import ContactRepository
+from app.storage.radio_db.read_status import ReadStatusRepository
 from app.storage.radio_db.repeaters import RepeaterRepository
 from app.storage.radio_db.observer_brokers import ObserverBrokerRepository
 from app.storage.radio_db.analyzers import AnalyzerRepository
@@ -30,11 +31,6 @@ SCHEMA_FILE = Path(__file__).parent / 'storage' / 'migrations' / 'radio' / '0001
 RADIO_MIGRATIONS = discover('app.storage.migrations.radio')
 
 
-def _normalize_path_hex(path_hex: str) -> str:
-    """Store routing paths in one shape so duplicates compare equal."""
-    return (path_hex or '').strip().lower()
-
-
 class Database:
     """SQLite database with WAL mode for mc-webui v2."""
 
@@ -46,6 +42,9 @@ class Database:
         self.backup_dir = Path(backup_dir) if backup_dir else self.db_path.parent / 'backups'
         # Follows self.db_path, which main.py re-points at device connect.
         self._provider = ConnectionProvider(lambda: self.db_path)
+        self.contact_path_repo = ContactPathRepository(self._provider)
+        self.contact_repo = ContactRepository(self._provider)
+        self.read_status_repo = ReadStatusRepository(self._provider)
         self.repeater_repo = RepeaterRepository(self._provider)
         self.observer_broker_repo = ObserverBrokerRepository(self._provider)
         self.analyzer_repo = AnalyzerRepository(self._provider)
@@ -82,266 +81,70 @@ class Database:
     # Contacts
     # ================================================================
 
-    def upsert_contact(self, public_key: str, name: str = '', **kwargs) -> None:
-        public_key = public_key.lower()
+    def upsert_contact(self, *args, **kwargs):
+        return self.contact_repo.upsert_contact(*args, **kwargs)
 
-        # Adverts are unvalidated mesh input: a corrupted packet can carry a
-        # latitude of 1642 or a type of 210. Coordinates are dropped rather
-        # than stored, because one out-of-range value blows up map bounds for
-        # every other contact. A bogus type is only logged - it already
-        # renders as UNKNOWN and is filtered out of the maps, and keeping the
-        # raw value preserves the evidence that the advert was corrupted.
-        #
-        # type and flags are kept as stored when the caller does not know
-        # them (omitted or None): a DM or an advert carries neither, and
-        # overwriting with 0 turned repeaters into plain contacts and cleared
-        # favourite/telemetry flags. A new row gets the schema default (0).
-        contact_type = kwargs.get('type')
-        flags = kwargs.get('flags')
-        if contact_type is not None and not is_valid_contact_type(contact_type):
-            logger.warning(
-                f"Corrupted advert type for {name or public_key[:12]} "
-                f"({public_key[:8]}...): type={contact_type!r}"
-            )
-        adv_lat, adv_lon = sanitize_contact_latlon(
-            kwargs.get('adv_lat'), kwargs.get('adv_lon'),
-            label=f"{name or public_key[:12]} ({public_key[:8]}...)"
-        )
+    def get_contacts(self, *args, **kwargs):
+        return self.contact_repo.get_contacts(*args, **kwargs)
 
-        fields = {
-            'public_key': public_key,
-            'name': name,
-            'type': contact_type,
-            'flags': flags,
-            'out_path': kwargs.get('out_path', ''),
-            'out_path_len': kwargs.get('out_path_len', 0),
-            'last_advert': kwargs.get('last_advert'),
-            'adv_lat': adv_lat,
-            'adv_lon': adv_lon,
-            'source': kwargs.get('source', 'advert'),
-            'is_protected': kwargs.get('is_protected', 0),
-        }
+    def get_contact(self, *args, **kwargs):
+        return self.contact_repo.get_contact(*args, **kwargs)
 
-        with self._connect() as conn:
-            conn.execute(
-                """INSERT INTO contacts (public_key, name, type, flags, out_path, out_path_len,
-                       last_advert, adv_lat, adv_lon, source, is_protected)
-                   VALUES (:public_key, :name, COALESCE(:type, 0), COALESCE(:flags, 0),
-                       :out_path, :out_path_len,
-                       :last_advert, :adv_lat, :adv_lon, :source, :is_protected)
-                   ON CONFLICT(public_key) DO UPDATE SET
-                       name = CASE WHEN excluded.name != '' THEN excluded.name ELSE contacts.name END,
-                       type = CASE WHEN :type IS NULL THEN contacts.type ELSE excluded.type END,
-                       flags = CASE WHEN :flags IS NULL THEN contacts.flags ELSE excluded.flags END,
-                       out_path = CASE WHEN excluded.out_path != '' THEN excluded.out_path ELSE contacts.out_path END,
-                       out_path_len = CASE WHEN excluded.out_path_len > 0 THEN excluded.out_path_len ELSE contacts.out_path_len END,
-                       last_advert = COALESCE(excluded.last_advert, contacts.last_advert),
-                       adv_lat = COALESCE(excluded.adv_lat, contacts.adv_lat),
-                       adv_lon = COALESCE(excluded.adv_lon, contacts.adv_lon),
-                       last_seen = datetime('now'),
-                       source = CASE
-                           WHEN excluded.source = 'device' THEN 'device'
-                           WHEN contacts.source = 'device' THEN contacts.source
-                           ELSE excluded.source
-                       END,
-                       is_protected = CASE WHEN contacts.is_protected = 1 THEN 1 ELSE excluded.is_protected END,
-                       lastmod = datetime('now')""",
-                fields
-            )
+    def get_contact_by_prefix(self, *args, **kwargs):
+        return self.contact_repo.get_contact_by_prefix(*args, **kwargs)
 
-    def get_contacts(self) -> List[Dict]:
-        with self._connect() as conn:
-            rows = conn.execute(
-                "SELECT * FROM contacts ORDER BY last_seen DESC"
-            ).fetchall()
-            return [dict(r) for r in rows]
+    def get_contact_by_name(self, *args, **kwargs):
+        return self.contact_repo.get_contact_by_name(*args, **kwargs)
 
-    def get_contact(self, public_key: str) -> Optional[Dict]:
-        with self._connect() as conn:
-            row = conn.execute(
-                "SELECT * FROM contacts WHERE public_key = ?",
-                (public_key.lower(),)
-            ).fetchone()
-            return dict(row) if row else None
+    def delete_contact(self, *args, **kwargs):
+        return self.contact_repo.delete_contact(*args, **kwargs)
 
-    def get_contact_by_prefix(self, prefix: str) -> Optional[Dict]:
-        """Find a contact by public key prefix (LIKE match)."""
-        with self._connect() as conn:
-            row = conn.execute(
-                "SELECT * FROM contacts WHERE public_key LIKE ? AND length(public_key) = 64 LIMIT 1",
-                (prefix.lower() + '%',)
-            ).fetchone()
-            return dict(row) if row else None
+    def hard_delete_contact(self, *args, **kwargs):
+        return self.contact_repo.hard_delete_contact(*args, **kwargs)
 
-    def get_contact_by_name(self, name: str) -> Optional[Dict]:
-        """Find a contact by exact name match."""
-        with self._connect() as conn:
-            row = conn.execute(
-                "SELECT * FROM contacts WHERE name = ? AND length(public_key) = 64 LIMIT 1",
-                (name,)
-            ).fetchone()
-            return dict(row) if row else None
+    def downgrade_stale_device_contacts(self, *args, **kwargs):
+        return self.contact_repo.downgrade_stale_device_contacts(*args, **kwargs)
 
-    def delete_contact(self, public_key: str) -> bool:
-        """Move contact to cache (source='advert') instead of deleting.
-
-        Contact stays visible in cache and @mentions but not in device list.
-        upsert_contact() overwrites source on re-add (back to 'device').
-        """
-        with self._connect() as conn:
-            cursor = conn.execute(
-                "UPDATE contacts SET source = 'advert', lastmod = datetime('now') WHERE public_key = ?",
-                (public_key.lower(),)
-            )
-            return cursor.rowcount > 0
-
-    def hard_delete_contact(self, public_key: str) -> bool:
-        """Permanently delete a contact from the database.
-
-        Also clears ignored/blocked rows that reference this contact
-        via FK without ON DELETE CASCADE.
-        """
-        pk = public_key.lower()
-        with self._connect() as conn:
-            conn.execute("DELETE FROM ignored_contacts WHERE public_key = ?", (pk,))
-            conn.execute("DELETE FROM blocked_contacts WHERE public_key = ?", (pk,))
-            # The delete below nulls contact_pubkey on this contact's DMs
-            # (ON DELETE SET NULL). Outgoing rows carry nothing else that says
-            # who they were sent to, so leave the key on them for
-            # relink_orphaned_dms() to find if the contact comes back.
-            conn.execute(
-                """UPDATE direct_messages SET raw_json = ?
-                   WHERE contact_pubkey = ? AND raw_json IS NULL""",
-                (json.dumps({'orphaned_from': pk}), pk)
-            )
-            cursor = conn.execute("DELETE FROM contacts WHERE public_key = ?", (pk,))
-            return cursor.rowcount > 0
-
-    def downgrade_stale_device_contacts(self, active_device_keys: set) -> int:
-        """Downgrade contacts marked 'device' that are no longer on the device."""
-        with self._connect() as conn:
-            all_device = conn.execute(
-                "SELECT public_key FROM contacts WHERE source = 'device'"
-            ).fetchall()
-            stale_keys = [r['public_key'] for r in all_device
-                          if r['public_key'] not in active_device_keys]
-            if stale_keys:
-                conn.executemany(
-                    "UPDATE contacts SET source = 'advert', lastmod = datetime('now') WHERE public_key = ?",
-                    [(k,) for k in stale_keys]
-                )
-            return len(stale_keys)
-
-    def set_contact_protected(self, public_key: str, protected: bool) -> bool:
-        with self._connect() as conn:
-            cursor = conn.execute(
-                "UPDATE contacts SET is_protected = ?, lastmod = datetime('now') WHERE public_key = ?",
-                (1 if protected else 0, public_key.lower())
-            )
-            return cursor.rowcount > 0
+    def set_contact_protected(self, *args, **kwargs):
+        return self.contact_repo.set_contact_protected(*args, **kwargs)
 
     # ================================================================
     # Ignored / Blocked Contacts
     # ================================================================
 
-    def set_contact_ignored(self, public_key: str, ignored: bool) -> bool:
-        pk = public_key.lower()
-        with self._connect() as conn:
-            if ignored:
-                conn.execute(
-                    "INSERT OR IGNORE INTO ignored_contacts (public_key) VALUES (?)", (pk,))
-                # Remove from blocked if setting ignored
-                conn.execute(
-                    "DELETE FROM blocked_contacts WHERE public_key = ?", (pk,))
-            else:
-                conn.execute(
-                    "DELETE FROM ignored_contacts WHERE public_key = ?", (pk,))
-            return True
+    def set_contact_ignored(self, *args, **kwargs):
+        return self.contact_repo.set_contact_ignored(*args, **kwargs)
 
-    def set_contact_blocked(self, public_key: str, blocked: bool) -> bool:
-        pk = public_key.lower()
-        with self._connect() as conn:
-            if blocked:
-                conn.execute(
-                    "INSERT OR IGNORE INTO blocked_contacts (public_key) VALUES (?)", (pk,))
-                # Remove from ignored if setting blocked
-                conn.execute(
-                    "DELETE FROM ignored_contacts WHERE public_key = ?", (pk,))
-            else:
-                conn.execute(
-                    "DELETE FROM blocked_contacts WHERE public_key = ?", (pk,))
-            return True
+    def set_contact_blocked(self, *args, **kwargs):
+        return self.contact_repo.set_contact_blocked(*args, **kwargs)
 
-    def is_contact_ignored(self, public_key: str) -> bool:
-        with self._connect() as conn:
-            row = conn.execute(
-                "SELECT 1 FROM ignored_contacts WHERE public_key = ?",
-                (public_key.lower(),)
-            ).fetchone()
-            return row is not None
+    def is_contact_ignored(self, *args, **kwargs):
+        return self.contact_repo.is_contact_ignored(*args, **kwargs)
 
-    def is_contact_blocked(self, public_key: str) -> bool:
-        with self._connect() as conn:
-            row = conn.execute(
-                "SELECT 1 FROM blocked_contacts WHERE public_key = ?",
-                (public_key.lower(),)
-            ).fetchone()
-            return row is not None
+    def is_contact_blocked(self, *args, **kwargs):
+        return self.contact_repo.is_contact_blocked(*args, **kwargs)
 
-    def get_ignored_keys(self) -> set:
-        with self._connect() as conn:
-            rows = conn.execute("SELECT public_key FROM ignored_contacts").fetchall()
-            return {r['public_key'] for r in rows}
+    def get_ignored_keys(self, *args, **kwargs):
+        return self.contact_repo.get_ignored_keys(*args, **kwargs)
 
-    def get_blocked_keys(self) -> set:
-        with self._connect() as conn:
-            rows = conn.execute("SELECT public_key FROM blocked_contacts").fetchall()
-            return {r['public_key'] for r in rows}
+    def get_blocked_keys(self, *args, **kwargs):
+        return self.contact_repo.get_blocked_keys(*args, **kwargs)
 
-    def set_name_blocked(self, name: str, blocked: bool) -> bool:
-        with self._connect() as conn:
-            if blocked:
-                conn.execute(
-                    "INSERT OR IGNORE INTO blocked_names (name) VALUES (?)", (name,))
-            else:
-                conn.execute(
-                    "DELETE FROM blocked_names WHERE name = ?", (name,))
-            return True
+    def set_name_blocked(self, *args, **kwargs):
+        return self.contact_repo.set_name_blocked(*args, **kwargs)
 
-    def get_blocked_names_list(self) -> list:
-        """Return list of directly blocked names (from blocked_names table)."""
-        with self._connect() as conn:
-            rows = conn.execute(
-                "SELECT name, created_at FROM blocked_names ORDER BY created_at DESC"
-            ).fetchall()
-            return [dict(r) for r in rows]
+    def get_blocked_names_list(self, *args, **kwargs):
+        return self.contact_repo.get_blocked_names_list(*args, **kwargs)
 
-    def get_blocked_contact_names(self) -> set:
-        """Return all blocked names: from blocked_contacts (by pubkey) + blocked_names (by name)."""
-        with self._connect() as conn:
-            # Names from pubkey-blocked contacts
-            rows1 = conn.execute(
-                """SELECT c.name FROM blocked_contacts bc
-                   JOIN contacts c ON bc.public_key = c.public_key
-                   WHERE c.name != ''"""
-            ).fetchall()
-            # Names from directly blocked names
-            rows2 = conn.execute(
-                "SELECT name FROM blocked_names"
-            ).fetchall()
-            return {r['name'] for r in rows1} | {r['name'] for r in rows2}
+    def get_blocked_contact_names(self, *args, **kwargs):
+        return self.contact_repo.get_blocked_contact_names(*args, **kwargs)
 
     # ================================================================
     # Protected Contacts (DB-backed)
     # ================================================================
 
-    def get_protected_keys(self) -> set:
-        """Return set of public_keys that are protected."""
-        with self._connect() as conn:
-            rows = conn.execute(
-                "SELECT public_key FROM contacts WHERE is_protected = 1"
-            ).fetchall()
-            return {r['public_key'] for r in rows}
+    def get_protected_keys(self, *args, **kwargs):
+        return self.contact_repo.get_protected_keys(*args, **kwargs)
 
     # ================================================================
     # App Settings (key-value store)
@@ -1035,291 +838,79 @@ class Database:
     # Contact Paths (user-configured paths for DM routing)
     # ================================================================
 
-    def get_contact_paths(self, contact_pubkey: str) -> List[Dict]:
-        """Get all configured paths for a contact, ordered by sort_order."""
-        with self._connect() as conn:
-            rows = conn.execute(
-                """SELECT * FROM contact_paths
-                   WHERE contact_pubkey = ?
-                   ORDER BY sort_order ASC, id ASC""",
-                (contact_pubkey.lower(),)
-            ).fetchall()
-            return [dict(r) for r in rows]
+    def get_contact_paths(self, *args, **kwargs):
+        return self.contact_path_repo.get_contact_paths(*args, **kwargs)
 
-    def find_contact_path(self, contact_pubkey: str, path_hex: str,
-                          hash_size: int = 1,
-                          exclude_id: Optional[int] = None) -> Optional[Dict]:
-        """Find a configured path with the same route, or None.
+    def find_contact_path(self, *args, **kwargs):
+        return self.contact_path_repo.find_contact_path(*args, **kwargs)
 
-        The route is the hex plus the hash size - the same bytes read with a
-        different hash size are a different set of hops, so both are compared.
-        """
-        sql = """SELECT * FROM contact_paths
-                 WHERE contact_pubkey = ? AND path_hex = ? AND hash_size = ?"""
-        params = [contact_pubkey.lower(), _normalize_path_hex(path_hex), hash_size]
-        if exclude_id is not None:
-            sql += " AND id != ?"
-            params.append(exclude_id)
-        with self._connect() as conn:
-            row = conn.execute(sql, params).fetchone()
-            return dict(row) if row else None
+    def add_contact_path(self, *args, **kwargs):
+        return self.contact_path_repo.add_contact_path(*args, **kwargs)
 
-    def add_contact_path(self, contact_pubkey: str, path_hex: str,
-                         hash_size: int = 1, label: str = '',
-                         is_primary: bool = False) -> int:
-        """Add a new path for a contact. Returns the new row ID."""
-        pk = contact_pubkey.lower()
-        path_hex = _normalize_path_hex(path_hex)
-        with self._connect() as conn:
-            if is_primary:
-                conn.execute(
-                    "UPDATE contact_paths SET is_primary = 0 WHERE contact_pubkey = ?",
-                    (pk,)
-                )
-            # Auto-assign sort_order as max+1
-            row = conn.execute(
-                "SELECT COALESCE(MAX(sort_order), -1) + 1 AS next_order FROM contact_paths WHERE contact_pubkey = ?",
-                (pk,)
-            ).fetchone()
-            next_order = row['next_order'] if row else 0
-            cursor = conn.execute(
-                """INSERT INTO contact_paths
-                   (contact_pubkey, path_hex, hash_size, label, is_primary, sort_order)
-                   VALUES (?, ?, ?, ?, ?, ?)""",
-                (pk, path_hex, hash_size, label, 1 if is_primary else 0, next_order)
-            )
-            return cursor.lastrowid
+    def update_contact_path(self, *args, **kwargs):
+        return self.contact_path_repo.update_contact_path(*args, **kwargs)
 
-    def update_contact_path(self, path_id: int, **kwargs) -> bool:
-        """Update fields on a contact path (path_hex, hash_size, label, is_primary)."""
-        allowed = {'path_hex', 'hash_size', 'label', 'is_primary', 'sort_order'}
-        updates = {k: v for k, v in kwargs.items() if k in allowed}
-        if not updates:
-            return False
-        if 'path_hex' in updates:
-            updates['path_hex'] = _normalize_path_hex(updates['path_hex'])
-        with self._connect() as conn:
-            # If setting as primary, clear others first
-            if updates.get('is_primary'):
-                row = conn.execute(
-                    "SELECT contact_pubkey FROM contact_paths WHERE id = ?", (path_id,)
-                ).fetchone()
-                if row:
-                    conn.execute(
-                        "UPDATE contact_paths SET is_primary = 0 WHERE contact_pubkey = ?",
-                        (row['contact_pubkey'],)
-                    )
-            set_clause = ", ".join(f"{k} = ?" for k in updates)
-            values = list(updates.values()) + [path_id]
-            cursor = conn.execute(
-                f"UPDATE contact_paths SET {set_clause} WHERE id = ?", values
-            )
-            return cursor.rowcount > 0
+    def delete_contact_path(self, *args, **kwargs):
+        return self.contact_path_repo.delete_contact_path(*args, **kwargs)
 
-    def delete_contact_path(self, path_id: int) -> bool:
-        """Delete a single configured path."""
-        with self._connect() as conn:
-            cursor = conn.execute(
-                "DELETE FROM contact_paths WHERE id = ?", (path_id,)
-            )
-            return cursor.rowcount > 0
+    def delete_all_contact_paths(self, *args, **kwargs):
+        return self.contact_path_repo.delete_all_contact_paths(*args, **kwargs)
 
-    def delete_all_contact_paths(self, contact_pubkey: str) -> int:
-        """Delete all configured paths for a contact. Returns count deleted."""
-        with self._connect() as conn:
-            cursor = conn.execute(
-                "DELETE FROM contact_paths WHERE contact_pubkey = ?",
-                (contact_pubkey.lower(),)
-            )
-            return cursor.rowcount
+    def reorder_contact_paths(self, *args, **kwargs):
+        return self.contact_path_repo.reorder_contact_paths(*args, **kwargs)
 
-    def reorder_contact_paths(self, contact_pubkey: str, path_ids: List[int]) -> bool:
-        """Set sort_order based on the order of IDs in the list."""
-        pk = contact_pubkey.lower()
-        with self._connect() as conn:
-            for order, pid in enumerate(path_ids):
-                conn.execute(
-                    "UPDATE contact_paths SET sort_order = ? WHERE id = ? AND contact_pubkey = ?",
-                    (order, pid, pk)
-                )
-            return True
+    def get_primary_contact_path(self, *args, **kwargs):
+        return self.contact_path_repo.get_primary_contact_path(*args, **kwargs)
 
-    def get_primary_contact_path(self, contact_pubkey: str) -> Optional[Dict]:
-        """Get the primary path (or first by sort_order if none marked primary)."""
-        with self._connect() as conn:
-            row = conn.execute(
-                """SELECT * FROM contact_paths
-                   WHERE contact_pubkey = ?
-                   ORDER BY is_primary DESC, sort_order ASC
-                   LIMIT 1""",
-                (contact_pubkey.lower(),)
-            ).fetchone()
-            return dict(row) if row else None
+    def set_contact_no_auto_flood(self, *args, **kwargs):
+        return self.contact_repo.set_contact_no_auto_flood(*args, **kwargs)
 
-    def set_contact_no_auto_flood(self, contact_pubkey: str, value: bool) -> bool:
-        """Set the no_auto_flood flag for a contact."""
-        with self._connect() as conn:
-            cursor = conn.execute(
-                "UPDATE contacts SET no_auto_flood = ?, lastmod = datetime('now') WHERE public_key = ?",
-                (1 if value else 0, contact_pubkey.lower())
-            )
-            return cursor.rowcount > 0
+    def get_contact_no_auto_flood(self, *args, **kwargs):
+        return self.contact_repo.get_contact_no_auto_flood(*args, **kwargs)
 
-    def get_contact_no_auto_flood(self, contact_pubkey: str) -> bool:
-        """Get the no_auto_flood flag for a contact."""
-        with self._connect() as conn:
-            row = conn.execute(
-                "SELECT no_auto_flood FROM contacts WHERE public_key = ?",
-                (contact_pubkey.lower(),)
-            ).fetchone()
-            return bool(row['no_auto_flood']) if row and row['no_auto_flood'] else False
-
-    def get_repeater_contacts(self) -> List[Dict]:
-        """Get all repeater contacts (type=2) from DB, including ignored ones."""
-        with self._connect() as conn:
-            rows = conn.execute(
-                """SELECT c.public_key, c.name, c.last_advert, c.adv_lat, c.adv_lon,
-                          CASE WHEN ic.public_key IS NOT NULL THEN 1 ELSE 0 END AS is_ignored
-                   FROM contacts c
-                   LEFT JOIN ignored_contacts ic ON c.public_key = ic.public_key
-                   WHERE c.type = 2
-                   ORDER BY c.name ASC"""
-            ).fetchall()
-            return [dict(r) for r in rows]
+    def get_repeater_contacts(self, *args, **kwargs):
+        return self.contact_repo.get_repeater_contacts(*args, **kwargs)
 
     # ================================================================
     # Advertisements
     # ================================================================
 
-    def insert_advertisement(self, public_key: str, name: str, **kwargs) -> None:
-        with self._connect() as conn:
-            conn.execute(
-                """INSERT INTO advertisements
-                   (public_key, name, type, lat, lon, timestamp, snr, raw_payload)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-                (public_key.lower(), name,
-                 kwargs.get('type', 0),
-                 kwargs.get('lat'),
-                 kwargs.get('lon'),
-                 kwargs.get('timestamp', 0),
-                 kwargs.get('snr'),
-                 kwargs.get('raw_payload'))
-            )
+    def insert_advertisement(self, *args, **kwargs):
+        return self.contact_repo.insert_advertisement(*args, **kwargs)
 
-    def get_advertisements(self, limit: int = 100, public_key: str = None) -> list:
-        with self._connect() as conn:
-            if public_key:
-                rows = conn.execute(
-                    """SELECT * FROM advertisements
-                       WHERE public_key = ?
-                       ORDER BY timestamp DESC LIMIT ?""",
-                    (public_key.lower(), limit)
-                ).fetchall()
-            else:
-                rows = conn.execute(
-                    """SELECT * FROM advertisements
-                       ORDER BY timestamp DESC LIMIT ?""",
-                    (limit,)
-                ).fetchall()
-            return [dict(r) for r in rows]
+    def get_advertisements(self, *args, **kwargs):
+        return self.contact_repo.get_advertisements(*args, **kwargs)
 
     # ================================================================
     # Read Status
     # ================================================================
 
-    def mark_read(self, key: str, timestamp: int) -> None:
-        with self._connect() as conn:
-            conn.execute(
-                """INSERT INTO read_status (key, last_seen_ts)
-                   VALUES (?, ?)
-                   ON CONFLICT(key) DO UPDATE SET
-                       last_seen_ts = MAX(read_status.last_seen_ts, excluded.last_seen_ts),
-                       updated_at = datetime('now')""",
-                (key, timestamp)
-            )
+    def mark_read(self, *args, **kwargs):
+        return self.read_status_repo.mark_read(*args, **kwargs)
 
-    def get_read_status(self) -> Dict[str, Dict]:
-        with self._connect() as conn:
-            rows = conn.execute("SELECT * FROM read_status").fetchall()
-            return {r['key']: dict(r) for r in rows}
+    def get_read_status(self, *args, **kwargs):
+        return self.read_status_repo.get_read_status(*args, **kwargs)
 
-    def set_channel_notify(self, channel_idx: int, muted: bool,
-                           profile_id: Optional[str] = None) -> None:
-        """
-        Set how a channel asks for attention: muted, every message, or only
-        messages passing a notification profile. The three are one state, so
-        both columns are always written together — a mute never leaves a
-        profile behind to resurface on unmute.
-        """
-        key = f"chan_{channel_idx}"
-        with self._connect() as conn:
-            conn.execute(
-                """INSERT INTO read_status (key, is_muted, notify_profile)
-                   VALUES (?, ?, ?)
-                   ON CONFLICT(key) DO UPDATE SET
-                       is_muted = excluded.is_muted,
-                       notify_profile = excluded.notify_profile,
-                       updated_at = datetime('now')""",
-                (key, 1 if muted else 0, profile_id if (profile_id and not muted) else None)
-            )
+    def set_channel_notify(self, *args, **kwargs):
+        return self.read_status_repo.set_channel_notify(*args, **kwargs)
 
-    def set_channel_muted(self, channel_idx: int, muted: bool) -> None:
-        self.set_channel_notify(channel_idx, muted, None)
+    def set_channel_muted(self, *args, **kwargs):
+        return self.read_status_repo.set_channel_muted(*args, **kwargs)
 
-    def get_muted_channels(self) -> List[int]:
-        """Get list of muted channel indices."""
-        with self._connect() as conn:
-            rows = conn.execute(
-                "SELECT key FROM read_status WHERE is_muted = 1 AND key LIKE 'chan_%'"
-            ).fetchall()
-            return [int(r['key'][5:]) for r in rows]
+    def get_muted_channels(self, *args, **kwargs):
+        return self.read_status_repo.get_muted_channels(*args, **kwargs)
 
-    def get_channel_notify_profiles(self) -> Dict[int, str]:
-        """Channels in profile mode: {channel_idx: profile_id}."""
-        with self._connect() as conn:
-            rows = conn.execute(
-                """SELECT key, notify_profile FROM read_status
-                   WHERE notify_profile IS NOT NULL AND notify_profile != ''
-                     AND key LIKE 'chan_%'"""
-            ).fetchall()
-            return {int(r['key'][5:]): r['notify_profile'] for r in rows}
+    def get_channel_notify_profiles(self, *args, **kwargs):
+        return self.read_status_repo.get_channel_notify_profiles(*args, **kwargs)
 
-    def clear_channel_notify_profile(self, profile_id: str) -> List[int]:
-        """
-        Detach a profile from every channel using it (they fall back to every
-        message). Returns the indices that were affected.
-        """
-        with self._connect() as conn:
-            rows = conn.execute(
-                "SELECT key FROM read_status WHERE notify_profile = ? AND key LIKE 'chan_%'",
-                (profile_id,)
-            ).fetchall()
-            conn.execute(
-                """UPDATE read_status SET notify_profile = NULL, updated_at = datetime('now')
-                   WHERE notify_profile = ?""",
-                (profile_id,)
-            )
-            return [int(r['key'][5:]) for r in rows]
+    def clear_channel_notify_profile(self, *args, **kwargs):
+        return self.read_status_repo.clear_channel_notify_profile(*args, **kwargs)
 
-    def set_channel_favorite(self, channel_idx: int, favorite: bool) -> None:
-        key = f"chan_{channel_idx}"
-        with self._connect() as conn:
-            conn.execute(
-                """INSERT INTO read_status (key, is_favorite)
-                   VALUES (?, ?)
-                   ON CONFLICT(key) DO UPDATE SET
-                       is_favorite = excluded.is_favorite,
-                       updated_at = datetime('now')""",
-                (key, 1 if favorite else 0)
-            )
+    def set_channel_favorite(self, *args, **kwargs):
+        return self.read_status_repo.set_channel_favorite(*args, **kwargs)
 
-    def get_favorite_channels(self) -> List[int]:
-        """Get list of favorite channel indices."""
-        with self._connect() as conn:
-            rows = conn.execute(
-                "SELECT key FROM read_status WHERE is_favorite = 1 AND key LIKE 'chan_%'"
-            ).fetchall()
-            return [int(r['key'][5:]) for r in rows]
+    def get_favorite_channels(self, *args, **kwargs):
+        return self.read_status_repo.get_favorite_channels(*args, **kwargs)
 
     # ================================================================
     # Full-Text Search
