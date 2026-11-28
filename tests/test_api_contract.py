@@ -555,6 +555,8 @@ NOT_PINNED = {
     'POST /api/diagnostics/start': 'starts a capture thread that lives past the request '
                                    '(covered by tests/test_diagnostics.py)',
     'POST /api/diagnostics/captures/<capture_id>/upload': 'outbound HTTP to the Zipline host',
+    'POST /api/dm/messages/<int:dm_id>/cancel_retry': 'new in R11 (no 2.x shape to keep); '
+                                                      'covered by tests/test_dm_retry_lifecycle.py',
 }
 
 

@@ -565,6 +565,12 @@ class DeviceManager:
             await self.mc.ensure_contacts()
             (await self._db(self._sync_contacts_to_db, dict(self.mc.contacts or {})))
 
+            # Close DM retries a previous process left behind (R11)
+            try:
+                await self.direct.sweep()
+            except Exception as e:
+                logger.warning(f"DM retry sweep failed: {e}")
+
             # Cache channel secrets for pkt_payload computation
             await self._load_channel_secrets()
 
@@ -1421,6 +1427,14 @@ class DeviceManager:
 
     def send_dm(self, recipient_pubkey: str, text: str):
         return self.direct.send_dm(recipient_pubkey, text)
+
+    def cancel_dm_retry(self, dm_id: int) -> Dict:
+        """Cancel a DM's running retries (DirectMessagingService, R11)."""
+        try:
+            self.direct.cancel_retry(dm_id)
+        except LookupError as e:
+            return {'success': False, 'error': str(e), 'error_kind': 'not_found'}
+        return {'success': True, 'message': 'Retry cancelled', 'id': dm_id}
 
     async def _change_path_async(self, contact, path_hex: str, hash_size: int = 1):
         return await self.direct._change_path_async(contact, path_hex, hash_size)

@@ -563,11 +563,12 @@ class TestLifecycle:
         assert sorted(device.dm._pending_acks) == [code(device, n) for n in (1, 2, 3, 4)]
         assert device.clock.sleeps == []
 
-    @pytest.mark.pinned_bug('D11')
-    def test_restart_forgets_in_flight_retries(self, device, db):
-        """Retry state lives only in memory; a new DeviceManager knows nothing.
+    def test_restart_finds_in_flight_retries(self, device, db):
+        """The retry state is persisted, so a new process finds what was running.
 
-        The row keeps delivery_status NULL for ever (no startup sweep).
+        Was pinned_bug D11 (state only in memory; the row kept
+        delivery_status NULL for ever). R11: the next connect's sweep closes
+        it, see tests/test_dm_retry_lifecycle.py.
         """
         add_contact(device, db)
         result, task = send(device)
@@ -575,14 +576,16 @@ class TestLifecycle:
         device.settle()
 
         fresh = DeviceManager(device.config, db)
-        assert fresh._pending_acks == {}
         assert fresh._retry_tasks == {}
-        assert db.get_dm_by_id(result['id'])['delivery_status'] is None
+        assert fresh.direct.boot_id != device.dm.direct.boot_id
+        [left] = db.dm_retry_left_over(fresh.direct.boot_id)
+        assert (left['dm_id'], left['state']) == (result['id'], 'active')
 
-    def test_there_is_no_cancel_entry_point(self):
-        """Baseline gap 'cancel of a running DM retry': nothing public cancels one."""
+    def test_cancel_entry_point(self):
+        """Baseline gap 'cancel of a running DM retry', closed in R11
+        (behaviour in tests/test_dm_retry_lifecycle.py)."""
         public = {name for name in dir(DeviceManager) if not name.startswith('_')}
-        assert not {n for n in public if 'cancel' in n}
+        assert {n for n in public if 'cancel' in n} == {'cancel_dm_retry'}
 
     def test_path_update_confirms_the_oldest_pending_dm_only(self, device, db):
         """Two DMs pending to one contact: one PATH_UPDATE confirms the first

@@ -320,6 +320,66 @@ class DirectMessagingService(RadioService):
         except Exception as e:
             logger.debug(f"Delayed path backfill failed for dm_id={dm_id}: {e}")
 
+    # -- startup sweep and cancel (R11) ------------------------------------------
+
+    async def _grace_period(self) -> int:
+        saved = await self._persist('get_setting_json', 'dm_retry_settings', {})
+        if isinstance(saved, dict) and saved.get('grace_period') is not None:
+            return int(saved['grace_period'])
+        return 60
+
+    async def sweep(self) -> int:
+        """At connect: close what a previous process left (Marek, 2026-11-28).
+
+        A retry still 'active' under another boot id was interrupted by a
+        shutdown: it becomes 'interrupted' (the DM reads 'failed'), with one
+        more grace period for a late ACK. A contact left on a rotated path
+        gets its primary path back. Retries of this process are not touched
+        (a reconnect runs this too). Returns the number of retries closed.
+        """
+        if not self._has_state():
+            return 0
+        db = self._database()
+        rows = await self._run_db(db.dm_retry_left_over, self.boot_id)
+        if not rows:
+            return 0
+        now = int(time.time())
+        grace = await self._grace_period()
+        closed_count = 0
+        for row in rows:
+            dm_id = row['dm_id']
+            if row['state'] == 'active':
+                closed = await self._run_db(db.dm_retry_finish, dm_id, 'interrupted', now,
+                                            accept_until=now + grace)
+                if closed:
+                    closed_count += 1
+                    logger.warning(f"DM retry interrupted by a restart: dm_id={dm_id}, "
+                                   f"attempt {row['attempt']}/{row['max_attempts']}; marked failed")
+                    self._emit_retry_failed(dm_id, row.get('expected_ack') or '',
+                                            row['attempt'] or 0, row['max_attempts'] or 0)
+            if row['path_rotated']:
+                pubkey = (row.get('contact_pubkey') or '').lower()
+                contact = (getattr(self.mc, 'contacts', None) or {}).get(pubkey) if self.mc else None
+                if contact:
+                    await self._restore_primary_path(contact, pubkey)
+                    await self._run_db(db.dm_retry_set_path_rotated, dm_id, False, now)
+                else:
+                    logger.warning(f"DM retry: {pubkey[:12]} was left on a rotated path, "
+                                   "but it is not on the device; not restored")
+        return closed_count
+
+    def cancel_retry(self, dm_id: int) -> None:
+        """Stop the retries of a DM (request thread). The DM then reads 'failed'.
+
+        The task's finally restores the primary path and closes the retry as
+        'cancelled' (Marek, 2026-11-28: API only, status failed).
+        """
+        task = self._retry_tasks.get(dm_id)
+        if task is None or task.done():
+            raise LookupError('No retry in progress for this message')
+        self._cancel_requested.add(dm_id)
+        task.cancel()
+
     async def dm_retry_task(self, dm_id: int, contact, text: str,
                             timestamp: int, initial_ack: str,
                             suggested_timeout: int):

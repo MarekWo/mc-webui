@@ -2874,6 +2874,21 @@ _DM_SEND_ERROR_STATUS = {
 }
 
 
+@api_bp.route('/dm/messages/<int:dm_id>/cancel_retry', methods=['POST'])
+def cancel_dm_retry(dm_id):
+    """Stop the retries of an outgoing DM (R11). The DM then reads as failed.
+
+    No button in the web UI yet (Marek, 2026-11-28); /api/v1 gets it.
+    """
+    dm = _get_dm()
+    if not dm or not dm.is_connected:
+        return jsonify({'success': False, 'error': 'Device not connected'}), 503
+    result = dm.cancel_dm_retry(dm_id)
+    if result.get('success'):
+        return jsonify(result), 200
+    return jsonify({'success': False, 'error': result.get('error')}), 404
+
+
 @api_bp.route('/dm/messages', methods=['POST'])
 def send_dm_message():
     """
