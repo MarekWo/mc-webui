@@ -27,7 +27,7 @@ def pytest_report_header(config):
 # ----------------------------------------------------------------------------
 
 class _FastSqlite:
-    """app.database's view of sqlite3: connections skip fsync (synchronous=OFF).
+    """app.storage.connection's view of sqlite3: connections skip fsync (synchronous=OFF).
 
     Durability is irrelevant for temp test files and fsync dominated the
     suite's run time. Only the name inside app.database is replaced; behaviour
@@ -49,8 +49,10 @@ class _FastSqlite:
 @pytest.fixture(autouse=True)
 def _fast_sqlite(monkeypatch):
     import sqlite3
-    import app.database
-    monkeypatch.setattr(app.database, 'sqlite3', _FastSqlite(sqlite3))
+    import app.storage.connection as connection
+    # The one module that calls sqlite3.connect() (tests/test_layering.py
+    # keeps it that way, or this patch would silently stop applying).
+    monkeypatch.setattr(connection, 'sqlite3', _FastSqlite(sqlite3))
 
 
 @pytest.fixture

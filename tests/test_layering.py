@@ -90,3 +90,22 @@ def test_core_modules_do_not_import_the_web_layer(rel):
     path = APP / rel
     package = 'app.' + '.'.join(Path(rel).parent.parts) if Path(rel).parent.parts else 'app'
     assert forbidden(path.read_text(encoding='utf-8'), package, NO_WEB[rel]) == []
+
+
+# R4: one module opens database connections, so the test suite's fast-sqlite
+# patch (conftest._fast_sqlite) and, later, the single writer (R6) see them all.
+SQLITE_CONNECT_ALLOWED = {
+    'storage/connection.py',
+    'main.py',   # _resolve_db_path: read-only peek at candidate files at startup
+}
+
+
+def test_only_the_storage_layer_opens_sqlite_connections():
+    offenders = []
+    for path in APP.rglob('*.py'):
+        rel = path.relative_to(APP).as_posix()
+        if rel in SQLITE_CONNECT_ALLOWED:
+            continue
+        if 'sqlite3.connect(' in path.read_text(encoding='utf-8'):
+            offenders.append(rel)
+    assert offenders == []

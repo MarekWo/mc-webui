@@ -10,11 +10,11 @@ import shutil
 import logging
 import time
 from pathlib import Path
-from contextlib import contextmanager
 from datetime import datetime, timedelta
 from typing import Optional, List, Dict, Any
 
 from app.geo import is_valid_contact_type, sanitize_contact_latlon
+from app.storage.connection import ConnectionProvider, open_connection
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +32,8 @@ class Database:
     def __init__(self, db_path: Path):
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        # Follows self.db_path, which main.py re-points at device connect.
+        self._provider = ConnectionProvider(lambda: self.db_path)
         self._init_db()
 
     def _init_db(self):
@@ -150,20 +152,9 @@ class Database:
             # The application-level check still guards every caller
             logger.warning(f"Could not create contact_paths unique index: {e}")
 
-    @contextmanager
     def _connect(self):
-        """Yield a connection with auto-commit/rollback."""
-        conn = sqlite3.connect(str(self.db_path), timeout=10)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA foreign_keys=ON")
-        try:
-            yield conn
-            conn.commit()
-        except Exception:
-            conn.rollback()
-            raise
-        finally:
-            conn.close()
+        """Yield a connection with auto-commit/rollback (one transaction)."""
+        return self._provider.transaction()
 
     # ================================================================
     # Device
@@ -1821,7 +1812,7 @@ class Database:
         """
         size_before = self.db_path.stat().st_size if self.db_path.exists() else 0
         started = time.time()
-        conn = sqlite3.connect(str(self.db_path), timeout=30, isolation_level=None)
+        conn = open_connection(self.db_path, timeout=30, isolation_level=None)
         try:
             conn.execute("VACUUM")
         finally:
@@ -1848,8 +1839,8 @@ class Database:
         prefix = self.db_path.stem  # e.g. "mc_9cebbd27"
         backup_path = backup_dir / f"{prefix}.{date_str}.db"
 
-        source = sqlite3.connect(str(self.db_path))
-        dest = sqlite3.connect(str(backup_path))
+        source = open_connection(self.db_path)
+        dest = open_connection(backup_path)
         try:
             source.backup(dest)
             logger.info(f"Backup created: {backup_path}")
