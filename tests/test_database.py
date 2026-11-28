@@ -108,8 +108,17 @@ class TestContacts:
         assert db.get_contact('nonexistent') is None
 
     def test_delete_contact(self, db):
+        # delete_contact() is a soft delete: the contact moves to the cache
+        # (source='advert') and stays visible for @mentions.
         db.upsert_contact('AABB', name='Alice')
         assert db.delete_contact('AABB') is True
+        contact = db.get_contact('AABB')
+        assert contact is not None
+        assert contact['source'] == 'advert'
+
+    def test_hard_delete_contact(self, db):
+        db.upsert_contact('AABB', name='Alice')
+        assert db.hard_delete_contact('AABB') is True
         assert db.get_contact('AABB') is None
 
     def test_delete_nonexistent(self, db):
@@ -412,7 +421,7 @@ class TestMaintenance:
         db.insert_channel_message(0, 'New', 'New msg', now)
 
         deleted = db.cleanup_old_messages(days=5)
-        assert deleted == 1
+        assert deleted == {'channel_messages': 1, 'echoes': 0, 'paths': 0, 'acks': 0}
         remaining = db.get_channel_messages(0)
         assert len(remaining) == 1
         assert remaining[0]['content'] == 'New msg'
