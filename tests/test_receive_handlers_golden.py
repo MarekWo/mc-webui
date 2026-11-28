@@ -296,18 +296,14 @@ class TestDirectMessage:
         device.receive(dm_msg('hi'))
         assert rows(db, 'contacts')[0]['source'] == 'device'
 
-    @pytest.mark.pinned_bug('new-dm-prefix-stored-as-key')
-    def test_unresolved_prefix_is_stored_as_the_key(self, device, db):
+    def test_unresolved_prefix_is_stored_without_a_contact(self, device, db):
+        """Was pinned_bug new-dm-prefix-stored-as-key; fixed on dev (15f7f63):
+        a bare 12-hex prefix no longer becomes a contact key."""
+        before = counts(db)
         device.receive(dm_msg('who am i'))
-        # Possible bug (not in the audit): the 12-hex prefix becomes a
-        # contacts.public_key and the DM's contact_pubkey.
-        assert rows(db, 'direct_messages')[0]['contact_pubkey'] == PREFIX
-        [c] = rows(db, 'contacts')
-        assert (c['public_key'], c['name'], c['source']) == (PREFIX, '', 'message')
-        assert emits(device) == [('new_message', '/chat', {
-            'type': 'dm', 'contact_pubkey': PREFIX, 'sender': PREFIX,
-            'content': 'who am i', 'timestamp': NOW, 'id': 1, 'txt_type': 0,
-        })]
+        assert written(before, counts(db)) == {'direct_messages': 1}
+        assert rows(db, 'direct_messages')[0]['contact_pubkey'] is None
+        assert emits(device) == []
 
     def test_retry_with_same_sender_timestamp_is_dropped(self, device, db):
         device.mc.add(contact(KEY))

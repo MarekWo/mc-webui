@@ -3087,7 +3087,7 @@
    "error": "str",
    "success": "bool"
   },
-  "status": 500
+  "status": 503
  },
  "POST /api/dm/messages [not connected] #malformed json": {
   "shape": {

@@ -361,7 +361,8 @@ CASES = [
     # --- DMs ----------------------------------------------------------------
     G('/api/dm/conversations'),
     G('/api/dm/messages', query={'conversation_id': 'pk_{contact}'}),
-    P('/api/dm/messages', json={'recipient': 'Kosu', 'text': 'contract dm'}, bug_nc=NC_STATUS),
+    # not connected: 503 since 319eaac on dev (was pinned audit-3-not-connected-status, 500)
+    P('/api/dm/messages', json={'recipient': 'Kosu', 'text': 'contract dm'}),
     Case('POST', '/api/dm/messages', data='{"text": ', variant='malformed json', bug=BAD_JSON),
     G('/api/dm/updates'),
     G('/api/dm/auto_retry'),

@@ -12,6 +12,16 @@ For deep technical notes, see [architecture.md](architecture.md). For the full g
 
 ### Fixes
 
+- **A direct message from a contact the app had not loaded yet no longer creates a nameless half-contact.** The radio names a message's sender by the start of its key only. When the app did not have that contact yet, for example one the radio had just added by itself, it filed the message under a new contact keyed by that fragment, apart from the real one. The app now reloads the radio's contacts and files the message under the right contact. If even that fails, the message is kept without a contact and joins the right conversation as soon as the contact is known, on the sender's next message or the next contact sync.
+
+- **Sending a direct message through the API answers with a status that fits the error.** Every failed send used to come back as *500 Internal Server Error*, including a mistake on the caller's side. Now an unknown contact is *404*, a missing field or a key prefix that matches several contacts is *400*, and a radio that is not connected is *503*. *500* is left for a radio that refused the message or did not answer. The web page shows the same messages as before.
+
+- **A repeater or contact command given a shortened key no longer goes to a guessed contact.** Console commands that take a contact (`login`, `cmd`, `req_status`, `change_path`, `remove_contact` and the rest) accepted the start of a public key and used the first contact it matched. When two contacts start the same way, the command now stops and asks for a longer prefix or the full key. Names work as before.
+
+- **A direct message the radio refused now says why.** The error used to read only *Device error sending DM:* with nothing after it. It now names the radio's reason, for example a full table, and when the radio did not answer at all it says so.
+
+- **A direct message addressed by the start of a public key is stored and retried.** When the recipient was given as a key prefix rather than the full key (in the web UI or the API, or with the console's `msg`), the message went out over the radio, but the app then reported an error, kept no copy and never retried it. The prefix is now turned into the contact's full key before anything is sent. A prefix that matches more than one contact is refused before sending, and the error asks for a longer prefix, so a message can no longer go to whichever of two contacts happened to come first.
+
 - **A channel message the radio did not take is no longer shown as sent.** When the radio refused a message, or never answered, the message was still stored and displayed as sent. The same happened one step earlier with the region: if the radio did not confirm the region for the channel, the message went out anyway, under whatever region the previous message had used. Both cases now end with an error and nothing is stored, so the conversation shows what actually left the radio.
 
 - **Channels no longer disappear after a restart when earlier channels were removed.** Removing a channel leaves its slot on the radio empty. With three or more empty slots in a row, the app stopped reading the channel list there on the next connection and then forgot every channel further down, even though the radio still had them. It now reads every slot, and forgets a channel only when the radio itself reports that slot as empty.

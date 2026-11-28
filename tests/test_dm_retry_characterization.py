@@ -128,45 +128,45 @@ def code(device, n):
 class TestSendDm:
     def test_not_connected(self, device, db):
         device.dm._connected = False
-        assert device.dm.send_dm(PUB, TEXT) == {'success': False, 'error': 'Device not connected'}
+        assert device.dm.send_dm(PUB, TEXT) == {'success': False, 'error': 'Device not connected',
+                                                'error_kind': 'not_connected'}
         assert device.commands.calls == []
 
     def test_contact_not_on_device(self, device, db):
         result = device.dm.send_dm(PUB, TEXT)
         assert result == {'success': False,
-                          'error': f'Contact not on device. Re-add {PUB[:12]}... via Contacts page.'}
+                          'error': f'Contact not on device. Re-add {PUB[:12]}... via Contacts page.',
+                          'error_kind': 'not_found'}
         assert device.commands.calls == []
         assert db.get_dm_by_id(1) is None
 
-    @pytest.mark.pinned_bug('new-dm-key-prefix')
-    def test_key_prefix_sends_on_air_then_fails_to_store(self, device, db):
-        """Not in the audit (found by stage 2).
-
-        A prefix finds the contact (get_contact_by_key_prefix) and the DM goes
-        out, but the row is inserted with the prefix as contact_pubkey, which
-        violates the contacts foreign key: the caller gets an error for a
-        message that was sent, nothing is stored and nothing retries.
-        """
+    def test_key_prefix_resolves_to_the_full_key(self, device, db):
+        """Was pinned_bug new-dm-key-prefix (the prefix was stored and failed
+        the contacts foreign key after the DM had gone out); fixed on dev
+        (3668921): the prefix is resolved to the full key before sending."""
         add_contact(device, db)
-        result = device.dm.send_dm(PUB[:12], TEXT)
-        assert result == {'success': False, 'error': 'FOREIGN KEY constraint failed'}
+        result, task = send(device, pubkey=PUB[:12])
+        assert result['success'] is True
         assert attempts(device) == [0]
-        assert db.get_dm_by_id(1) is None
-        assert device.dm._retry_tasks == {}
+        assert db.get_dm_by_id(result['id'])['contact_pubkey'] == PUB
+        device.wait(task)
 
-    def test_error_reply_stores_nothing_and_drops_the_reason(self, device, db):
+    def test_error_reply_stores_nothing_and_reports_the_reason(self, device, db):
         add_contact(device, db)
         device.commands.reply('send_msg', LOST)
         result = device.dm.send_dm(PUB, TEXT)
-        # The ERROR payload is {'reason': ...}; send_dm reads 'error'/'message' only.
-        assert result == {'success': False, 'error': 'Device error sending DM: '}
+        # since f23b79d the ERROR reason reaches the caller (was an empty detail)
+        assert result == {'success': False,
+                          'error': 'Device error sending DM: device not responding (timeout)',
+                          'error_kind': 'timeout', 'timed_out': True}
         assert db.get_dm_by_id(1) is None
         assert device.dm._retry_tasks == {}
 
     def test_exception_is_returned_as_error(self, device, db):
         add_contact(device, db)
         device.commands.reply('send_msg', ConnectionError('link down'))
-        assert device.dm.send_dm(PUB, TEXT) == {'success': False, 'error': 'link down'}
+        assert device.dm.send_dm(PUB, TEXT) == {'success': False, 'error': 'link down',
+                                                'error_kind': 'exception'}
 
     def test_happy_path_row_ack_mapping_and_task(self, device, db):
         add_contact(device, db)

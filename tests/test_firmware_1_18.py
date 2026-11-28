@@ -108,6 +108,9 @@ class FakeDB:
     def relink_orphaned_dms(self, public_key, name=None):
         pass
 
+    def relink_orphaned_incoming_dms(self, public_keys):
+        return 0
+
     def upsert_channel(self, idx, name, secret):
         pass
 
