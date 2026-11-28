@@ -126,13 +126,16 @@ class TestProductionWiring:
 
     def test_configure_logging(self, monkeypatch):
         dm_logger = logging.getLogger('app.device_manager')
+        radio_logger = logging.getLogger('app.radio')
         werkzeug = logging.getLogger('werkzeug')
         monkeypatch.setattr(dm_logger, 'level', logging.NOTSET)
+        monkeypatch.setattr(radio_logger, 'level', logging.NOTSET)
         monkeypatch.setattr(werkzeug, 'filters', list(werkzeug.filters))
 
         main.configure_logging()
 
         assert dm_logger.level == logging.DEBUG
+        assert radio_logger.level == logging.DEBUG     # R3: gateway logs moved there
         assert any(isinstance(f, main.WerkzeugWebSocketFilter) for f in werkzeug.filters)
 
 

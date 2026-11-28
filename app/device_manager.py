@@ -28,6 +28,7 @@ from app.domain.packets import (
     decode_path_len,
     pack_path_len,
 )
+from app.radio.gateway import RadioGateway
 from app.radio.commands import _event_error_text, _event_failed, _reply_was_lost
 from app.redact import redact_command
 
@@ -174,10 +175,9 @@ class DeviceManager:
         # callable(public_key), run at connect before anything is written to
         # the database. main.py uses it to pick the file that belongs to this radio.
         self.on_device_identity = None
-        self.mc = None              # meshcore.MeshCore instance
-        self._loop = None           # asyncio event loop (in background thread)
-        self._thread = None         # background thread
-        self._connected = False
+        # Loop, thread, bridge and connection live in the gateway (R3); the
+        # properties below keep the old attribute names working.
+        self._gateway = RadioGateway(on_loop_start=lambda: self._connect_with_retry())
         self._device_name = None
         self._self_info = None
         self._subscriptions = []    # active event subscriptions
@@ -217,6 +217,40 @@ class DeviceManager:
         # reconnect loop, which would race with _force_reconnect_async().
         # Flip this before the manual disconnect to suppress the race.
         self._intentional_disconnect: bool = False
+
+    # -- state owned by the gateway, under the old names ---------------------
+
+    @property
+    def mc(self):
+        return self._gateway.mc
+
+    @mc.setter
+    def mc(self, value):
+        self._gateway.mc = value
+
+    @property
+    def _loop(self):
+        return self._gateway.loop
+
+    @_loop.setter
+    def _loop(self, value):
+        self._gateway.loop = value
+
+    @property
+    def _thread(self):
+        return self._gateway.thread
+
+    @_thread.setter
+    def _thread(self, value):
+        self._gateway.thread = value
+
+    @property
+    def _connected(self) -> bool:
+        return self._gateway.connected
+
+    @_connected.setter
+    def _connected(self, value: bool):
+        self._gateway.connected = value
 
     @property
     def is_connected(self) -> bool:
@@ -260,22 +294,7 @@ class DeviceManager:
 
     def start(self):
         """Start the device manager background thread and connect."""
-        if self._thread and self._thread.is_alive():
-            logger.warning("DeviceManager already running")
-            return
-
-        self._loop = asyncio.new_event_loop()
-        self._thread = threading.Thread(
-            target=self._run_loop, daemon=True, name="device-manager"
-        )
-        self._thread.start()
-        logger.info("DeviceManager background thread started")
-
-    def _run_loop(self):
-        """Run the async event loop in the background thread."""
-        asyncio.set_event_loop(self._loop)
-        self._loop.run_until_complete(self._connect_with_retry())
-        self._loop.run_forever()
+        self._gateway.start()
 
     async def _connect_with_retry(self, max_retries: int = 10, base_delay: float = 5.0):
         """Try to connect to device, retrying on failure."""
@@ -724,10 +743,7 @@ class DeviceManager:
         Execute an async coroutine from sync Flask context.
         Blocks until the coroutine completes and returns the result.
         """
-        if not self._loop or not self._loop.is_running():
-            raise RuntimeError("DeviceManager event loop not running")
-        future = asyncio.run_coroutine_threadsafe(coro, self._loop)
-        return future.result(timeout=timeout)
+        return self._gateway.execute(coro, timeout)
 
     def stop(self):
         """Disconnect from device and stop the background thread."""
@@ -748,23 +764,7 @@ class DeviceManager:
             self._clock_sync_task.cancel()
             self._clock_sync_task = None
 
-        if self.mc and self._loop and self._loop.is_running():
-            try:
-                future = asyncio.run_coroutine_threadsafe(
-                    self.mc.disconnect(), self._loop
-                )
-                future.result(timeout=5)
-            except Exception as e:
-                logger.warning(f"Error during disconnect: {e}")
-
-        if self._loop and self._loop.is_running():
-            self._loop.call_soon_threadsafe(self._loop.stop)
-
-        if self._thread:
-            self._thread.join(timeout=5)
-
-        self._connected = False
-        self.mc = None
+        self._gateway.disconnect_and_stop()
         self._subscriptions.clear()
         logger.info("DeviceManager stopped")
 

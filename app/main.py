@@ -62,6 +62,7 @@ def configure_logging():
     # device_manager's DEBUG records reach the console, the log viewer and
     # diagnostics even though the root level is INFO.
     logging.getLogger('app.device_manager').setLevel(logging.DEBUG)
+    logging.getLogger('app.radio').setLevel(logging.DEBUG)
 
 # Initialize SocketIO globally
 socketio = SocketIO()
