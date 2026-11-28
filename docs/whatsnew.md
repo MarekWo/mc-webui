@@ -12,7 +12,7 @@ For deep technical notes, see [architecture.md](architecture.md). For the full g
 
 ### Fixes
 
-- **A repeater that sends you a direct message stays a repeater.** Receiving a direct message rewrote the sender's stored contact as a plain chat contact and cleared its flags, for example a repeater's reply to a remote command. A contact the radio holds was put right by the next contact sync; one known only from adverts stayed wrong. The type and flags are now taken from the radio's contact list, or kept as they were stored.
+- **Contacts keep their type and flags.** Receiving a direct message rewrote the sender's stored contact as a plain chat contact and cleared its flags, so a repeater that replied to a remote command became a chat contact. Every advert cleared a contact's flags (favourite, telemetry) in the app's list until the next contact sync, and an advert from a contact known only from earlier adverts reset its type too. Any update that does not know the type or the flags now leaves them as stored. A contact the radio adds by itself is also saved with its flags and route. The type and flags are now taken from the radio's contact list, or kept as they were stored.
 
 - **A direct message from a contact the radio knows but the app has not stored yet shows the sender's name.** The name was looked up under the wrong field of the radio's contact list, so such a message appeared under the start of the sender's key, and the contact was saved without a name.
 

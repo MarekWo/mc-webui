@@ -207,7 +207,6 @@ class TestAdvertisement:
         assert device.mc.pending_contacts == {}
         assert emits(device) == []
 
-    @pytest.mark.pinned_bug('new-advert-resets-flags')
     def test_upsert_over_a_synced_device_contact(self, device, db):
         db.upsert_contact(KEY, name='Kosu', type=2, flags=1, out_path='aabb',
                           out_path_len=2, last_advert='1700000000', source='device',
@@ -216,13 +215,11 @@ class TestAdvertisement:
         device.mc.add(contact(KEY, name='Kosu v2', type=2, flags=1, out_path='aabb',
                               out_path_len=2))
         device.receive(advert())
-        # Possible bug (not in the audit): the advert upsert passes no flags,
-        # and upsert_contact overwrites flags on conflict, so every advert
-        # resets the device contact's flags (favourite / telemetry bits) to 0
-        # in the DB until the next contact sync. Path, source and protection
-        # survive because the SQL only replaces them with non-empty values.
+        # Was pinned_bug new-advert-resets-flags (fixed on dev, 3f998da): the
+        # advert upsert passes no flags and upsert_contact now keeps the
+        # stored ones. Path, source and protection survive as before.
         assert rows(db, 'contacts') == [contact_row(
-            name='Kosu v2', flags=0, out_path='aabb', out_path_len=2,
+            name='Kosu v2', flags=1, out_path='aabb', out_path_len=2,
             last_advert=str(NOW), adv_lat=0.0, adv_lon=0.0, source='device',
             is_protected=1)]
 
@@ -242,14 +239,15 @@ class TestAdvertisement:
 # ----------------------------------------------------------------------------
 
 class TestNewContact:
-    @pytest.mark.pinned_bug('new-new-contact-drops-flags-path')
     def test_golden_auto_mode(self, device, db):
         before = counts(db)
         device.receive(new_contact())
 
         assert written(before, counts(db)) == {'contacts': 1}
-        # flags and out_path of the frame are not stored (upsert gets neither)
-        assert rows(db, 'contacts') == [contact_row(source='device')]
+        # Was pinned_bug new-new-contact-drops-flags-path (fixed on dev,
+        # 3f998da): the frame's flags and out_path are stored.
+        assert rows(db, 'contacts') == [contact_row(
+            source='device', flags=1, out_path='aabb', out_path_len=2)]
         assert emits(device) == []
         assert device.mc.pending_contacts == {}
         assert device.commands.calls == []

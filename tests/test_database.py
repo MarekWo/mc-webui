@@ -98,6 +98,31 @@ class TestContacts:
         contact = db.get_contact('AABB')
         assert contact['name'] == 'Alice'
 
+    def test_upsert_keeps_type_and_flags_it_is_not_given(self, db):
+        """A DM, an advert or a manual edit that does not know the type or the
+        flags must not reset them to 0 (a repeater became a plain contact)."""
+        db.upsert_contact('AABB', name='Hill', type=2, flags=1, source='device')
+        db.upsert_contact('AABB', name='', source='message')
+        db.upsert_contact('AABB', name='Hill', type=None, flags=None)
+        c = db.get_contact('AABB')
+        assert (c['type'], c['flags']) == (2, 1)
+
+    def test_upsert_overwrites_type_and_flags_given_explicitly(self, db):
+        db.upsert_contact('AABB', name='Hill', type=2, flags=1)
+        db.upsert_contact('AABB', name='Hill', type=1, flags=0)
+        c = db.get_contact('AABB')
+        assert (c['type'], c['flags']) == (1, 0)
+
+    def test_upsert_type_only_keeps_flags(self, db):
+        db.upsert_contact('AABB', name='Hill', type=2, flags=1)
+        db.upsert_contact('AABB', name='Hill', type=2, source='manual')
+        assert db.get_contact('AABB')['flags'] == 1
+
+    def test_new_contact_without_type_or_flags_gets_zero(self, db):
+        db.upsert_contact('AABB', name='Alice', type=None, flags=None)
+        c = db.get_contact('AABB')
+        assert (c['type'], c['flags']) == (0, 0)
+
     def test_get_contact_by_key(self, db):
         db.upsert_contact('AABB', name='Alice')
         contact = db.get_contact('aabb')

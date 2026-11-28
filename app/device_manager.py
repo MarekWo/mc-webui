@@ -1003,16 +1003,15 @@ class DeviceManager:
             is_blocked = not orphan and self.db.is_contact_blocked(sender_key)
 
             if not orphan:
-                # upsert_contact overwrites type and flags, and a DM carries
-                # neither: take them from the device contact, else keep the
-                # stored ones, so a repeater does not turn into a plain contact
-                known = ((self.mc.contacts or {}).get(sender_key) if self.mc else None) \
-                    or self.db.get_contact(sender_key) or {}
+                # A DM carries no type or flags: take them from the device
+                # contact; without one (None) upsert_contact keeps the stored
+                # ones, so a repeater does not turn into a plain contact
+                on_device = ((self.mc.contacts or {}).get(sender_key) if self.mc else None) or {}
                 self.db.upsert_contact(
                     public_key=sender_key,
                     name=sender_name,  # empty string won't overwrite existing name
-                    type=known.get('type') or 0,
-                    flags=known.get('flags') or 0,
+                    type=on_device.get('type'),
+                    flags=on_device.get('flags'),
                     source='message',
                 )
                 # Earlier DMs from this sender, stored while its key was unknown
@@ -1202,7 +1201,9 @@ class DeviceManager:
                 contact = (self.mc.contacts or {}).get(pubkey, {})
                 name = contact.get('adv_name', contact.get('name', ''))
 
-            adv_type = contact.get('type', data.get('adv_type', 0))
+            # None when neither the device nor the advert names the type
+            known_type = contact.get('type', data.get('adv_type'))
+            adv_type = known_type if known_type is not None else 0
             adv_lat = contact.get('adv_lat', data.get('adv_lat'))
             adv_lon = contact.get('adv_lon', data.get('adv_lon'))
 
@@ -1216,11 +1217,14 @@ class DeviceManager:
                 snr=data.get('snr'),
             )
 
-            # Upsert to contacts with last_advert timestamp
+            # Upsert to contacts with last_advert timestamp. Flags come only
+            # from the device contact; a missing type (None) or missing flags
+            # leave the stored values in place.
             self.db.upsert_contact(
                 public_key=pubkey,
                 name=name,
-                type=adv_type,
+                type=known_type,
+                flags=contact.get('flags'),
                 adv_lat=adv_lat,
                 adv_lon=adv_lon,
                 last_advert=str(int(time.time())),
@@ -1787,10 +1791,15 @@ class DeviceManager:
                 if last_adv and isinstance(last_adv, (int, float)) and last_adv > 0
                 else str(int(time.time()))
             )
+            # The firmware has already added it: the frame is the device's
+            # own record, flags and path included
             self.db.upsert_contact(
                 public_key=pubkey,
                 name=name,
                 type=data.get('type', data.get('adv_type', 0)),
+                flags=data.get('flags'),
+                out_path=data.get('out_path', ''),
+                out_path_len=data.get('out_path_len', 0),
                 adv_lat=data.get('adv_lat'),
                 adv_lon=data.get('adv_lon'),
                 last_advert=last_advert_val,
