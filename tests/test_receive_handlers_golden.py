@@ -576,17 +576,21 @@ class TestRxLog:
         assert device.dm._last_rx_at == NOW
 
 
-@pytest.mark.pinned_bug('audit-10.1-liveness-rx-log-only')
 @pytest.mark.parametrize('event', [
     channel_msg('Kosu: hi'), dm_msg('hi'), ack('a0000001'),
     Event(EventType.ADVERTISEMENT, {'public_key': KEY}, {'public_key': KEY}),
 ], ids=['channel', 'dm', 'ack', 'advert'])
-def test_only_rx_log_moves_the_liveness_clock(device, db, cache_invalidations, event):
-    # Audit 10.1: _last_rx_at advances only on connect and RX_LOG_DATA, so a
-    # quiet mesh looks dead to the liveness watcher even while other pushes
-    # arrive. Stage 3: any event from the device counts as liveness.
+def test_any_device_event_moves_the_liveness_clock(device, db, cache_invalidations, event):
+    # Was pinned_bug audit-10.1-liveness-rx-log-only: only RX_LOG_DATA moved
+    # the clock, so a quiet mesh looked dead to the liveness watcher. Since R3
+    # every subscribed push except DISCONNECTED counts.
     device.mc.contacts_dirty = False
     device.receive(event)
+    assert device.dm._last_rx_at == NOW
+
+
+def test_disconnected_does_not_move_the_liveness_clock(device, db, reconnect):
+    device.receive(disconnected())
     assert device.dm._last_rx_at == 0.0
 
 

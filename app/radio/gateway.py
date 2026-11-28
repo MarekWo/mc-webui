@@ -106,6 +106,10 @@ class RadioGateway:
 
     # -- reconnect and liveness (moved verbatim from DeviceManager, R3) ------
 
+    def touch(self) -> None:
+        """Record that the device just sent something (the liveness clock)."""
+        self._last_rx_at = time.time()
+
     async def connect_with_retry(self, max_retries: int = 10, base_delay: float = 5.0):
         """Try to connect to device, retrying on failure."""
         for attempt in range(1, max_retries + 1):

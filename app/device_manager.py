@@ -690,6 +690,13 @@ class DeviceManager:
                 logger.debug(f"DB upsert for channel {channel_idx} failed: {e}")
         return secret
 
+    def _moves_liveness_clock(self, handler):
+        """Any push from the device proves the link is alive, not only RX_LOG_DATA."""
+        async def handle(event):
+            self._gateway.touch()
+            return await handler(event)
+        return handle
+
     async def _subscribe_events(self):
         """Subscribe to all relevant device events."""
         from meshcore.events import EventType
@@ -707,6 +714,8 @@ class DeviceManager:
         ]
 
         for event_type, handler in handlers:
+            if event_type != EventType.DISCONNECTED:
+                handler = self._moves_liveness_clock(handler)
             sub = self.mc.subscribe(event_type, handler)
             self._subscriptions.append(sub)
             logger.debug(f"Subscribed to {event_type.value}")
