@@ -248,7 +248,6 @@ class TestChannelMessage:
 # ----------------------------------------------------------------------------
 
 class TestDirectMessage:
-    @pytest.mark.pinned_bug('new-dm-sender-reads-name')
     def test_golden_sender_known_on_the_device(self, device, db):
         device.mc.add(contact(KEY, name='Kosu', type=1))
         event = dm_msg('hi there')
@@ -266,18 +265,16 @@ class TestDirectMessage:
             'delivery_max_attempts': None, 'delivery_path': None,
             'delivery_path_hash_size': 1,  # column default
         }
-        # Possible bug (not in the audit): the handler reads contact['name'],
-        # but mc.contacts entries carry 'adv_name', so a device contact yields
-        # no name: the contact row is created nameless and the emit falls back
-        # to the key prefix.
+        # Was pinned_bug new-dm-sender-reads-name (fixed on dev, 34d0550 and
+        # b870dc4): the name comes from the device contact's 'adv_name', and
+        # its type is kept.
         [c] = rows(db, 'contacts')
-        assert (c['public_key'], c['name'], c['source'], c['type']) == (KEY, '', 'message', 0)
+        assert (c['public_key'], c['name'], c['source'], c['type']) == (KEY, 'Kosu', 'message', 1)
         assert emits(device) == [('new_message', '/chat', {
-            'type': 'dm', 'contact_pubkey': KEY, 'sender': KEY[:12],
+            'type': 'dm', 'contact_pubkey': KEY, 'sender': 'Kosu',
             'content': 'hi there', 'timestamp': NOW, 'id': 1, 'txt_type': 0,
         })]
 
-    @pytest.mark.pinned_bug('new-dm-upsert-resets-type-flags')
     def test_sender_resolved_from_the_db_cache(self, device, db):
         db.upsert_contact(KEY, name='Kosu', type=2, flags=1, source='advert')
         device.receive(dm_msg('hi'))
@@ -286,10 +283,9 @@ class TestDirectMessage:
         assert emits(device)[0][2]['sender'] == 'Kosu'
         c = rows(db, 'contacts')[0]
         assert (c['name'], c['source']) == ('Kosu', 'message')
-        # Possible bug (not in the audit): the DM upsert passes no type/flags
-        # and upsert_contact overwrites both on conflict, so a repeater (type 2)
-        # that sends a DM becomes type 0 and loses its flags.
-        assert (c['type'], c['flags']) == (0, 0)
+        # Was pinned_bug new-dm-upsert-resets-type-flags (fixed on dev,
+        # b870dc4): the DM upsert keeps the stored type and flags.
+        assert (c['type'], c['flags']) == (2, 1)
 
     def test_device_source_survives_the_message_upsert(self, device, db):
         db.upsert_contact(KEY, name='Kosu', type=1, source='device')

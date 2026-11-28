@@ -392,8 +392,11 @@ def receiver(loop):
     return dm
 
 
-def put_on_radio(dm, key, in_db=True):
-    dm.mc.contacts[key] = {'public_key': key, 'adv_name': 'Kosu', 'name': 'Kosu'}
+def put_on_radio(dm, key, in_db=True, **fields):
+    # mc.contacts entries as the meshcore library builds them: the name is
+    # 'adv_name', there is no 'name' key
+    dm.mc.contacts[key] = {'public_key': key, 'adv_name': 'Kosu', 'type': 1, 'flags': 0,
+                           **fields}
     if in_db:
         dm.db.upsert_contact(key, name='Kosu', source='device')
 
@@ -459,3 +462,70 @@ class TestIncomingPrefix:
 
         assert dm_rows(receiver.db)[0]['contact_pubkey'] == PUB
         assert [c['contact_pubkey'] for c in receiver.db.get_dm_conversations()] == [PUB]
+
+
+class TestIncomingSenderName:
+    """The sender's name comes from the device contact ('adv_name') when the
+    database does not know the contact yet."""
+
+    def contact_name(self, db, key):
+        with db._connect() as conn:
+            return conn.execute('SELECT name FROM contacts WHERE public_key = ?',
+                                (key,)).fetchone()['name']
+
+    def test_prefix_sender_known_only_on_the_device(self, receiver):
+        put_on_radio(receiver, PUB, in_db=False)
+
+        receive(receiver, incoming(PUB[:12]))
+
+        assert receiver.emitted[0][1]['sender'] == 'Kosu'
+        assert self.contact_name(receiver.db, PUB) == 'Kosu'
+
+    def test_full_key_sender_known_only_on_the_device(self, receiver):
+        put_on_radio(receiver, PUB, in_db=False)
+        event = incoming(PUB[:12])
+        event.payload['public_key'] = PUB
+
+        receive(receiver, event)
+
+        assert receiver.emitted[0][1]['sender'] == 'Kosu'
+        assert self.contact_name(receiver.db, PUB) == 'Kosu'
+
+    def test_sender_found_after_a_contacts_refresh(self, receiver):
+        receiver.on_refresh = lambda: put_on_radio(receiver, PUB, in_db=False)
+
+        receive(receiver, incoming(PUB[:12]))
+
+        assert receiver.emitted[0][1]['sender'] == 'Kosu'
+
+
+class TestIncomingSenderTypeAndFlags:
+    """A DM carries no contact type or flags; the upsert must not reset them."""
+
+    def type_and_flags(self, db, key):
+        c = db.get_contact(key)
+        return c['type'], c['flags']
+
+    def test_repeater_known_only_in_the_db_stays_a_repeater(self, receiver):
+        receiver.db.upsert_contact(PUB, name='Hill', type=2, flags=1, source='advert')
+
+        receive(receiver, incoming(PUB[:12]))
+
+        assert self.type_and_flags(receiver.db, PUB) == (2, 1)
+        assert receiver.db.get_contact(PUB)['source'] == 'message'
+        assert receiver.emitted[0][1]['sender'] == 'Hill'
+
+    def test_device_contact_supplies_type_and_flags(self, receiver):
+        put_on_radio(receiver, PUB, in_db=False, type=2, flags=1)
+
+        receive(receiver, incoming(PUB[:12]))
+
+        assert self.type_and_flags(receiver.db, PUB) == (2, 1)
+
+    def test_device_contact_wins_over_a_stale_db_row(self, receiver):
+        receiver.db.upsert_contact(PUB, name='Hill', type=1, flags=0, source='advert')
+        put_on_radio(receiver, PUB, in_db=False, type=2, flags=1)
+
+        receive(receiver, incoming(PUB[:12]))
+
+        assert self.type_and_flags(receiver.db, PUB) == (2, 1)

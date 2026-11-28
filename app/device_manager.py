@@ -249,6 +249,11 @@ def describe_contact_flags(flags: int) -> str:
     return ', '.join(names) or 'none'
 
 
+def _device_contact_name(contact: Dict) -> str:
+    """Name of an mc.contacts entry: the library stores it as 'adv_name'."""
+    return (contact or {}).get('adv_name') or (contact or {}).get('name') or ''
+
+
 def _device_contact_record(contact: Dict) -> Dict:
     """Complete a contact dict for meshcore's add_contact()/update_contact().
 
@@ -772,15 +777,13 @@ class DeviceManager:
             logger.warning(f"_refresh_channel_secret({channel_idx}) failed: {e}")
             return self._channel_secrets.get(channel_idx)
         if not info:
-            # idx is empty on the device — drop any stale cache entry
-            old = self._channel_secrets.pop(channel_idx, None)
-            if old is not None:
-                logger.info(f"Channel idx {channel_idx} no longer exists on device — cleared stale cache")
-                try:
-                    self.db.delete_channel(channel_idx)
-                except Exception:
-                    pass
-            return None
+            # get_channel_info() returns None for a timeout, a lost reply or an
+            # empty payload: the read failed, which says nothing about the
+            # slot. Keep the cache and the channels row (an empty slot comes
+            # back as a CHANNEL_INFO without a name, never as None).
+            logger.warning(f"_refresh_channel_secret({channel_idx}): no reply, "
+                           f"keeping the cached secret")
+            return self._channel_secrets.get(channel_idx)
         secret = info.get('secret') or ''
         name = info.get('name') or ''
         if not (isinstance(secret, str) and len(secret) == 32 and secret != '0' * 32):
@@ -1068,10 +1071,10 @@ class DeviceManager:
             return '', ''
         if len(key) == 64:
             contact = (self.mc.contacts or {}).get(key) or {} if self.mc else {}
-            return key, contact.get('name', '')
+            return key, _device_contact_name(contact)
         matches = self._match_contact_key(key)
         if len(matches) == 1:
-            return matches[0]['public_key'].lower(), matches[0].get('name', '')
+            return matches[0]['public_key'].lower(), _device_contact_name(matches[0])
         if matches:
             logger.warning(f"DM sender prefix {key} matches {len(matches)} contacts")
             return key, ''
@@ -1086,7 +1089,7 @@ class DeviceManager:
             matches = self._match_contact_key(key)
             if len(matches) == 1:
                 logger.info(f"DM sender {key} resolved after a contacts refresh")
-                return matches[0]['public_key'].lower(), matches[0].get('name', '')
+                return matches[0]['public_key'].lower(), _device_contact_name(matches[0])
         return key, ''
 
     async def _on_dm_received(self, event):
@@ -1140,10 +1143,16 @@ class DeviceManager:
             is_blocked = not orphan and self.db.is_contact_blocked(sender_key)
 
             if not orphan:
-                # Only upsert with name if we have a real name (not just a prefix)
+                # upsert_contact overwrites type and flags, and a DM carries
+                # neither: take them from the device contact, else keep the
+                # stored ones, so a repeater does not turn into a plain contact
+                known = ((self.mc.contacts or {}).get(sender_key) if self.mc else None) \
+                    or self.db.get_contact(sender_key) or {}
                 self.db.upsert_contact(
                     public_key=sender_key,
                     name=sender_name,  # empty string won't overwrite existing name
+                    type=known.get('type') or 0,
+                    flags=known.get('flags') or 0,
                     source='message',
                 )
                 # Earlier DMs from this sender, stored while its key was unknown

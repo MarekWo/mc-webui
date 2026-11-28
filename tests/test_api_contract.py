@@ -425,9 +425,9 @@ CASES = [
                                        'suppress_advert_notifications': False,
                                        'auto_ignore_new_adverts': False},
       bug_nc=NC_STATUS),
-    # get_all_names() returns a list and the route calls .get() on it: 500
-    # whenever an advert exists (the UI does not call this route)
-    G('/api/advertisements', bug='new-advertisements-names'),
+    # Was pinned_bug new-advertisements-names (500 whenever an advert
+    # existed); fixed on dev in 27fd8c4. The UI does not call this route.
+    G('/api/advertisements'),
 
     # --- settings -----------------------------------------------------------
     G('/api/chat/settings'),

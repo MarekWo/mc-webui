@@ -12,6 +12,14 @@ For deep technical notes, see [architecture.md](architecture.md). For the full g
 
 ### Fixes
 
+- **A repeater that sends you a direct message stays a repeater.** Receiving a direct message rewrote the sender's stored contact as a plain chat contact and cleared its flags, for example a repeater's reply to a remote command. A contact the radio holds was put right by the next contact sync; one known only from adverts stayed wrong. The type and flags are now taken from the radio's contact list, or kept as they were stored.
+
+- **A direct message from a contact the radio knows but the app has not stored yet shows the sender's name.** The name was looked up under the wrong field of the radio's contact list, so such a message appeared under the start of the sender's key, and the contact was saved without a name.
+
+- **A channel no longer vanishes when the radio does not answer right after a message is sent.** After each channel message the app reads the channel back from the radio. When that read timed out or came back empty, the app took it to mean the channel had been removed and deleted it from its list, and the message lost its repeater tracking. A failed read now changes nothing; channels are still pruned when the radio itself reports a slot as empty.
+
+- **`GET /api/advertisements` works again.** The advert history route answered *500 Internal Server Error* as soon as any advert was stored. The web page does not use this route, so only API users were affected.
+
 - **A direct message from a contact the app had not loaded yet no longer creates a nameless half-contact.** The radio names a message's sender by the start of its key only. When the app did not have that contact yet, for example one the radio had just added by itself, it filed the message under a new contact keyed by that fragment, apart from the real one. The app now reloads the radio's contacts and files the message under the right contact. If even that fails, the message is kept without a contact and joins the right conversation as soon as the contact is known, on the sender's next message or the next contact sync.
 
 - **Sending a direct message through the API answers with a status that fits the error.** Every failed send used to come back as *500 Internal Server Error*, including a mistake on the caller's side. Now an unknown contact is *404*, a missing field or a key prefix that matches several contacts is *400*, and a radio that is not connected is *503*. *500* is left for a radio that refused the message or did not answer. The web page shows the same messages as before.

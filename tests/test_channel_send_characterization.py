@@ -497,24 +497,24 @@ class TestChannelRereadFailures:
 
     @pytest.mark.parametrize('reply', [TimeoutError(), None, OK],
                              ids=['timeout', 'none', 'empty_ok'])
-    @pytest.mark.pinned_bug('new-reread-failure-deletes-channel')
-    def test_unanswered_reread_forgets_the_channel(self, radio, db, reply):
+    def test_unanswered_reread_keeps_the_channel(self, radio, db, reply):
         """get_channel_info() returns None for an exception, a None reply or
-        an empty payload, and _refresh_channel_secret reads None as "slot is
-        empty": it drops the cached secret and deletes the channels row.
-        Possible bug, not in the audit (listed in the T8 report)."""
+        an empty payload. That is a failed read, not an empty slot: the cached
+        secret and the channels row stay, and the message gets echo candidates
+        and a raw_packet from the cached secret. Was pinned as
+        new-reread-failure-deletes-channel; fixed on dev in 904941d."""
         db.upsert_channel(IDX, CHANNEL, SECRET)
         radio.commands.reply('get_channel', reply)
 
         result = radio.dm.send_channel_message(IDX, 'hello')
 
         assert result['success'] is True
-        assert IDX not in radio.dm._channel_secrets
-        assert db.get_channels() == []
+        assert radio.dm._channel_secrets == {IDX: SECRET}
+        assert len(db.get_channels()) == 1
         row = db.get_channel_message_by_id(result['id'])
-        assert row['raw_packet'] is None
-        assert radio.dm._pending_echoes[0]['expected_payloads'] is None
-        assert radio.dm._pending_echoes[0]['guess_pkt_payload'] is None
+        assert row['raw_packet'] is not None
+        assert radio.dm._pending_echoes[0]['expected_payloads']
+        assert radio.dm._pending_echoes[0]['guess_pkt_payload'] == payload(TS, 'hello')
 
     @pytest.mark.pinned_bug('audit-10.2-error-reread-as-no-secret')
     @pytest.mark.parametrize('reply', [LOST, REFUSED], ids=['lost', 'refused'])

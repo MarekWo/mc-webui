@@ -159,17 +159,47 @@
  },
  "GET /api/advertisements [connected]": {
   "shape": {
-   "error": "str",
+   "advertisements": [
+    {
+     "contact_name": "str",
+     "created_at": "str",
+     "id": "int",
+     "lat": "float",
+     "lon": "float",
+     "name": "str",
+     "public_key": "str",
+     "raw_payload": "null",
+     "snr": "float",
+     "timestamp": "int",
+     "type": "int"
+    }
+   ],
+   "count": "int",
    "success": "bool"
   },
-  "status": 500
+  "status": 200
  },
  "GET /api/advertisements [not connected]": {
   "shape": {
-   "error": "str",
+   "advertisements": [
+    {
+     "contact_name": "str",
+     "created_at": "str",
+     "id": "int",
+     "lat": "float",
+     "lon": "float",
+     "name": "str",
+     "public_key": "str",
+     "raw_payload": "null",
+     "snr": "float",
+     "timestamp": "int",
+     "type": "int"
+    }
+   ],
+   "count": "int",
    "success": "bool"
   },
-  "status": 500
+  "status": 200
  },
  "GET /api/analyzers [connected]": {
   "shape": {

@@ -132,3 +132,47 @@ def test_nothing_is_pruned_when_the_device_reports_no_channel_at_all(db):
     scan(db, FakeFirmware({}))
 
     assert stored(db) == {0: 'Public', 2: '#kept'}
+
+
+# ----------------------------------------------------------------------------
+# Single-slot re-read after a send (_refresh_channel_secret)
+# ----------------------------------------------------------------------------
+
+def rereader(db, reply):
+    """A connected manager whose get_channel re-read gets ``reply``
+    (an exception is raised, anything else returned)."""
+    manager = DeviceManager(config=SimpleNamespace(MC_DEVICE_NAME='auto'), db=db)
+    manager.mc = SimpleNamespace(commands=SimpleNamespace(get_channel=lambda idx: None))
+    manager._connected = True
+
+    def execute(command, timeout=None):
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+    manager.execute = execute
+    db.upsert_channel(3, '#test', SECRET)
+    manager._channel_secrets[3] = SECRET
+    return manager
+
+
+@pytest.mark.parametrize('reply', [TimeoutError(), None, Event(EventType.OK, {})],
+                         ids=['timeout', 'none', 'empty_payload'])
+def test_failed_reread_keeps_the_channel_and_its_secret(db, reply):
+    """A re-read that gets no answer used to be read as "slot is empty":
+    the cached secret was dropped and the channels row deleted."""
+    manager = rereader(db, reply)
+
+    assert manager._refresh_channel_secret(3) == SECRET
+    assert manager._channel_secrets == {3: SECRET}
+    assert stored(db) == {3: '#test'}
+
+
+def test_reread_picks_up_a_changed_secret(db):
+    new = '7a' * 16
+    manager = rereader(db, Event(EventType.CHANNEL_INFO, {
+        'channel_idx': 3, 'channel_name': '#test', 'channel_secret': bytes.fromhex(new),
+    }))
+
+    assert manager._refresh_channel_secret(3) == new
+    assert manager._channel_secrets == {3: new}
+    assert db.get_channels()[0]['secret'] == new
