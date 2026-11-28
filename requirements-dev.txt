@@ -1,0 +1,7 @@
+# Test and CI dependencies. The app's own pins come first, so tests run
+# against exactly what the image ships.
+-r requirements.txt
+
+pytest==9.2.0
+pytest-cov==7.0.0
+pip-audit==2.9.0

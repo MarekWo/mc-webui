@@ -23,8 +23,13 @@ import pytest
 
 WATCHDOG_PATH = Path(__file__).resolve().parent.parent / 'scripts' / 'watchdog' / 'watchdog.py'
 
-pytestmark = pytest.mark.skipif(
-    not WATCHDOG_PATH.exists(), reason='scripts/watchdog/watchdog.py is not available here')
+pytestmark = [
+    pytest.mark.skipif(
+        not WATCHDOG_PATH.exists(), reason='scripts/watchdog/watchdog.py is not available here'),
+    # The watchdog is a Linux host service: it imports fcntl at module level.
+    pytest.mark.skipif(
+        importlib.util.find_spec('fcntl') is None, reason='the watchdog needs fcntl (Linux only)'),
+]
 
 STATUS = {'name': 'mc-webui', 'exists': True, 'status': 'running', 'health': 'healthy'}
 

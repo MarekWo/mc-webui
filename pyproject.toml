@@ -1,0 +1,21 @@
+# Tool configuration only. mc-webui is not an installable package: the app
+# runs from the source tree (python -m app.main) and ships as a Docker image.
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# The repo lives in a synced folder (SynologyDrive) and is mounted read-only
+# in the Docker recipe, so no .pytest_cache.
+addopts = "-ra -p no:cacheprovider"
+markers = [
+    "characterization: freezes current behaviour ahead of the v3 refactor (stage 2); a failure means behaviour changed, not necessarily that it broke",
+    "pinned_bug(id): asserts behaviour that docs/v3/audit.md calls wrong (id = defect or section, e.g. 'D11'); stage 3 is expected to change these assertions on purpose",
+]
+filterwarnings = [
+    # APScheduler 3.10 still imports pkg_resources
+    "ignore:pkg_resources is deprecated:UserWarning",
+    "ignore::DeprecationWarning:pkg_resources",
+]
+
+[tool.coverage.run]
+source = ["app"]
+omit = ["app/version_frozen.py"]

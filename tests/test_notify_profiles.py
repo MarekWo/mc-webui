@@ -6,6 +6,7 @@ Run: python -m pytest tests/test_notify_profiles.py -v
 """
 
 import sqlite3
+from contextlib import closing
 import tempfile
 from pathlib import Path
 
@@ -156,7 +157,9 @@ class TestValidateProfile:
 
 class TestChannelNotifyState:
     def test_migration_adds_column(self, db):
-        with sqlite3.connect(db.db_path) as conn:
+        # closing(): sqlite3's own context manager commits but does not close,
+        # and an open handle blocks the temp dir cleanup on Windows.
+        with closing(sqlite3.connect(db.db_path)) as conn:
             cols = {r[1] for r in conn.execute("PRAGMA table_info(read_status)")}
         assert 'notify_profile' in cols
 

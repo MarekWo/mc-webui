@@ -1,0 +1,23 @@
+# Runs the pytest suite in a throwaway Python 3.11 container (the image's
+# Python), against the working tree. It never touches the mc-webui container,
+# its data or the radio.
+#
+#   docker compose -f docker-compose.test.yml run --rm tests
+#   docker compose -f docker-compose.test.yml run --rm tests -k retry -v
+#
+# Extra arguments go straight to pytest.
+services:
+  tests:
+    image: python:3.11-slim
+    working_dir: /src
+    volumes:
+      - ".:/src:ro"
+      - "pip-cache:/root/.cache/pip"
+    environment:
+      - PYTHONDONTWRITEBYTECODE=1
+      - PIP_DISABLE_PIP_VERSION_CHECK=1
+      - PIP_ROOT_USER_ACTION=ignore
+    entrypoint: ["sh", "-c", "pip install -q -r requirements-dev.txt && exec python -m pytest \"$@\"", "pytest"]
+
+volumes:
+  pip-cache:
