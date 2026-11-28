@@ -37,7 +37,7 @@ mc-webui apart from every other MeshCore client and they stay the core of v3.
 | # | Stage | Output | Status |
 |---|---|---|---|
 | 0 | Vision & target architecture | [feature baseline](feature-baseline.md); ADRs: [001 tech stack](adr-001-client-tech-stack.md) (Flutter accepted, notifications proposed), [002 protocol core](adr-002-protocol-core.md) (accepted), [003 server API & auth](adr-003-server-api-auth.md) (accepted), [004 repo layout & naming](adr-004-repository-layout-naming.md) (accepted), [005 Play listing](adr-005-play-listing-strategy.md) (option A accepted) | **done 2026-11-27** — 001 (stack), 002, 003, 004, 005 (option A) accepted; remaining open questions below block only stage 4 or later |
-| 1 | Backend audit against the target architecture | [audit](audit.md) with a backlog for stages 2 and 3 and a proposed module layout; [route map](audit-routes.md) | audit written 2026-11-27, verified by PM (structure, backlog, defects D1 and D7 checked in code); awaiting Marek's answers to its nine questions |
+| 1 | Backend audit against the target architecture | [audit](audit.md) with a backlog for stages 2 and 3 and a proposed module layout; [route map](audit-routes.md) | **done 2026-11-28** — verified by PM; all nine questions answered (audit section 13); defects D1–D10 and quick security items fixed on `dev` (14 commits, pushed) and merged into `v3` |
 | 2 | Safety net | pytest runnable everywhere, CI, characterization tests | not started |
 | 3 | Backend refactor on `v3` | split god modules, layering, versioned API contract | not started |
 | 4 | mc-app Android | first release (remote mode) | not started |
