@@ -10,9 +10,16 @@ class RadioRegistryRepository:
     def __init__(self, provider: ConnectionProvider):
         self._provider = provider
 
+    def _write(self, fn, *args):
+        writer = self._provider.writer
+        return writer.call(fn, *args) if writer is not None else fn(*args)
+
     def record_connected(self, public_key: str, db_file: str, name: Optional[str] = None,
                          at: Optional[int] = None) -> None:
         """Insert or refresh a radio; its file name follows the latest switch."""
+        return self._write(self._record_connected, public_key, db_file, name, at)
+
+    def _record_connected(self, public_key, db_file, name, at):
         now = int(at if at is not None else time.time())
         public_key = public_key.lower()
         with self._provider.transaction() as conn:
@@ -43,6 +50,9 @@ class RadioRegistryRepository:
     def register_seen(self, public_key: str, db_file: str, name: Optional[str] = None,
                       seen_at: Optional[int] = None) -> None:
         """Backfill a radio found on disk without touching an existing row."""
+        return self._write(self._register_seen, public_key, db_file, name, seen_at)
+
+    def _register_seen(self, public_key, db_file, name, seen_at):
         at = int(seen_at if seen_at is not None else time.time())
         with self._provider.transaction() as conn:
             conn.execute(

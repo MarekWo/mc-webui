@@ -46,7 +46,10 @@ class TestTestingMode:
         app = main.create_app(testing=True, database=db)
 
         assert started == []
-        assert set(threading.enumerate()) - threads_before == set()
+        # The database's own writer thread (R6, started by the first write) is
+        # storage, not an app service; anything else would be a leak.
+        new = {t for t in set(threading.enumerate()) - threads_before if t.name != 'db-writer'}
+        assert new == set()
         assert logging.getLogger().handlers == handlers_before
         assert archiver._scheduler is None
         assert app.config['TESTING'] is True

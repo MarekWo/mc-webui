@@ -207,7 +207,13 @@ def _migrate_db_to_pubkey(db, public_key: str, registry=None):
     uses and makes a radio change visible in the log; without it the file
     choice alone runs, as before R5.
     """
-    _choose_radio_db(db, public_key)
+    writer = getattr(db, '_writer', None)
+    if writer is not None:
+        # One job on the database's writer thread (R6): writes queued before
+        # it land in the old file, and none can reopen it mid-rename.
+        writer.call(_choose_radio_db, db, public_key)
+    else:
+        _choose_radio_db(db, public_key)
     if registry is not None:
         try:
             _record_radio(registry, public_key, db.db_path.name)
@@ -287,6 +293,8 @@ def _choose_radio_db(db, public_key: str):
     except Exception as e:
         logger.warning(f"WAL checkpoint before rename: {e}")
 
+    if hasattr(db, '_provider'):
+        db._provider.reset()          # close the writer's connection to the old name
     if _rename_db_files(current, target):
         db.db_path = target
         logger.info(f"Database renamed: {current.name} -> {target.name}")
@@ -1661,6 +1669,12 @@ def shutdown():
             device_manager.stop()
         except Exception as e:
             logger.error(f"Radio shutdown failed: {e}")
+    for name, database in (('Database', db), ('Server database', server_db)):
+        if database is not None:
+            try:
+                database.close(timeout=2.0)      # finish queued writes (R6)
+            except Exception as e:
+                logger.error(f"{name} shutdown failed: {e}")
     try:
         from app.archiver.manager import stop_scheduler
         stop_scheduler()

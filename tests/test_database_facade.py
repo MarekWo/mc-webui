@@ -3,6 +3,8 @@ methods are frozen here so splitting it into repositories drops none."""
 from app.database import Database
 
 PUBLIC_METHODS = {
+    'close',      # R6
+    'submit',     # R6
     'add_contact_path',
     'add_repeater',
     'cleanup_old_backups',

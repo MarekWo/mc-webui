@@ -198,3 +198,14 @@ def test_backfill_registers_radio_files_once(data_dir, registry):
     registry.record_connected(NEW_RADIO, 'moved.db')
     _backfill_radio_registry(registry, data_dir)  # not empty any more: no-op
     assert registry.get(NEW_RADIO)['db_file'] == 'moved.db'
+
+
+def test_rename_runs_on_the_writer_and_writes_follow_the_new_file(data_dir):
+    """R6: the writer's connection to the old name is closed before the rename."""
+    db = Database(data_dir / 'mc-webui.db')
+    db.set_device_info(OLD_RADIO, 'MarWoj')            # opens the writer's connection
+    _migrate_db_to_pubkey(db, OLD_RADIO)
+    db.insert_channel_message(channel_idx=0, sender='Kosu', content='after', timestamp=2)
+    assert db.db_path == data_dir / 'mc_9cebbd27.db'
+    assert not (data_dir / 'mc-webui.db').exists()
+    assert history(data_dir / 'mc_9cebbd27.db') == ['after']

@@ -630,6 +630,8 @@ def no_side_threads(monkeypatch):
     for thread in threading.enumerate():
         if thread.name == 'vacuum-worker':
             thread.join(timeout=30)
+    from app.storage.writer import stop_all
+    stop_all()      # database writer threads (R6) are per database, not leaks
     leaked = [t.name for t in threading.enumerate()
               if t not in before and t.is_alive() and t.name != 'test-device-loop']
     assert not leaked, f'threads outlived the test: {leaked}'

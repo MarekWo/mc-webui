@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Optional
 
 from app.storage.connection import ConnectionProvider
+from app.storage.writer import DatabaseWriter
 from app.storage.radio_db.maintenance import MaintenanceRepository
 from app.storage.radio_db.echoes import EchoRepository
 from app.storage.radio_db.direct_messages import DirectMessageRepository
@@ -35,6 +36,7 @@ class Database:
     """SQLite database with WAL mode for mc-webui v2."""
 
     def __init__(self, db_path: Path, backup_dir: Optional[Path] = None):
+        self._provider = None
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         # Where a backup goes before a schema upgrade (create_app passes the
@@ -42,6 +44,9 @@ class Database:
         self.backup_dir = Path(backup_dir) if backup_dir else self.db_path.parent / 'backups'
         # Follows self.db_path, which main.py re-points at device connect.
         self._provider = ConnectionProvider(lambda: self.db_path)
+        # Every write runs on this thread, on one connection (R6, ADR-006).
+        self._writer = DatabaseWriter('db-writer', self._provider.open)
+        self._provider.writer = self._writer
         self.maintenance_repo = MaintenanceRepository(self._provider)
         self.echo_repo = EchoRepository(self._provider)
         self.direct_message_repo = DirectMessageRepository(self._provider)
@@ -58,6 +63,26 @@ class Database:
         self.device_repo = DeviceRepository(self._provider)
         self._init_db()
 
+    @property
+    def db_path(self) -> Path:
+        return self._db_path
+
+    @db_path.setter
+    def db_path(self, value) -> None:
+        # Re-pointed at device connect (main._choose_radio_db): the writer's
+        # connection to the old file is closed after the jobs queued for it.
+        self._db_path = Path(value)
+        if self._provider is not None:
+            self._provider.reset()
+
+    def submit(self, fn, *args, **kwargs):
+        """Run ``fn`` as a job on the writer thread; returns a Future."""
+        return self._writer.submit(fn, *args, **kwargs)
+
+    def close(self, timeout: float = 2.0) -> bool:
+        """Finish queued writes and end the writer thread (it restarts on demand)."""
+        return self._writer.stop(timeout)
+
     def _init_db(self):
         """Create or upgrade the schema (app/storage/migrations/radio) and enable WAL."""
         result = migrate(self.db_path, RADIO_MIGRATIONS, backup_dir=self.backup_dir)
@@ -73,7 +98,7 @@ class Database:
     # ================================================================
 
     def set_device_info(self, *args, **kwargs):
-        return self.device_repo.set_device_info(*args, **kwargs)
+        return self._writer.call(self.device_repo.set_device_info, *args, **kwargs)
 
     def get_device_info(self, *args, **kwargs):
         return self.device_repo.get_device_info(*args, **kwargs)
@@ -86,7 +111,7 @@ class Database:
     # ================================================================
 
     def upsert_contact(self, *args, **kwargs):
-        return self.contact_repo.upsert_contact(*args, **kwargs)
+        return self._writer.call(self.contact_repo.upsert_contact, *args, **kwargs)
 
     def get_contacts(self, *args, **kwargs):
         return self.contact_repo.get_contacts(*args, **kwargs)
@@ -101,26 +126,26 @@ class Database:
         return self.contact_repo.get_contact_by_name(*args, **kwargs)
 
     def delete_contact(self, *args, **kwargs):
-        return self.contact_repo.delete_contact(*args, **kwargs)
+        return self._writer.call(self.contact_repo.delete_contact, *args, **kwargs)
 
     def hard_delete_contact(self, *args, **kwargs):
-        return self.contact_repo.hard_delete_contact(*args, **kwargs)
+        return self._writer.call(self.contact_repo.hard_delete_contact, *args, **kwargs)
 
     def downgrade_stale_device_contacts(self, *args, **kwargs):
-        return self.contact_repo.downgrade_stale_device_contacts(*args, **kwargs)
+        return self._writer.call(self.contact_repo.downgrade_stale_device_contacts, *args, **kwargs)
 
     def set_contact_protected(self, *args, **kwargs):
-        return self.contact_repo.set_contact_protected(*args, **kwargs)
+        return self._writer.call(self.contact_repo.set_contact_protected, *args, **kwargs)
 
     # ================================================================
     # Ignored / Blocked Contacts
     # ================================================================
 
     def set_contact_ignored(self, *args, **kwargs):
-        return self.contact_repo.set_contact_ignored(*args, **kwargs)
+        return self._writer.call(self.contact_repo.set_contact_ignored, *args, **kwargs)
 
     def set_contact_blocked(self, *args, **kwargs):
-        return self.contact_repo.set_contact_blocked(*args, **kwargs)
+        return self._writer.call(self.contact_repo.set_contact_blocked, *args, **kwargs)
 
     def is_contact_ignored(self, *args, **kwargs):
         return self.contact_repo.is_contact_ignored(*args, **kwargs)
@@ -135,7 +160,7 @@ class Database:
         return self.contact_repo.get_blocked_keys(*args, **kwargs)
 
     def set_name_blocked(self, *args, **kwargs):
-        return self.contact_repo.set_name_blocked(*args, **kwargs)
+        return self._writer.call(self.contact_repo.set_name_blocked, *args, **kwargs)
 
     def get_blocked_names_list(self, *args, **kwargs):
         return self.contact_repo.get_blocked_names_list(*args, **kwargs)
@@ -158,13 +183,13 @@ class Database:
         return self.settings_repo.get_setting(*args, **kwargs)
 
     def set_setting(self, *args, **kwargs):
-        return self.settings_repo.set_setting(*args, **kwargs)
+        return self._writer.call(self.settings_repo.set_setting, *args, **kwargs)
 
     def get_setting_json(self, *args, **kwargs):
         return self.settings_repo.get_setting_json(*args, **kwargs)
 
     def set_setting_json(self, *args, **kwargs):
-        return self.settings_repo.set_setting_json(*args, **kwargs)
+        return self._writer.call(self.settings_repo.set_setting_json, *args, **kwargs)
 
     def migrate_protected_contacts_from_file(self, settings_path) -> int:
         """One-time migration: import protected_contacts from .webui_settings.json into DB.
@@ -250,20 +275,20 @@ class Database:
     # ================================================================
 
     def upsert_channel(self, *args, **kwargs):
-        return self.channel_repo.upsert_channel(*args, **kwargs)
+        return self._writer.call(self.channel_repo.upsert_channel, *args, **kwargs)
 
     def get_channels(self, *args, **kwargs):
         return self.channel_repo.get_channels(*args, **kwargs)
 
     def delete_channel(self, *args, **kwargs):
-        return self.channel_repo.delete_channel(*args, **kwargs)
+        return self._writer.call(self.channel_repo.delete_channel, *args, **kwargs)
 
     # ================================================================
     # Regions (MeshCore flood scopes)
     # ================================================================
 
     def create_region(self, *args, **kwargs):
-        return self.region_repo.create_region(*args, **kwargs)
+        return self._writer.call(self.region_repo.create_region, *args, **kwargs)
 
     def list_regions(self, *args, **kwargs):
         return self.region_repo.list_regions(*args, **kwargs)
@@ -275,10 +300,10 @@ class Database:
         return self.region_repo.get_region_by_name(*args, **kwargs)
 
     def delete_region(self, *args, **kwargs):
-        return self.region_repo.delete_region(*args, **kwargs)
+        return self._writer.call(self.region_repo.delete_region, *args, **kwargs)
 
     def set_default_region(self, *args, **kwargs):
-        return self.region_repo.set_default_region(*args, **kwargs)
+        return self._writer.call(self.region_repo.set_default_region, *args, **kwargs)
 
     def get_default_region(self, *args, **kwargs):
         return self.region_repo.get_default_region(*args, **kwargs)
@@ -307,7 +332,7 @@ class Database:
         self.set_setting(self._LETSMESH_SEED_FLAG, '1')
 
     def create_analyzer(self, *args, **kwargs):
-        return self.analyzer_repo.create_analyzer(*args, **kwargs)
+        return self._writer.call(self.analyzer_repo.create_analyzer, *args, **kwargs)
 
     def list_analyzers(self, *args, **kwargs):
         return self.analyzer_repo.list_analyzers(*args, **kwargs)
@@ -316,20 +341,20 @@ class Database:
         return self.analyzer_repo.get_analyzer(*args, **kwargs)
 
     def update_analyzer(self, *args, **kwargs):
-        return self.analyzer_repo.update_analyzer(*args, **kwargs)
+        return self._writer.call(self.analyzer_repo.update_analyzer, *args, **kwargs)
 
     def delete_analyzer(self, *args, **kwargs):
-        return self.analyzer_repo.delete_analyzer(*args, **kwargs)
+        return self._writer.call(self.analyzer_repo.delete_analyzer, *args, **kwargs)
 
     def set_default_analyzer(self, *args, **kwargs):
-        return self.analyzer_repo.set_default_analyzer(*args, **kwargs)
+        return self._writer.call(self.analyzer_repo.set_default_analyzer, *args, **kwargs)
 
     # ================================================================
     # Observer brokers (MQTT targets for packet capture publishing)
     # ================================================================
 
     def create_observer_broker(self, *args, **kwargs):
-        return self.observer_broker_repo.create_observer_broker(*args, **kwargs)
+        return self._writer.call(self.observer_broker_repo.create_observer_broker, *args, **kwargs)
 
     def list_observer_brokers(self, *args, **kwargs):
         return self.observer_broker_repo.list_observer_brokers(*args, **kwargs)
@@ -338,10 +363,10 @@ class Database:
         return self.observer_broker_repo.get_observer_broker(*args, **kwargs)
 
     def update_observer_broker(self, *args, **kwargs):
-        return self.observer_broker_repo.update_observer_broker(*args, **kwargs)
+        return self._writer.call(self.observer_broker_repo.update_observer_broker, *args, **kwargs)
 
     def delete_observer_broker(self, *args, **kwargs):
-        return self.observer_broker_repo.delete_observer_broker(*args, **kwargs)
+        return self._writer.call(self.observer_broker_repo.delete_observer_broker, *args, **kwargs)
 
     # ================================================================
     # My Repeaters (saved repeater logins for the admin panel)
@@ -354,19 +379,19 @@ class Database:
         return self.repeater_repo.get_repeater(*args, **kwargs)
 
     def add_repeater(self, *args, **kwargs):
-        return self.repeater_repo.add_repeater(*args, **kwargs)
+        return self._writer.call(self.repeater_repo.add_repeater, *args, **kwargs)
 
     def set_repeater_password(self, *args, **kwargs):
-        return self.repeater_repo.set_repeater_password(*args, **kwargs)
+        return self._writer.call(self.repeater_repo.set_repeater_password, *args, **kwargs)
 
     def update_repeater_login(self, *args, **kwargs):
-        return self.repeater_repo.update_repeater_login(*args, **kwargs)
+        return self._writer.call(self.repeater_repo.update_repeater_login, *args, **kwargs)
 
     def delete_repeater(self, *args, **kwargs):
-        return self.repeater_repo.delete_repeater(*args, **kwargs)
+        return self._writer.call(self.repeater_repo.delete_repeater, *args, **kwargs)
 
     def set_channel_scope(self, *args, **kwargs):
-        return self.region_repo.set_channel_scope(*args, **kwargs)
+        return self._writer.call(self.region_repo.set_channel_scope, *args, **kwargs)
 
     def get_channel_scope(self, *args, **kwargs):
         return self.region_repo.get_channel_scope(*args, **kwargs)
@@ -379,7 +404,7 @@ class Database:
     # ================================================================
 
     def insert_channel_message(self, *args, **kwargs):
-        return self.channel_message_repo.insert_channel_message(*args, **kwargs)
+        return self._writer.call(self.channel_message_repo.insert_channel_message, *args, **kwargs)
 
     def get_channel_message_by_id(self, *args, **kwargs):
         return self.channel_message_repo.get_channel_message_by_id(*args, **kwargs)
@@ -397,14 +422,14 @@ class Database:
         return self.channel_message_repo.get_channel_messages_by_date(*args, **kwargs)
 
     def delete_channel_messages(self, *args, **kwargs):
-        return self.channel_message_repo.delete_channel_messages(*args, **kwargs)
+        return self._writer.call(self.channel_message_repo.delete_channel_messages, *args, **kwargs)
 
     # ================================================================
     # Direct Messages
     # ================================================================
 
     def insert_direct_message(self, *args, **kwargs):
-        return self.direct_message_repo.insert_direct_message(*args, **kwargs)
+        return self._writer.call(self.direct_message_repo.insert_direct_message, *args, **kwargs)
 
     def get_dm_messages(self, *args, **kwargs):
         return self.direct_message_repo.get_dm_messages(*args, **kwargs)
@@ -417,7 +442,7 @@ class Database:
     # ================================================================
 
     def insert_ack(self, *args, **kwargs):
-        return self.echo_repo.insert_ack(*args, **kwargs)
+        return self._writer.call(self.echo_repo.insert_ack, *args, **kwargs)
 
     def get_ack_for_dm(self, *args, **kwargs):
         return self.echo_repo.get_ack_for_dm(*args, **kwargs)
@@ -426,29 +451,29 @@ class Database:
         return self.direct_message_repo.get_dm_by_id(*args, **kwargs)
 
     def update_dm_delivery_info(self, *args, **kwargs):
-        return self.direct_message_repo.update_dm_delivery_info(*args, **kwargs)
+        return self._writer.call(self.direct_message_repo.update_dm_delivery_info, *args, **kwargs)
 
     def update_dm_delivery_status(self, *args, **kwargs):
-        return self.direct_message_repo.update_dm_delivery_status(*args, **kwargs)
+        return self._writer.call(self.direct_message_repo.update_dm_delivery_status, *args, **kwargs)
 
     def get_recent_delivered_dm_with_empty_path(self, *args, **kwargs):
         return self.direct_message_repo.get_recent_delivered_dm_with_empty_path(*args, **kwargs)
 
     def relink_orphaned_dms(self, *args, **kwargs):
-        return self.direct_message_repo.relink_orphaned_dms(*args, **kwargs)
+        return self._writer.call(self.direct_message_repo.relink_orphaned_dms, *args, **kwargs)
 
     def find_dm_duplicate(self, *args, **kwargs):
         return self.direct_message_repo.find_dm_duplicate(*args, **kwargs)
 
     def relink_orphaned_incoming_dms(self, *args, **kwargs):
-        return self.direct_message_repo.relink_orphaned_incoming_dms(*args, **kwargs)
+        return self._writer.call(self.direct_message_repo.relink_orphaned_incoming_dms, *args, **kwargs)
 
     # ================================================================
     # Echoes
     # ================================================================
 
     def insert_echo(self, *args, **kwargs):
-        return self.echo_repo.insert_echo(*args, **kwargs)
+        return self._writer.call(self.echo_repo.insert_echo, *args, **kwargs)
 
     def get_echoes_for_message(self, *args, **kwargs):
         return self.echo_repo.get_echoes_for_message(*args, **kwargs)
@@ -457,10 +482,10 @@ class Database:
         return self.echo_repo.get_echoes_for_payloads(*args, **kwargs)
 
     def update_message_pkt_payload(self, *args, **kwargs):
-        return self.channel_message_repo.update_message_pkt_payload(*args, **kwargs)
+        return self._writer.call(self.channel_message_repo.update_message_pkt_payload, *args, **kwargs)
 
     def update_message_raw_packet(self, *args, **kwargs):
-        return self.channel_message_repo.update_message_raw_packet(*args, **kwargs)
+        return self._writer.call(self.channel_message_repo.update_message_raw_packet, *args, **kwargs)
 
     def has_own_channel_message_with_pkt_payload(self, *args, **kwargs):
         return self.channel_message_repo.has_own_channel_message_with_pkt_payload(*args, **kwargs)
@@ -470,7 +495,7 @@ class Database:
     # ================================================================
 
     def insert_path(self, *args, **kwargs):
-        return self.echo_repo.insert_path(*args, **kwargs)
+        return self._writer.call(self.echo_repo.insert_path, *args, **kwargs)
 
     # ================================================================
     # Contact Paths (user-configured paths for DM routing)
@@ -483,25 +508,25 @@ class Database:
         return self.contact_path_repo.find_contact_path(*args, **kwargs)
 
     def add_contact_path(self, *args, **kwargs):
-        return self.contact_path_repo.add_contact_path(*args, **kwargs)
+        return self._writer.call(self.contact_path_repo.add_contact_path, *args, **kwargs)
 
     def update_contact_path(self, *args, **kwargs):
-        return self.contact_path_repo.update_contact_path(*args, **kwargs)
+        return self._writer.call(self.contact_path_repo.update_contact_path, *args, **kwargs)
 
     def delete_contact_path(self, *args, **kwargs):
-        return self.contact_path_repo.delete_contact_path(*args, **kwargs)
+        return self._writer.call(self.contact_path_repo.delete_contact_path, *args, **kwargs)
 
     def delete_all_contact_paths(self, *args, **kwargs):
-        return self.contact_path_repo.delete_all_contact_paths(*args, **kwargs)
+        return self._writer.call(self.contact_path_repo.delete_all_contact_paths, *args, **kwargs)
 
     def reorder_contact_paths(self, *args, **kwargs):
-        return self.contact_path_repo.reorder_contact_paths(*args, **kwargs)
+        return self._writer.call(self.contact_path_repo.reorder_contact_paths, *args, **kwargs)
 
     def get_primary_contact_path(self, *args, **kwargs):
         return self.contact_path_repo.get_primary_contact_path(*args, **kwargs)
 
     def set_contact_no_auto_flood(self, *args, **kwargs):
-        return self.contact_repo.set_contact_no_auto_flood(*args, **kwargs)
+        return self._writer.call(self.contact_repo.set_contact_no_auto_flood, *args, **kwargs)
 
     def get_contact_no_auto_flood(self, *args, **kwargs):
         return self.contact_repo.get_contact_no_auto_flood(*args, **kwargs)
@@ -514,7 +539,7 @@ class Database:
     # ================================================================
 
     def insert_advertisement(self, *args, **kwargs):
-        return self.contact_repo.insert_advertisement(*args, **kwargs)
+        return self._writer.call(self.contact_repo.insert_advertisement, *args, **kwargs)
 
     def get_advertisements(self, *args, **kwargs):
         return self.contact_repo.get_advertisements(*args, **kwargs)
@@ -524,16 +549,16 @@ class Database:
     # ================================================================
 
     def mark_read(self, *args, **kwargs):
-        return self.read_status_repo.mark_read(*args, **kwargs)
+        return self._writer.call(self.read_status_repo.mark_read, *args, **kwargs)
 
     def get_read_status(self, *args, **kwargs):
         return self.read_status_repo.get_read_status(*args, **kwargs)
 
     def set_channel_notify(self, *args, **kwargs):
-        return self.read_status_repo.set_channel_notify(*args, **kwargs)
+        return self._writer.call(self.read_status_repo.set_channel_notify, *args, **kwargs)
 
     def set_channel_muted(self, *args, **kwargs):
-        return self.read_status_repo.set_channel_muted(*args, **kwargs)
+        return self._writer.call(self.read_status_repo.set_channel_muted, *args, **kwargs)
 
     def get_muted_channels(self, *args, **kwargs):
         return self.read_status_repo.get_muted_channels(*args, **kwargs)
@@ -542,10 +567,10 @@ class Database:
         return self.read_status_repo.get_channel_notify_profiles(*args, **kwargs)
 
     def clear_channel_notify_profile(self, *args, **kwargs):
-        return self.read_status_repo.clear_channel_notify_profile(*args, **kwargs)
+        return self._writer.call(self.read_status_repo.clear_channel_notify_profile, *args, **kwargs)
 
     def set_channel_favorite(self, *args, **kwargs):
-        return self.read_status_repo.set_channel_favorite(*args, **kwargs)
+        return self._writer.call(self.read_status_repo.set_channel_favorite, *args, **kwargs)
 
     def get_favorite_channels(self, *args, **kwargs):
         return self.read_status_repo.get_favorite_channels(*args, **kwargs)
@@ -568,7 +593,7 @@ class Database:
         return self.maintenance_repo.get_stats(*args, **kwargs)
 
     def cleanup_old_messages(self, *args, **kwargs):
-        return self.maintenance_repo.cleanup_old_messages(*args, **kwargs)
+        return self._writer.call(self.maintenance_repo.cleanup_old_messages, *args, **kwargs)
 
     def vacuum(self, *args, **kwargs):
         return self.maintenance_repo.vacuum(*args, **kwargs)

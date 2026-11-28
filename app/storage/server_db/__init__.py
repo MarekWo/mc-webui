@@ -12,6 +12,7 @@ from typing import Optional
 from app.storage.connection import ConnectionProvider
 from app.storage.migrations.runner import discover, migrate
 from app.storage.server_db.registry import RadioRegistryRepository
+from app.storage.writer import DatabaseWriter
 
 SERVER_MIGRATIONS = discover('app.storage.migrations.server')
 
@@ -22,6 +23,11 @@ class ServerDatabase:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.backup_dir = Path(backup_dir) if backup_dir else self.path.parent / 'backups'
         self._provider = ConnectionProvider(lambda: self.path)
+        self._writer = DatabaseWriter('server-db-writer', self._provider.open)
+        self._provider.writer = self._writer
         self.schema_version = migrate(self.path, SERVER_MIGRATIONS,
                                       backup_dir=self.backup_dir).to_version
         self.radios = RadioRegistryRepository(self._provider)
+
+    def close(self, timeout: float = 2.0) -> bool:
+        return self._writer.stop(timeout)

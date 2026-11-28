@@ -28,6 +28,8 @@ class StopRecorder:
 @pytest.fixture
 def fresh_shutdown(monkeypatch):
     monkeypatch.setattr(main, '_shut_down', False)
+    monkeypatch.setattr(main, 'db', None)
+    monkeypatch.setattr(main, 'server_db', None)
     monkeypatch.setattr('app.archiver.manager.stop_scheduler', lambda: None)
 
 
@@ -37,6 +39,25 @@ def test_shutdown_stops_the_radio_once(monkeypatch, fresh_shutdown):
     main.shutdown()
     main.shutdown()
     assert dm.stops == 1
+
+
+def test_shutdown_closes_the_databases_after_the_radio(monkeypatch, fresh_shutdown):
+    order = []
+
+    class Rec:
+        def __init__(self, name):
+            self.name = name
+
+        def stop(self):
+            order.append(self.name)
+
+        def close(self, timeout=2.0):
+            order.append(self.name)
+    monkeypatch.setattr(main, 'device_manager', Rec('radio'))
+    monkeypatch.setattr(main, 'db', Rec('db'))
+    monkeypatch.setattr(main, 'server_db', Rec('server_db'))
+    main.shutdown()
+    assert order == ['radio', 'db', 'server_db']
 
 
 def test_shutdown_before_create_app_is_harmless(monkeypatch, fresh_shutdown):
