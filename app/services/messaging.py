@@ -235,6 +235,7 @@ class ChannelMessagingService(RadioService):
                 path_len=path_len_packed,
                 pkt_payload=data.get('pkt_payload'),
                 raw_json=json.dumps(data, default=str),
+                txt_type=data.get('txt_type', 0) or 0,
             ))
 
             logger.info(f"Channel msg #{msg_id} from {sender} on ch{channel_idx}")
@@ -511,7 +512,14 @@ class ChannelMessagingService(RadioService):
                         'success': False,
                         'error': f"Could not set region scope ({scope_name}): {scope_res.get('error')}",
                     }
-                event = self._radio.execute(self.mc.commands.send_chan_msg(channel_idx, text))
+                try:
+                    event = self._radio.execute(self.mc.commands.send_chan_msg(channel_idx, text))
+                except FuturesTimeoutError:
+                    # The bridge gave up waiting; the coroutine may still send.
+                    logger.error(f"send_chan_msg on channel {channel_idx} timed out")
+                    return {'success': False, 'timed_out': True,
+                            'error': 'No reply from the device (timeout); '
+                                     'the message may still have gone out'}
                 # The name the firmware just put in front of the text. A rename
                 # waits for this lock, so it cannot change before it is read.
                 sender = self._radio.device_name

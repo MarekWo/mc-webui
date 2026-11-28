@@ -466,17 +466,17 @@ class TestSendFailures:
         assert result == {'success': False, 'error': 'serial gone'}
         assert_nothing_sent_after_send(radio, db)
 
-    @pytest.mark.pinned_bug('new-send-timeout-empty-error')
-    def test_timed_out_send_reports_an_empty_error(self, radio, db):
-        """execute() raises a bare TimeoutError whose text is empty, and the
-        outer handler returns str(e). Not named in the audit; listed in the
-        T8 report. In production the coroutine keeps running on the loop
-        (audit section 2), so the message may still go out."""
+    def test_timed_out_send_names_the_timeout(self, radio, db):
+        """Was pinned_bug new-send-timeout-empty-error ({'error': ''}); fixed in R10.
+        The coroutine may still run on the loop, so the text says the message
+        may have gone out. Nothing is stored, as before."""
         radio.commands.reply('send_chan_msg', TimeoutError())
 
         result = radio.dm.send_channel_message(IDX, 'hello')
 
-        assert result == {'success': False, 'error': ''}
+        assert result == {'success': False, 'timed_out': True,
+                          'error': 'No reply from the device (timeout); '
+                                   'the message may still have gone out'}
         assert_nothing_sent_after_send(radio, db)
 
 

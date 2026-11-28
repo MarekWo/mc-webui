@@ -216,11 +216,11 @@ class TestChannelMessage:
         assert (row['sender'], row['content']) == ('Unknown', 'no sender here')
         assert emits(device)[0][2]['sender'] == 'Unknown'
 
-    @pytest.mark.pinned_bug('new-channel-recv-txt-type-dropped')
-    def test_txt_type_from_the_frame_is_not_stored(self, device, db):
-        # insert_channel_message is never given txt_type: the column stays 0
+    def test_txt_type_from_the_frame_is_stored(self, device, db):
+        # Was pinned_bug new-channel-recv-txt-type-dropped (column stayed 0,
+        # so the row's recomputed pkt_payload was wrong); fixed in R10.
         device.receive(channel_msg('Kosu: signed?', txt_type=2))
-        assert rows(db, 'channel_messages')[0]['txt_type'] == 0
+        assert rows(db, 'channel_messages')[0]['txt_type'] == 2
 
     @pytest.mark.parametrize('block', ['name', 'pubkey'])
     def test_blocked_sender_is_stored_but_not_emitted(self, device, db, block):
