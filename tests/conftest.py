@@ -57,11 +57,20 @@ def _fast_sqlite(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _db_off_the_loop(request):
-    """R6: record any database wait on a thread running an asyncio loop."""
+    """R6: the radio loop never waits on the database. Any wait on a thread
+    running an asyncio loop raises, unless the test is marked db_on_loop_ok."""
     from app.storage import connection
     start = len(connection.LOOP_GUARD_HITS)
+    strict = request.node.get_closest_marker('db_on_loop_ok') is None
+    old, connection.STRICT_LOOP_GUARD = connection.STRICT_LOOP_GUARD, strict
     yield
+    connection.STRICT_LOOP_GUARD = old
     hits = connection.LOOP_GUARD_HITS[start:]
+    # Checked here too: a handler's broad `except Exception` may have
+    # swallowed the DatabaseOnLoopError raised at the call site.
+    if strict and hits:
+        pytest.fail('database wait on the radio loop:\n' + hits[0][1])
+
     if hits and request.config.getoption('--loop-guard-report', default=False):
         import os
         with open(os.environ.get('LOOP_GUARD_FILE', '/tmp/loop_guard.txt'), 'a') as f:

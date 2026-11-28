@@ -670,6 +670,7 @@ class TestEchoEndToEnd:
         assert payload(TS + 2, 'hello') in expected
 
     @pytest.mark.pinned_bug('new-echo-before-arming-incoming')
+    @pytest.mark.db_on_loop_ok   # the echo is injected from inside a command reply on the loop
     def test_echo_before_arming_is_filed_as_incoming(self, radio, db):
         """Raw notes section 6 item 3: the entry is armed only after the DB
         insert and the channel re-read, so an echo in that gap is foreign.

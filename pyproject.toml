@@ -11,6 +11,7 @@ addopts = "-ra -p no:cacheprovider"
 markers = [
     "characterization: freezes current behaviour ahead of the v3 refactor (stage 2); a failure means behaviour changed, not necessarily that it broke",
     "pinned_bug(id): asserts behaviour believed wrong; id = audit defect (D1-D11), audit section (audit-<section>-<slug>) or a stage 2 finding (new-<slug>); stage 3 is expected to change these assertions on purpose",
+    "db_on_loop_ok: the test itself blocks the radio loop on the database on purpose (R6 loop guard stays lenient)",
 ]
 filterwarnings = [
     # APScheduler 3.10 still imports pkg_resources

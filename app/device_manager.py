@@ -490,7 +490,7 @@ class DeviceManager:
             # switch or rename the database file, and both the startup thread
             # and request threads start using the database once they see the
             # connection.
-            self._store_device_identity()
+            (await self._db(self._store_device_identity))
             self._connected = True
 
             # Fetch device_info for max_channels and FIRMWARE_VER_CODE.
@@ -552,7 +552,7 @@ class DeviceManager:
 
             # Fetch initial contacts from device
             await self.mc.ensure_contacts()
-            self._sync_contacts_to_db()
+            (await self._db(self._sync_contacts_to_db, dict(self.mc.contacts or {})))
 
             # Cache channel secrets for pkt_payload computation
             await self._load_channel_secrets()
@@ -630,11 +630,11 @@ class DeviceManager:
                 if name and secret_valid:
                     self._channel_secrets[idx] = secret
                     # Persist to DB so API endpoints can read without device calls
-                    self.db.upsert_channel(idx, name, secret)
+                    (await self._db(self.db.upsert_channel, idx, name, secret))
                     valid_channel_indices.add(idx)
                 elif name:
                     # Channel exists but has no secret (e.g. Public)
-                    self.db.upsert_channel(idx, name, None)
+                    (await self._db(self.db.upsert_channel, idx, name, None))
                     valid_channel_indices.add(idx)
                 else:
                     empty_indices.add(idx)
@@ -643,10 +643,10 @@ class DeviceManager:
             # Only slots the device answered as empty: a slot that was not
             # read, or whose read failed, says nothing about the channel.
             if valid_channel_indices:
-                db_channels = self.db.get_channels()
+                db_channels = (await self._db(self.db.get_channels))
                 for ch in db_channels:
                     if ch['idx'] in empty_indices:
-                        self.db.delete_channel(ch['idx'])
+                        (await self._db(self.db.delete_channel, ch['idx']))
                         logger.debug(f"Removed stale channel {ch['idx']} ({ch['name']}) from DB")
 
             logger.info(f"Cached {len(self._channel_secrets)} channel secrets")
@@ -693,6 +693,42 @@ class DeviceManager:
                 logger.debug(f"DB upsert for channel {channel_idx} failed: {e}")
         return secret
 
+    async def _db(self, fn, *args, **kwargs):
+        """Run database work as a job on the writer thread and await it (R6).
+
+        The radio loop never blocks on SQLite. shield(): a job that was
+        submitted lands even if the awaiting task is cancelled, as a direct
+        call would have. A stand-in database without a writer (tests) runs
+        inline, as before.
+        """
+        submit = getattr(self.db, 'submit', None)
+        if submit is None:
+            return fn(*args, **kwargs)
+        return await self._no_cancel_point(asyncio.wrap_future(submit(fn, *args, **kwargs)))
+
+    async def _no_cancel_point(self, aw):
+        """Await ``aw`` without making this await a cancellation point.
+
+        Database work used to be a synchronous call: a cancel() aimed at the
+        task (e.g. _on_ack cancelling a retry task) landed at the task's next
+        real suspension, after that work and whatever followed it up to the
+        next radio await. To keep that, a cancel arriving here lets ``aw``
+        finish, then is requested again so it lands at the next suspension.
+        """
+        fut = asyncio.ensure_future(aw)
+        cancelled = False
+        while True:
+            try:
+                result = await asyncio.shield(fut)
+                break
+            except asyncio.CancelledError:
+                if fut.cancelled():
+                    raise
+                cancelled = True
+        if cancelled:
+            asyncio.current_task().cancel()
+        return result
+
     def _moves_liveness_clock(self, handler):
         """Any push from the device proves the link is alive, not only RX_LOG_DATA."""
         async def handle(event):
@@ -723,17 +759,24 @@ class DeviceManager:
             self._subscriptions.append(sub)
             logger.debug(f"Subscribed to {event_type.value}")
 
-    def _sync_contacts_to_db(self):
+    def _sync_contacts_to_db(self, contacts=None):
         """Sync device contacts to database (bidirectional).
 
         - Upserts device contacts with source='device'
         - Downgrades DB contacts marked 'device' that are no longer on device to 'advert'
+
+        ``contacts``: a snapshot of mc.contacts, for a caller that runs this on
+        the writer thread while the loop may change the library's dict (R6).
         """
-        if not self.mc or not self.mc.contacts:
+        if contacts is None:
+            if not self.mc or not self.mc.contacts:
+                return
+            contacts = self.mc.contacts
+        if not contacts:
             return
 
         device_keys = set()
-        for pubkey, contact in self.mc.contacts.items():
+        for pubkey, contact in contacts.items():
             # last_advert from meshcore is Unix timestamp (int) or None
             last_adv = contact.get('last_advert')
             last_advert_val = str(int(last_adv)) if last_adv and isinstance(last_adv, (int, float)) and last_adv > 0 else None
@@ -822,9 +865,9 @@ class DeviceManager:
                         expected_pkt_payload = _compute_pkt_payload(
                             secret, sender_ts, txt_type, raw_text
                         )
-                        if self.db.has_own_channel_message_with_pkt_payload(
+                        if (await self._db(self.db.has_own_channel_message_with_pkt_payload, 
                             expected_pkt_payload
-                        ):
+                        )):
                             logger.info(
                                 f"Self-echo of own ch{channel_idx} msg detected "
                                 f"(sender_ts={sender_ts}) — stale resend "
@@ -837,13 +880,13 @@ class DeviceManager:
                     logger.debug(f"Self-echo check inconclusive: {e}")
 
             # Check if sender is blocked (store but don't emit)
-            blocked_names = self.db.get_blocked_contact_names()
+            blocked_names = (await self._db(self.db.get_blocked_contact_names))
             is_blocked = sender in blocked_names
 
             # Recombine masked path_len + path_hash_mode (lib 2.x splits them)
             # so decode_path_len() works downstream.
             path_len_packed = pack_path_len(data)
-            msg_id = self.db.insert_channel_message(
+            msg_id = (await self._db(self.db.insert_channel_message, 
                 channel_idx=channel_idx,
                 sender=sender,
                 content=content,
@@ -853,7 +896,7 @@ class DeviceManager:
                 path_len=path_len_packed,
                 pkt_payload=data.get('pkt_payload'),
                 raw_json=json.dumps(data, default=str),
-            )
+            ))
 
             logger.info(f"Channel msg #{msg_id} from {sender} on ch{channel_idx}")
 
@@ -919,7 +962,7 @@ class DeviceManager:
         if matches:
             logger.warning(f"DM sender prefix {key} matches {len(matches)} contacts")
             return key, ''
-        db_contact = self.db.get_contact_by_prefix(key)
+        db_contact = (await self._db(self.db.get_contact_by_prefix, key))
         if db_contact and len(db_contact['public_key']) == 64:
             return db_contact['public_key'], db_contact.get('name', '')
         if self.mc:
@@ -964,53 +1007,67 @@ class DeviceManager:
             # attached once the key is known (relink_orphaned_incoming_dms).
             orphan = len(sender_key) != 64
 
-            # Receiver-side dedup: skip duplicate retries
-            sender_ts = data.get('sender_timestamp')
-            if raw_sender and content:
-                dedup_key = None if orphan else sender_key
-                if sender_ts:
-                    existing = self.db.find_dm_duplicate(dedup_key, content,
-                                                         sender_timestamp=sender_ts,
-                                                         orphan_prefix=raw_sender)
-                else:
-                    existing = self.db.find_dm_duplicate(dedup_key, content,
-                                                         window_seconds=300,
-                                                         orphan_prefix=raw_sender)
-                if existing:
-                    logger.info(f"DM dedup: skipping retry from {raw_sender[:8]}...")
-                    return
-
-            # Check if sender is blocked
-            is_blocked = not orphan and self.db.is_contact_blocked(sender_key)
-
+            # A DM carries no type or flags: take them from the device
+            # contact; without one (None) upsert_contact keeps the stored
+            # ones, so a repeater does not turn into a plain contact. Read
+            # here, on the loop, which owns mc.contacts.
+            on_device = {}
             if not orphan:
-                # A DM carries no type or flags: take them from the device
-                # contact; without one (None) upsert_contact keeps the stored
-                # ones, so a repeater does not turn into a plain contact
                 on_device = ((self.mc.contacts or {}).get(sender_key) if self.mc else None) or {}
-                self.db.upsert_contact(
-                    public_key=sender_key,
-                    name=sender_name,  # empty string won't overwrite existing name
-                    type=on_device.get('type'),
-                    flags=on_device.get('flags'),
-                    source='message',
-                )
-                # Earlier DMs from this sender, stored while its key was unknown
-                self.db.relink_orphaned_incoming_dms([sender_key])
-
+            sender_ts = data.get('sender_timestamp')
             txt_type = data.get('txt_type') or 0
-            dm_id = self.db.insert_direct_message(
-                contact_pubkey=None if orphan else sender_key,
-                direction='in',
-                content=content,
-                timestamp=ts,
-                sender_timestamp=data.get('sender_timestamp'),
-                txt_type=txt_type,
-                snr=data.get('SNR', data.get('snr')),
-                path_len=pack_path_len(data),
-                pkt_payload=data.get('pkt_payload'),
-                raw_json=json.dumps(data, default=str),
-            )
+
+            def _store():
+                # One writer job from the duplicate check to the insert (R6):
+                # copies of a retried DM are handled concurrently, and the
+                # check must see the first copy's row before the next inserts.
+                # Receiver-side dedup: skip duplicate retries
+                if raw_sender and content:
+                    dedup_key = None if orphan else sender_key
+                    if sender_ts:
+                        existing = self.db.find_dm_duplicate(dedup_key, content,
+                                                             sender_timestamp=sender_ts,
+                                                             orphan_prefix=raw_sender)
+                    else:
+                        existing = self.db.find_dm_duplicate(dedup_key, content,
+                                                             window_seconds=300,
+                                                             orphan_prefix=raw_sender)
+                    if existing:
+                        logger.info(f"DM dedup: skipping retry from {raw_sender[:8]}...")
+                        return None
+
+                # Check if sender is blocked
+                is_blocked = not orphan and self.db.is_contact_blocked(sender_key)
+
+                if not orphan:
+                    self.db.upsert_contact(
+                        public_key=sender_key,
+                        name=sender_name,  # empty string won't overwrite existing name
+                        type=on_device.get('type'),
+                        flags=on_device.get('flags'),
+                        source='message',
+                    )
+                    # Earlier DMs from this sender, stored while its key was unknown
+                    self.db.relink_orphaned_incoming_dms([sender_key])
+
+                dm_id = self.db.insert_direct_message(
+                    contact_pubkey=None if orphan else sender_key,
+                    direction='in',
+                    content=content,
+                    timestamp=ts,
+                    sender_timestamp=data.get('sender_timestamp'),
+                    txt_type=txt_type,
+                    snr=data.get('SNR', data.get('snr')),
+                    path_len=pack_path_len(data),
+                    pkt_payload=data.get('pkt_payload'),
+                    raw_json=json.dumps(data, default=str),
+                )
+                return dm_id, is_blocked
+
+            stored = await self._db(_store)
+            if stored is None:
+                return
+            dm_id, is_blocked = stored
 
             if orphan:
                 logger.warning(f"DM #{dm_id} from unknown sender {raw_sender or '(no key)'}: "
@@ -1071,18 +1128,41 @@ class DeviceManager:
             # Check if this ACK belongs to a pending DM retry
             dm_id = self._pending_acks.get(ack_code)
 
-            # Only store if not already stored (retry task may have handled it)
-            existing = self.db.get_ack_for_dm(ack_code)
-            if existing:
-                return
+            def _store():
+                # One writer job (R6) for everything this handler did before
+                # its first announcement, the retry context included: the
+                # retry task's own confirmation (also a writer job, queued
+                # later) then sees the ACK stored and the context taken, as it
+                # did when this ran synchronously on the loop.
+                # Only store if not already stored (retry task may have handled it)
+                existing = self.db.get_ack_for_dm(ack_code)
+                if existing:
+                    return None
 
-            self.db.insert_ack(
-                expected_ack=ack_code,
-                snr=data.get('snr'),
-                rssi=data.get('rssi'),
-                route_type=data.get('route_type', ''),
-                dm_id=dm_id,
-            )
+                self.db.insert_ack(
+                    expected_ack=ack_code,
+                    snr=data.get('snr'),
+                    rssi=data.get('rssi'),
+                    route_type=data.get('route_type', ''),
+                    dm_id=dm_id,
+                )
+                dm = self.db.get_dm_by_id(dm_id) if (dm_id and self.events) else None
+                ctx = dm_rec = None
+                if dm_id:
+                    # Store delivery info from retry context (before cancel races)
+                    ctx = self._retry_context.pop(dm_id, None)
+                    if ctx:
+                        self.db.update_dm_delivery_info(
+                            dm_id, ctx['attempt'], ctx['max_attempts'], ctx['path'],
+                            ctx.get('hash_size', 1))
+                        if not ctx['path']:
+                            dm_rec = self.db.get_dm_by_id(dm_id)
+                return dm, ctx, dm_rec
+
+            stored = await self._db(_store)
+            if stored is None:
+                return
+            dm, ctx, dm_rec = stored
 
             logger.info(f"ACK received: {ack_code}" +
                          (f" (dm_id={dm_id})" if dm_id else ""))
@@ -1092,10 +1172,8 @@ class DeviceManager:
                 # the DOM element. Retry sends generate new ack codes, but the
                 # DOM still has the original expected_ack from the first send.
                 original_ack = ack_code
-                if dm_id:
-                    dm = self.db.get_dm_by_id(dm_id)
-                    if dm and dm.get('expected_ack'):
-                        original_ack = dm['expected_ack']
+                if dm and dm.get('expected_ack'):
+                    original_ack = dm['expected_ack']
                 self._publish('ack', {
                     'expected_ack': original_ack,
                     'dm_id': dm_id,
@@ -1104,14 +1182,9 @@ class DeviceManager:
                     'route_type': data.get('route_type', ''),
                 })
 
-            # Store delivery info and cancel retry task
+            # Announce delivery info and cancel retry task
             if dm_id:
-                # Store delivery info from retry context (before cancel races)
-                ctx = self._retry_context.pop(dm_id, None)
                 if ctx:
-                    self.db.update_dm_delivery_info(
-                        dm_id, ctx['attempt'], ctx['max_attempts'], ctx['path'],
-                        ctx.get('hash_size', 1))
                     if self.events:
                         self._publish('dm_delivered_info', {
                             'dm_id': dm_id,
@@ -1122,7 +1195,6 @@ class DeviceManager:
                         })
                     # If path is empty (FLOOD delivery), schedule delayed read from device
                     if not ctx['path']:
-                        dm_rec = self.db.get_dm_by_id(dm_id)
                         contact_pk = dm_rec.get('contact_pubkey', '') if dm_rec else ''
                         if contact_pk:
                             asyncio.ensure_future(
@@ -1188,7 +1260,7 @@ class DeviceManager:
             adv_lat = contact.get('adv_lat', data.get('adv_lat'))
             adv_lon = contact.get('adv_lon', data.get('adv_lon'))
 
-            self.db.insert_advertisement(
+            (await self._db(self.db.insert_advertisement, 
                 public_key=pubkey,
                 name=name,
                 type=adv_type,
@@ -1196,12 +1268,12 @@ class DeviceManager:
                 lon=adv_lon,
                 timestamp=int(time.time()),
                 snr=data.get('snr'),
-            )
+            ))
 
             # Upsert to contacts with last_advert timestamp. Flags come only
             # from the device contact; a missing type (None) or missing flags
             # leave the stored values in place.
-            self.db.upsert_contact(
+            (await self._db(self.db.upsert_contact, 
                 public_key=pubkey,
                 name=name,
                 type=known_type,
@@ -1210,16 +1282,16 @@ class DeviceManager:
                 adv_lon=adv_lon,
                 last_advert=str(int(time.time())),
                 source='advert',
-            )
+            ))
 
             # If manual mode: add cache-only contacts to pending list
             # (meshcore may fire ADVERTISEMENT instead of NEW_CONTACT for
             # contacts already in mc.pending_contacts or after restart)
-            if (self._is_manual_approval_enabled()
+            if ((await self._db(self._is_manual_approval_enabled))
                     and pubkey not in (self.mc.contacts or {})
                     and pubkey not in (self.mc.pending_contacts or {})
-                    and not self.db.is_contact_ignored(pubkey)
-                    and not self.db.is_contact_blocked(pubkey)):
+                    and not (await self._db(self.db.is_contact_ignored, pubkey))
+                    and not (await self._db(self.db.is_contact_blocked, pubkey))):
                 # Add to pending_contacts so it shows in pending list
                 if self.mc.pending_contacts is None:
                     self.mc.pending_contacts = {}
@@ -1260,7 +1332,8 @@ class DeviceManager:
                 return
 
             # Store path record (existing behavior)
-            self.db.insert_path(
+            await self._db(
+                self.db.insert_path,
                 contact_pubkey=pubkey,
                 path=data.get('path', ''),
                 snr=data.get('snr'),
@@ -1287,15 +1360,23 @@ class DeviceManager:
 
             # Backup: check for pending DM to this contact
             for ack_code, dm_id in list(self._pending_acks.items()):
-                dm = self.db.get_dm_by_id(dm_id)
-                if dm and dm.get('contact_pubkey') == pubkey and dm.get('direction') == 'out':
-                    existing_ack = self.db.get_ack_for_dm(ack_code)
-                    if not existing_ack:
-                        self.db.insert_ack(
-                            expected_ack=ack_code,
-                            route_type='PATH_FLOOD',
-                            dm_id=dm_id,
-                        )
+                def _confirm_by_path(ack_code=ack_code, dm_id=dm_id):
+                    # One writer job (R6): lookup, check and insert together
+                    dm = self.db.get_dm_by_id(dm_id)
+                    if not (dm and dm.get('contact_pubkey') == pubkey
+                            and dm.get('direction') == 'out'):
+                        return 'other'
+                    if self.db.get_ack_for_dm(ack_code):
+                        return 'already'
+                    self.db.insert_ack(
+                        expected_ack=ack_code,
+                        route_type='PATH_FLOOD',
+                        dm_id=dm_id,
+                    )
+                    return 'confirmed'
+                outcome = await self._db(_confirm_by_path)
+                if outcome != 'other':
+                    if outcome == 'confirmed':
                         logger.info(f"PATH delivery confirmed for dm_id={dm_id}")
                         if self.events:
                             self._publish('ack', {
@@ -1312,7 +1393,8 @@ class DeviceManager:
                         if isinstance(path_hash_mode, int) and path_hash_mode >= 0:
                             disc_hash_size = path_hash_mode + 1
                         if ctx:
-                            self.db.update_dm_delivery_info(
+                            await self._db(
+                                self.db.update_dm_delivery_info,
                                 dm_id, ctx['attempt'], ctx['max_attempts'], discovered_path,
                                 disc_hash_size)
                             if self.events:
@@ -1348,12 +1430,17 @@ class DeviceManager:
                 backfill_hash_size = backfill_hash_mode + 1
             if pubkey:
                 if discovered_path:
-                    recent = self.db.get_recent_delivered_dm_with_empty_path(pubkey)
+                    def _backfill_path():
+                        # One writer job (R6): find and update together
+                        recent = self.db.get_recent_delivered_dm_with_empty_path(pubkey)
+                        if recent:
+                            self.db.update_dm_delivery_info(
+                                recent['id'], recent['delivery_attempt'],
+                                recent['delivery_max_attempts'], discovered_path,
+                                backfill_hash_size)
+                        return recent
+                    recent = await self._db(_backfill_path)
                     if recent:
-                        self.db.update_dm_delivery_info(
-                            recent['id'], recent['delivery_attempt'],
-                            recent['delivery_max_attempts'], discovered_path,
-                            backfill_hash_size)
                         if self.events:
                             self._publish('dm_delivered_info', {
                                 'dm_id': recent['id'],
@@ -1366,7 +1453,7 @@ class DeviceManager:
                                      f"with discovered path {discovered_path[:16]}")
                 else:
                     # PATH event had no path data — schedule delayed read from device
-                    recent = self.db.get_recent_delivered_dm_with_empty_path(pubkey)
+                    recent = await self._db(self.db.get_recent_delivered_dm_with_empty_path, pubkey)
                     if recent:
                         asyncio.ensure_future(
                             self._delayed_path_backfill(recent['id'], pubkey))
@@ -1440,8 +1527,8 @@ class DeviceManager:
                 return
 
             snr = data.get('snr')
-            self._process_echo(pkt_payload, path, snr, hash_size=hash_size,
-                               transport_codes=transport_codes)
+            (await self._db(self._process_echo, pkt_payload, path, snr, hash_size=hash_size,
+                               transport_codes=transport_codes))
 
         except Exception as e:
             logger.error(f"Error handling RX_LOG_DATA: {e}")
@@ -1668,14 +1755,14 @@ class DeviceManager:
                 return
 
             # Ignored/blocked: still update cache but don't add to pending or device
-            if self.db.is_contact_ignored(pubkey) or self.db.is_contact_blocked(pubkey):
+            if (await self._db(self.db.is_contact_ignored, pubkey)) or (await self._db(self.db.is_contact_blocked, pubkey)):
                 last_adv = data.get('last_advert')
                 last_advert_val = (
                     str(int(last_adv))
                     if last_adv and isinstance(last_adv, (int, float)) and last_adv > 0
                     else str(int(time.time()))
                 )
-                self.db.upsert_contact(
+                (await self._db(self.db.upsert_contact, 
                     public_key=pubkey,
                     name=name,
                     type=data.get('type', data.get('adv_type', 0)),
@@ -1683,11 +1770,11 @@ class DeviceManager:
                     adv_lon=data.get('adv_lon'),
                     last_advert=last_advert_val,
                     source='advert',
-                )
+                ))
                 logger.info(f"Ignored/blocked contact advert: {name} ({pubkey[:8]}...)")
                 return
 
-            if self._is_manual_approval_enabled():
+            if (await self._db(self._is_manual_approval_enabled)):
                 # Check if contact already exists on the device (firmware edge case:
                 # firmware may fire NEW_CONTACT for a contact that was previously
                 # on the device but got removed by firmware-level cleanup)
@@ -1706,7 +1793,7 @@ class DeviceManager:
                     # Flags and path from the device's own record: in manual
                     # mode the frame comes from the advert, not from it
                     on_device = self.mc.contacts[pubkey] or {}
-                    self.db.upsert_contact(
+                    (await self._db(self.db.upsert_contact, 
                         public_key=pubkey,
                         name=name,
                         type=data.get('type', data.get('adv_type', 0)),
@@ -1717,11 +1804,11 @@ class DeviceManager:
                         adv_lon=data.get('adv_lon'),
                         last_advert=last_advert_val,
                         source='device',
-                    )
+                    ))
                     return
 
                 # Check if contact was previously known (in DB cache)
-                existing = self.db.get_contact(pubkey)
+                existing = (await self._db(self.db.get_contact, pubkey))
                 if existing:
                     logger.info(
                         f"Pending contact (manual mode): {name} ({pubkey[:8]}...) "
@@ -1740,7 +1827,7 @@ class DeviceManager:
                     if last_adv and isinstance(last_adv, (int, float)) and last_adv > 0
                     else str(int(time.time()))
                 )
-                self.db.upsert_contact(
+                (await self._db(self.db.upsert_contact, 
                     public_key=pubkey,
                     name=name,
                     type=data.get('type', data.get('adv_type', 0)),
@@ -1748,12 +1835,12 @@ class DeviceManager:
                     adv_lon=data.get('adv_lon'),
                     last_advert=last_advert_val,
                     source='advert',  # cache-only until approved
-                )
+                ))
 
                 # Auto-ignore: mark as ignored so it never shows up as pending
-                if self._is_auto_ignore_new_adverts_enabled():
+                if (await self._db(self._is_auto_ignore_new_adverts_enabled)):
                     try:
-                        self.db.set_contact_ignored(pubkey, True)
+                        (await self._db(self.db.set_contact_ignored, pubkey, True))
                         logger.info(f"Auto-ignored new advert: {name} ({pubkey[:8]}...)")
                     except Exception as e:
                         logger.warning(f"Failed to auto-ignore {pubkey[:8]}: {e}")
@@ -1776,7 +1863,7 @@ class DeviceManager:
             )
             # The firmware has already added it: the frame is the device's
             # own record, flags and path included
-            self.db.upsert_contact(
+            (await self._db(self.db.upsert_contact, 
                 public_key=pubkey,
                 name=name,
                 type=data.get('type', data.get('adv_type', 0)),
@@ -1787,7 +1874,7 @@ class DeviceManager:
                 adv_lon=data.get('adv_lon'),
                 last_advert=last_advert_val,
                 source='device',
-            )
+            ))
             logger.info(f"New contact (auto-add): {name} ({pubkey[:8]}...)")
 
         except Exception as e:
@@ -2236,7 +2323,7 @@ class DeviceManager:
     async def _restore_primary_path(self, contact, contact_pubkey: str):
         """Restore the primary configured path on the device after retry exhaustion."""
         try:
-            primary = self.db.get_primary_contact_path(contact_pubkey)
+            primary = (await self._db(self.db.get_primary_contact_path, contact_pubkey))
             if primary:
                 await self._change_path_async(contact, primary['path_hex'], primary['hash_size'])
                 logger.info(f"Restored primary path for {contact_pubkey[:12]}")
@@ -2278,7 +2365,7 @@ class DeviceManager:
                 timeout=wait_s
             )
             if ack_event:
-                self._confirm_delivery(dm_id, retry_ack, ack_event)
+                await self._no_cancel_point(self._confirm_delivery(dm_id, retry_ack, ack_event))
                 return True
 
             logger.debug(f"DM retry #{attempt}: no ACK received (timeout)")
@@ -2360,15 +2447,15 @@ class DeviceManager:
                 logger.debug(f"Delayed path backfill: still no path for dm_id={dm_id}")
                 return
             # Check DB — only update if delivery_path is still empty
-            dm = self.db.get_dm_by_id(dm_id)
+            dm = (await self._db(self.db.get_dm_by_id, dm_id))
             if not dm or dm.get('delivery_path'):
                 return  # already has a path, skip
-            self.db.update_dm_delivery_info(
+            (await self._db(self.db.update_dm_delivery_info, 
                 dm_id,
                 dm.get('delivery_attempt') or 1,
                 dm.get('delivery_max_attempts') or 1,
                 path_hex,
-                bf_hash_size)
+                bf_hash_size))
             if self.events:
                 self._publish('dm_delivered_info', {
                     'dm_id': dm_id,
@@ -2406,7 +2493,7 @@ class DeviceManager:
             'flood_max_retries': 3, 'direct_interval': 30,
             'flood_interval': 60, 'grace_period': 60,
         }
-        saved = self.db.get_setting_json('dm_retry_settings', {})
+        saved = (await self._db(self.db.get_setting_json, 'dm_retry_settings', {}))
         cfg = {**_defaults, **(saved or {})}
 
         contact_pubkey = contact.get('public_key', '').lower()
@@ -2418,8 +2505,8 @@ class DeviceManager:
         original_out_path_hash_mode = contact.get('out_path_hash_mode', 0)
 
         # Load user-configured paths and no_auto_flood flag
-        configured_paths = self.db.get_contact_paths(contact_pubkey) if contact_pubkey else []
-        no_auto_flood = self.db.get_contact_no_auto_flood(contact_pubkey) if contact_pubkey else False
+        configured_paths = (await self._db(self.db.get_contact_paths, contact_pubkey)) if contact_pubkey else []
+        no_auto_flood = (await self._db(self.db.get_contact_no_auto_flood, contact_pubkey)) if contact_pubkey else False
         has_configured_paths = bool(configured_paths)
 
         min_wait = float(cfg['direct_interval']) if has_path else float(cfg['flood_interval'])
@@ -2513,7 +2600,7 @@ class DeviceManager:
                 timeout=wait_s
             )
             if ack_event:
-                self._confirm_delivery(dm_id, initial_ack, ack_event)
+                await self._no_cancel_point(self._confirm_delivery(dm_id, initial_ack, ack_event))
                 return
             logger.debug(f"DM retry: initial ACK not received (timeout)")
 
@@ -2644,8 +2731,8 @@ class DeviceManager:
             await self._restore_primary_path(contact, contact_pubkey)
 
         # ── Common epilogue: mark failed, grace period for late ACKs ──
-        self.db.update_dm_delivery_info(dm_id, attempt + 1, max_attempts, '')
-        self.db.update_dm_delivery_status(dm_id, 'failed')
+        (await self._db(self.db.update_dm_delivery_info, dm_id, attempt + 1, max_attempts, ''))
+        (await self._db(self.db.update_dm_delivery_status, dm_id, 'failed'))
         self._emit_retry_failed(dm_id, initial_ack, attempt + 1, max_attempts)
         logger.warning(f"DM retry exhausted ({attempt + 1} total attempts, scenario={scenario}) "
                        f"for dm_id={dm_id}")
@@ -2658,37 +2745,42 @@ class DeviceManager:
                 self._pending_acks.pop(k, None)
             logger.debug(f"Grace period expired, cleaned {len(stale)} pending acks for dm_id={dm_id}")
 
-    def _confirm_delivery(self, dm_id: int, ack_code: str, ack_event):
-        """Store ACK and notify frontend."""
+    async def _confirm_delivery(self, dm_id: int, ack_code: str, ack_event):
+        """Store ACK and notify frontend.
+
+        The database part is one writer job (R6); the retry state and the
+        announcements stay on the loop.
+        """
         data = getattr(ack_event, 'payload', {})
 
-        # Only store if not already stored by _on_ack handler
-        existing = self.db.get_ack_for_dm(ack_code)
-        if not existing:
-            self.db.insert_ack(
-                expected_ack=ack_code,
-                snr=data.get('snr'),
-                rssi=data.get('rssi'),
-                route_type=data.get('route_type', ''),
-                dm_id=dm_id,
-            )
-
-        # Save delivery info from retry context (attempt count + path)
-        ctx = self._retry_context.pop(dm_id, None)
-        if ctx:
-            self.db.update_dm_delivery_info(
-                dm_id, ctx['attempt'], ctx['max_attempts'], ctx['path'],
-                ctx.get('hash_size', 1))
-
-        # Mark delivery_status so reloading messages from DB shows delivered
-        self.db.update_dm_delivery_status(dm_id, 'delivered')
+        def _store():
+            # Only store if not already stored by _on_ack handler
+            existing = self.db.get_ack_for_dm(ack_code)
+            if not existing:
+                self.db.insert_ack(
+                    expected_ack=ack_code,
+                    snr=data.get('snr'),
+                    rssi=data.get('rssi'),
+                    route_type=data.get('route_type', ''),
+                    dm_id=dm_id,
+                )
+            # Save delivery info from retry context (attempt count + path).
+            # Taken inside the job, after _on_ack's own job (R6 ordering).
+            ctx = self._retry_context.pop(dm_id, None)
+            if ctx:
+                self.db.update_dm_delivery_info(
+                    dm_id, ctx['attempt'], ctx['max_attempts'], ctx['path'],
+                    ctx.get('hash_size', 1))
+            # Mark delivery_status so reloading messages from DB shows delivered
+            self.db.update_dm_delivery_status(dm_id, 'delivered')
+            return ctx, (self.db.get_dm_by_id(dm_id) if self.events else None)
+        ctx, dm = await self._db(_store)
 
         logger.info(f"DM delivery confirmed: dm_id={dm_id}, ack={ack_code}")
 
         if self.events:
             # Emit original expected_ack so frontend can match the DOM element
             original_ack = ack_code
-            dm = self.db.get_dm_by_id(dm_id)
             if dm and dm.get('expected_ack'):
                 original_ack = dm['expected_ack']
             self._publish('ack', {

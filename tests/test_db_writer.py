@@ -105,5 +105,19 @@ def test_stop_all(tmp_path):
     ws = [DatabaseWriter(f'w{i}', lambda: sqlite3.connect(':memory:')) for i in range(3)]
     for w in ws:
         w.call(lambda: None)
+    threads = [w._thread for w in ws]
     stop_all()
-    assert all(not w._thread.is_alive() for w in ws)
+    assert all(not t.is_alive() for t in threads)
+
+
+def test_a_job_submitted_while_stopping_still_runs(writer):
+    w, _ = writer
+    gate = threading.Event()
+    w.submit(gate.wait, 2)
+    stopper = threading.Thread(target=w.stop, args=(5,))
+    stopper.start()
+    time.sleep(0.05)                     # stop() has queued its sentinel
+    late = w.submit(lambda: 'ran')
+    gate.set()
+    assert late.result(5) == 'ran'
+    stopper.join(5)

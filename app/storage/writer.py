@@ -35,6 +35,7 @@ class DatabaseWriter:
         self._conn = None
         self._queue: Optional[queue.Queue] = None
         self._thread: Optional[threading.Thread] = None
+        self._stopping: Optional[threading.Thread] = None   # draining after stop()
         self._lock = threading.Lock()
 
     # -- thread ----------------------------------------------------------
@@ -42,6 +43,10 @@ class DatabaseWriter:
     def _ensure_started(self) -> queue.Queue:
         with self._lock:
             if self._thread is None or not self._thread.is_alive():
+                old = self._stopping
+                if old is not None and old.is_alive() and old is not threading.current_thread():
+                    old.join()          # let a stopping writer finish its queue first
+                self._stopping = None
                 self._queue = queue.Queue()
                 self._thread = threading.Thread(target=self._run, args=(self._queue,),
                                                 name=self.name, daemon=True)
@@ -65,7 +70,8 @@ class DatabaseWriter:
                 fut.set_exception(e)
 
     def in_writer_thread(self) -> bool:
-        return self._thread is not None and threading.current_thread() is self._thread
+        me = threading.current_thread()
+        return me is self._thread or (self._stopping is not None and me is self._stopping)
 
     # -- jobs ------------------------------------------------------------
 
@@ -127,6 +133,9 @@ class DatabaseWriter:
             if thread is None or not thread.is_alive():
                 return True
             q.put(None)
+            # Detach at once: a job submitted from now on starts a new thread
+            # (after this one drained), instead of landing behind the stop.
+            self._thread, self._queue, self._stopping = None, None, thread
         if thread is not threading.current_thread():
             thread.join(timeout)
         with _ALL_LOCK:
