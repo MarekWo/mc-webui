@@ -50,7 +50,7 @@ def test_tcp_keeps_trying_after_the_startup_attempts(fast_sleep):
         if len(calls) == 3:
             dm._connected = True   # the radio is back
         return dm._connected
-    dm.force_reconnect = force_reconnect
+    dm._gateway.force_reconnect = force_reconnect   # the watcher's own (R3)
 
     async def scenario():
         await dm._connect_with_retry(max_retries=3)

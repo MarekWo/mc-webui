@@ -177,7 +177,12 @@ class DeviceManager:
         self.on_device_identity = None
         # Loop, thread, bridge and connection live in the gateway (R3); the
         # properties below keep the old attribute names working.
-        self._gateway = RadioGateway(on_loop_start=lambda: self._connect_with_retry())
+        self._gateway = RadioGateway(
+            on_loop_start=lambda: self._connect_with_retry(),
+            connect=lambda: self._connect(),
+            publish=self._publish_status,
+            config_source=lambda: self.config,
+        )
         self._device_name = None
         self._self_info = None
         self._subscriptions = []    # active event subscriptions
@@ -191,13 +196,9 @@ class DeviceManager:
         self._pending_acks = {}     # {ack_code_hex: dm_id} — maps retry acks to DM
         self._retry_tasks = {}      # {dm_id: asyncio.Task} — active retry coroutines
         self._retry_context = {}    # {dm_id: {attempt, max_attempts, path}} — for _on_ack
-        self._ble_keepalive_task = None   # asyncio.Task for BLE keepalive
-        self._ble_permanently_failed = False  # True when all reconnect attempts exhausted
-        self._liveness_task = None        # asyncio.Task for periodic rx-stale check
         self._clock_sync_task = None      # asyncio.Task for periodic device-clock sync
 
         # Liveness telemetry for /health/strict and the watchdog
-        self._last_rx_at: float = 0.0           # unix ts of last RX_LOG_DATA / event from device
         self._consecutive_stats_failures: int = 0  # incremented on get_stats_* / get_bat failures
 
         # Repeater administration (My Repeaters panel + console commands).
@@ -209,14 +210,6 @@ class DeviceManager:
         # _repeater_lock: only one remote command is ever in flight).
         self._cli_waiter = None  # {'prefix': 12-hex, 'event': threading.Event, 'reply': str|None}
 
-        # In-place reconnect (heals degraded long-lived TCP without container restart)
-        self._reconnect_lock = threading.Lock()  # prevents concurrent force_reconnect calls
-        self._last_force_reconnect_at: float = 0.0
-        self._force_reconnect_cooldown_sec = 30.0  # cap reconnect attempts under fire
-        # mc.disconnect() fires DISCONNECTED — our handler runs its own
-        # reconnect loop, which would race with _force_reconnect_async().
-        # Flip this before the manual disconnect to suppress the race.
-        self._intentional_disconnect: bool = False
 
     # -- state owned by the gateway, under the old names ---------------------
 
@@ -253,6 +246,70 @@ class DeviceManager:
         self._gateway.connected = value
 
     @property
+    def _ble_keepalive_task(self):
+        return self._gateway._ble_keepalive_task
+
+    @_ble_keepalive_task.setter
+    def _ble_keepalive_task(self, value):
+        self._gateway._ble_keepalive_task = value
+
+    @property
+    def _ble_permanently_failed(self):
+        return self._gateway._ble_permanently_failed
+
+    @_ble_permanently_failed.setter
+    def _ble_permanently_failed(self, value):
+        self._gateway._ble_permanently_failed = value
+
+    @property
+    def _liveness_task(self):
+        return self._gateway._liveness_task
+
+    @_liveness_task.setter
+    def _liveness_task(self, value):
+        self._gateway._liveness_task = value
+
+    @property
+    def _last_rx_at(self):
+        return self._gateway._last_rx_at
+
+    @_last_rx_at.setter
+    def _last_rx_at(self, value):
+        self._gateway._last_rx_at = value
+
+    @property
+    def _reconnect_lock(self):
+        return self._gateway._reconnect_lock
+
+    @_reconnect_lock.setter
+    def _reconnect_lock(self, value):
+        self._gateway._reconnect_lock = value
+
+    @property
+    def _last_force_reconnect_at(self):
+        return self._gateway._last_force_reconnect_at
+
+    @_last_force_reconnect_at.setter
+    def _last_force_reconnect_at(self, value):
+        self._gateway._last_force_reconnect_at = value
+
+    @property
+    def _force_reconnect_cooldown_sec(self):
+        return self._gateway._force_reconnect_cooldown_sec
+
+    @_force_reconnect_cooldown_sec.setter
+    def _force_reconnect_cooldown_sec(self, value):
+        self._gateway._force_reconnect_cooldown_sec = value
+
+    @property
+    def _intentional_disconnect(self):
+        return self._gateway._intentional_disconnect
+
+    @_intentional_disconnect.setter
+    def _intentional_disconnect(self, value):
+        self._gateway._intentional_disconnect = value
+
+    @property
     def is_connected(self) -> bool:
         return self._connected and self.mc is not None
 
@@ -268,6 +325,11 @@ class DeviceManager:
         """The one place DeviceManager announces a change (app.events.bus)."""
         if self.events:
             self.events.publish(topic, payload)
+
+    def _publish_status(self, topic: str, payload=None) -> None:
+        """Gateway hook: publish only when there is a bus (as the guards did)."""
+        if self.events:
+            self._publish(topic, payload)
 
     def _set_device_name(self, name: str) -> None:
         """Adopt the name the device reports, wherever we keep a copy of it.
@@ -296,32 +358,9 @@ class DeviceManager:
         """Start the device manager background thread and connect."""
         self._gateway.start()
 
-    async def _connect_with_retry(self, max_retries: int = 10, base_delay: float = 5.0):
-        """Try to connect to device, retrying on failure."""
-        for attempt in range(1, max_retries + 1):
-            try:
-                await self._connect()
-                if self._connected:
-                    return  # success
-            except Exception as e:
-                logger.error(f"Connection attempt {attempt}/{max_retries} failed: {e}")
-
-            if attempt < max_retries:
-                delay = min(base_delay * attempt, 30.0)
-                logger.info(f"Retrying in {delay:.0f}s...")
-                await asyncio.sleep(delay)
-
-        logger.error(f"Failed to connect after {max_retries} attempts")
-        if self.config.use_ble:
-            self._ble_permanently_failed = True
-            return
-        # Serial/TCP: keep trying. The liveness watcher normally starts only
-        # after the first successful connection, and it is what retries after
-        # a lost one; a radio that was down when the app started would
-        # otherwise stay disconnected until the container is restarted.
-        logger.warning("Will keep trying to connect every 60s")
-        if not self._liveness_task or self._liveness_task.done():
-            self._liveness_task = asyncio.ensure_future(self._liveness_watcher_loop())
+    async def _connect_with_retry(self, *args, **kwargs):
+        """Startup connect loop; owned by the gateway (R3)."""
+        return await self._gateway.connect_with_retry(*args, **kwargs)
 
     def _detect_serial_port(self) -> str:
         """Auto-detect serial port when configured as 'auto'."""
@@ -522,7 +561,7 @@ class DeviceManager:
             if self.config.use_ble:
                 if self._ble_keepalive_task and not self._ble_keepalive_task.done():
                     self._ble_keepalive_task.cancel()
-                self._ble_keepalive_task = asyncio.ensure_future(self._ble_keepalive_loop())
+                self._ble_keepalive_task = asyncio.ensure_future(self._gateway._ble_keepalive_loop())
                 self._ble_permanently_failed = False
 
             # Seed liveness so the rx-stale watcher doesn't reconnect us
@@ -534,7 +573,7 @@ class DeviceManager:
             # watchdog. Restart cleanly across reconnects.
             if self._liveness_task and not self._liveness_task.done():
                 self._liveness_task.cancel()
-            self._liveness_task = asyncio.ensure_future(self._liveness_watcher_loop())
+            self._liveness_task = asyncio.ensure_future(self._gateway._liveness_watcher_loop())
 
             # Pin the device RTC to the host clock — runs once immediately, then
             # hourly. Restarted on every reconnect, same as the watcher above.
@@ -671,34 +710,6 @@ class DeviceManager:
             sub = self.mc.subscribe(event_type, handler)
             self._subscriptions.append(sub)
             logger.debug(f"Subscribed to {event_type.value}")
-
-    async def _ble_keepalive_loop(self):
-        """Periodically send a lightweight command to detect BLE zombie connections.
-
-        BLE connections can enter a state where notifications (reads) still
-        arrive but writes silently fail.  A periodic write detects this early
-        and triggers reconnection before the user encounters the problem.
-        """
-        BLE_KEEPALIVE_INTERVAL = 60  # seconds
-        while True:
-            await asyncio.sleep(BLE_KEEPALIVE_INTERVAL)
-            if not self._connected or not self.mc:
-                return  # stop if disconnected by other means
-            try:
-                await asyncio.wait_for(
-                    self.mc.commands.get_bat(),
-                    timeout=10,
-                )
-                logger.debug("BLE keepalive OK")
-            except Exception as e:
-                logger.warning(f"BLE keepalive failed: {e} — marking for restart")
-                self._connected = False
-                self._ble_permanently_failed = True
-                if self.events:
-                    self._publish('device_status', {
-                        'connected': False,
-                    })
-                return
 
     def _sync_contacts_to_db(self):
         """Sync device contacts to database (bidirectional).
@@ -1785,110 +1796,12 @@ class DeviceManager:
             logger.error(f"Error handling new contact: {e}")
 
     async def _on_disconnected(self, event):
-        """Handle device disconnection with auto-reconnect."""
-        if self._intentional_disconnect:
-            logger.debug("Device disconnected (intentional — force_reconnect in progress)")
-            self._connected = False
-            return
-        logger.warning("Device disconnected")
-        self._connected = False
-
-        # Cancel BLE keepalive task
-        if self._ble_keepalive_task and not self._ble_keepalive_task.done():
-            self._ble_keepalive_task.cancel()
-            self._ble_keepalive_task = None
-
-        if self.events:
-            self._publish('device_status', {
-                'connected': False,
-            })
-
-        # BLE: reconnection from inside a running container is unreliable
-        # because bleak leaves stale GATT notification handles that block
-        # new connections ('Notify acquired' error).  Mark as permanently
-        # failed so the health check returns 503 and Docker restarts the
-        # container, which gives us a clean BLE state.
-        if self.config.use_ble:
-            logger.error("BLE disconnected — marking permanently failed "
-                         "(container restart required for clean BLE state)")
-            self._ble_permanently_failed = True
-            return
-
-        # Serial/TCP: simple reconnect with backoff
-        for attempt in range(1, 4):
-            delay = 5 * attempt
-            logger.info(f"Reconnecting in {delay}s (attempt {attempt}/3)...")
-            await asyncio.sleep(delay)
-            try:
-                await self._connect()
-                if self._connected:
-                    logger.info("Reconnected successfully")
-                    if self.events:
-                        self._publish('device_status', {
-                            'connected': True,
-                        })
-                    return
-            except Exception as e:
-                logger.error(f"Reconnect attempt {attempt} failed: {e}")
-
-        logger.error("Failed to reconnect after 3 attempts")
-
-    async def _force_reconnect_async(self) -> bool:
-        """Close the current mc cleanly and run _connect() again. Returns True on success."""
-        self._intentional_disconnect = True
-        try:
-            if self.mc:
-                try:
-                    await self.mc.disconnect()
-                except Exception as e:
-                    logger.debug(f"disconnect() during force-reconnect raised: {e}")
-            self.mc = None
-            self._connected = False
-            if self.events:
-                self._publish('device_status', {'connected': False})
-            await self._connect()
-            if self._connected and self.events:
-                self._publish('device_status', {'connected': True})
-            return self._connected
-        except Exception as e:
-            logger.error(f"Force reconnect failed: {e}")
-            return False
-        finally:
-            self._intentional_disconnect = False
+        """DISCONNECTED handler; the reconnect policy lives in the gateway (R3)."""
+        return await self._gateway.on_disconnected(event)
 
     def force_reconnect(self, timeout: float = 20.0) -> bool:
-        """Force an in-place reconnect from a sync (Flask) context.
-
-        Used when commands time out while the socket still looks alive (a
-        degraded long-lived TCP we've seen against the meshcore-proxy). A
-        cooldown caps how often we'll churn the connection if the device
-        is truly wedged. Returns True only if the device is connected
-        again when the call returns.
-        """
-        if not self._loop or not self._loop.is_running():
-            return False
-        if not self._reconnect_lock.acquire(blocking=False):
-            logger.debug("force_reconnect skipped — another reconnect is in progress")
-            return False
-        try:
-            now = time.time()
-            since_last = now - self._last_force_reconnect_at
-            if since_last < self._force_reconnect_cooldown_sec:
-                logger.info(
-                    f"force_reconnect skipped — cooldown active "
-                    f"({since_last:.1f}s < {self._force_reconnect_cooldown_sec}s)"
-                )
-                return self._connected
-            self._last_force_reconnect_at = now
-            logger.warning("Forcing in-place reconnect (degraded connection detected)")
-            future = asyncio.run_coroutine_threadsafe(self._force_reconnect_async(), self._loop)
-            try:
-                return bool(future.result(timeout=timeout))
-            except FuturesTimeoutError:
-                logger.error(f"force_reconnect did not complete within {timeout}s")
-                return False
-        finally:
-            self._reconnect_lock.release()
+        """Force an in-place reconnect from a sync (Flask) context (gateway, R3)."""
+        return self._gateway.force_reconnect(timeout)
 
     async def _sync_device_clock(self):
         """Set the device RTC from the host clock when it has drifted.
@@ -1958,49 +1871,6 @@ class DeviceManager:
             raise
         except Exception as e:
             logger.error(f"Clock sync loop crashed: {e}")
-
-    async def _liveness_watcher_loop(self):
-        """Watch for stale RX and self-heal via force_reconnect().
-
-        The /health/strict endpoint surfaces the same signal for an external
-        watchdog, but nothing in the host setup actually polls it — so the DM
-        also acts on the signal itself. BLE is excluded (handled by its own
-        keepalive + permanent-fail path).
-        """
-        STALE_THRESHOLD_SEC = 300  # mirrors HEALTH_STRICT_MAX_RX_STALE_SEC
-        CHECK_INTERVAL_SEC = 60
-        try:
-            while True:
-                await asyncio.sleep(CHECK_INTERVAL_SEC)
-                if self.config.use_ble:
-                    continue
-                if not self._connected:
-                    # A previous force_reconnect() attempt (this one or a prior
-                    # iteration's) left us fully disconnected with no other
-                    # retry path active — keep trying instead of going quiet
-                    # forever. _connect()'s self_info-empty case in particular
-                    # returns without raising, so callers must poll _connected
-                    # rather than rely on an exception to know it failed.
-                    logger.warning("Liveness watcher: device not connected — forcing reconnect")
-                    await asyncio.get_event_loop().run_in_executor(
-                        None, self.force_reconnect
-                    )
-                    continue
-                stale = time.time() - (self._last_rx_at or 0.0)
-                if self._last_rx_at and stale > STALE_THRESHOLD_SEC:
-                    logger.warning(
-                        f"Liveness watcher: no RX for {int(stale)}s "
-                        f"(> {STALE_THRESHOLD_SEC}s) — forcing reconnect"
-                    )
-                    # force_reconnect() blocks on the same loop we're on, so
-                    # delegate to a thread to avoid deadlocking ourselves.
-                    await asyncio.get_event_loop().run_in_executor(
-                        None, self.force_reconnect
-                    )
-        except asyncio.CancelledError:
-            raise
-        except Exception as e:
-            logger.error(f"Liveness watcher crashed: {e}")
 
     # ================================================================
     # Command Methods (sync — called from Flask routes)

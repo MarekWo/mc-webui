@@ -463,6 +463,8 @@ class DeviceHarness:
         self.db = db
         self.clock = FakeClock()
         self.clock.install(monkeypatch, dm_module)
+        import app.radio.gateway as gateway_module
+        self.clock.install(monkeypatch, gateway_module)   # reconnect/liveness moved there (R3)
         self.socketio = FakeSocketIO()
         self.bus = bus_for(self.socketio)
         self.mc = FakeMeshCore(self.clock)
