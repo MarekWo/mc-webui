@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from app.database import Database
-from app.meshcore.regions import (
+from app.domain.regions import (
     MAX_NAME_LEN,
     PAYLOAD_TYPE_GRP_TXT,
     calc_transport_code,

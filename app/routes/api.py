@@ -19,7 +19,7 @@ from pathlib import Path
 from flask import Blueprint, jsonify, request, send_file, current_app
 from app import i18n
 from app.meshcore import cli, parser
-from app.meshcore.regions import (
+from app.domain.regions import (
     PAYLOAD_TYPE_GRP_TXT,
     derive_scope_key_hex,
     is_valid_region_name,

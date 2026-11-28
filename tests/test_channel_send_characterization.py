@@ -37,7 +37,7 @@ from app.device_manager import (  # noqa: E402
     _build_grp_txt_raw_packet,
     _compute_pkt_payload,
 )
-from app.meshcore.regions import (  # noqa: E402
+from app.domain.regions import (  # noqa: E402
     PAYLOAD_TYPE_GRP_TXT,
     calc_transport_code,
     derive_scope_key_hex,

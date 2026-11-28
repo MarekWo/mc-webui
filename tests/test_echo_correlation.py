@@ -23,7 +23,7 @@ from app.device_manager import (  # noqa: E402
     _payload_from_raw_packet,
     transport_codes_from_raw_packet,
 )
-from app.meshcore.regions import PAYLOAD_TYPE_GRP_TXT, calc_transport_code  # noqa: E402
+from app.domain.regions import PAYLOAD_TYPE_GRP_TXT, calc_transport_code  # noqa: E402
 
 SECRET = '5c' * 32
 SCOPE_KEY = 'a7' * 32

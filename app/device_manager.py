@@ -18,7 +18,7 @@ from concurrent.futures import TimeoutError as FuturesTimeoutError
 from typing import Optional, Any, Dict, List, Tuple
 from urllib.parse import urlparse, parse_qs
 
-from app.meshcore.regions import PAYLOAD_TYPE_GRP_TXT, calc_transport_code
+from app.domain.regions import PAYLOAD_TYPE_GRP_TXT, calc_transport_code
 from app.redact import redact_command
 
 from Crypto.Cipher import AES
@@ -115,7 +115,7 @@ def _build_grp_txt_raw_packet(pkt_payload_hex, scope_key_hex=None, path_hash_siz
 
     With a region scope key the packet goes out as TRANSPORT_FLOOD, stamped
     with the transport code the firmware would compute for that key (see
-    calc_transport_code in app.meshcore.regions).
+    calc_transport_code in app.domain.regions).
 
     Returns hex string for storage in channel_messages.raw_packet, or None if
     pkt_payload_hex is missing.

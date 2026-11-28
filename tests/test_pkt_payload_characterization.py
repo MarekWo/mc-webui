@@ -59,7 +59,7 @@ from app.routes.api import (  # noqa: E402
     compute_packet_hash,
     compute_pkt_payload,
 )
-from app.meshcore.regions import derive_scope_key_hex  # noqa: E402
+from app.domain.regions import derive_scope_key_hex  # noqa: E402
 
 pytestmark = [pytest.mark.characterization]
 

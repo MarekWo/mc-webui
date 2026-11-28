@@ -2121,7 +2121,7 @@ let _regionsBusy = false;   // one region command in flight
 const REGION_DEFAULT_UNKNOWN = '?';
 
 // Mirrors RegionMap::is_name_char in the firmware (and is_valid_region_name in
-// app/meshcore/regions.py): '-', '$', '#', digits, or any byte >= 'A'. The
+// app/domain/regions.py): '-', '$', '#', digits, or any byte >= 'A'. The
 // server validates too — this only spares the user a mesh round-trip to learn
 // the name was never going to be accepted.
 function isValidRepeaterRegionName(name) {
