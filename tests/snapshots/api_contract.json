@@ -1,0 +1,3772 @@
+{
+ "DELETE /api/analyzers/<int:analyzer_id> [connected]": {
+  "shape": {
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "DELETE /api/analyzers/<int:analyzer_id> [not connected]": {
+  "shape": {
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "DELETE /api/analyzers/default [connected]": {
+  "shape": {
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "DELETE /api/analyzers/default [not connected]": {
+  "shape": {
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "DELETE /api/channels/<int:index> [connected]": {
+  "shape": {
+   "message": "str",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "DELETE /api/channels/<int:index> [not connected]": {
+  "shape": {
+   "error": "str",
+   "success": "bool"
+  },
+  "status": 500
+ },
+ "DELETE /api/console/history [connected]": {
+  "shape": {
+   "message": "str",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "DELETE /api/console/history [not connected]": {
+  "shape": {
+   "message": "str",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "DELETE /api/console/output [connected]": {
+  "shape": {
+   "message": "str",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "DELETE /api/console/output [not connected]": {
+  "shape": {
+   "message": "str",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "DELETE /api/contacts/<pubkey>/paths/<int:path_id> [connected]": {
+  "shape": {
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "DELETE /api/contacts/<pubkey>/paths/<int:path_id> [not connected]": {
+  "shape": {
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "DELETE /api/diagnostics/captures/<capture_id> [connected] #unknown capture": {
+  "shape": {
+   "error": "str",
+   "success": "bool"
+  },
+  "status": 404
+ },
+ "DELETE /api/diagnostics/captures/<capture_id> [not connected] #unknown capture": {
+  "shape": {
+   "error": "str",
+   "success": "bool"
+  },
+  "status": 404
+ },
+ "DELETE /api/notification-profiles/<profile_id> [connected]": {
+  "shape": {
+   "cleared_channels": [
+    "int"
+   ],
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "DELETE /api/notification-profiles/<profile_id> [not connected]": {
+  "shape": {
+   "cleared_channels": [
+    "int"
+   ],
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "DELETE /api/observer/brokers/<int:broker_id> [connected]": {
+  "shape": {
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "DELETE /api/observer/brokers/<int:broker_id> [not connected]": {
+  "shape": {
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "DELETE /api/regions/<int:region_id> [connected]": {
+  "shape": {
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "DELETE /api/regions/<int:region_id> [not connected]": {
+  "shape": {
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "DELETE /api/regions/default [connected]": {
+  "shape": {
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "DELETE /api/regions/default [not connected]": {
+  "shape": {
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "DELETE /api/repeaters/<public_key> [connected]": {
+  "shape": {
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "DELETE /api/repeaters/<public_key> [not connected]": {
+  "shape": {
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/advertisements [connected]": {
+  "shape": {
+   "error": "str",
+   "success": "bool"
+  },
+  "status": 500
+ },
+ "GET /api/advertisements [not connected]": {
+  "shape": {
+   "error": "str",
+   "success": "bool"
+  },
+  "status": 500
+ },
+ "GET /api/analyzers [connected]": {
+  "shape": {
+   "analyzers": [
+    {
+     "created_at": "str",
+     "id": "int",
+     "is_default": "int",
+     "is_disabled": "int",
+     "name": "str",
+     "updated_at": "str",
+     "url_template": "str"
+    }
+   ],
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/analyzers [not connected]": {
+  "shape": {
+   "analyzers": [
+    {
+     "created_at": "str",
+     "id": "int",
+     "is_default": "int",
+     "is_disabled": "int",
+     "name": "str",
+     "updated_at": "str",
+     "url_template": "str"
+    }
+   ],
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/archives [connected]": {
+  "shape": {
+   "archives": [
+    {
+     "date": "str",
+     "message_count": "int"
+    }
+   ],
+   "count": "int",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/archives [not connected]": {
+  "shape": {
+   "archives": [
+    {
+     "date": "str",
+     "message_count": "int"
+    }
+   ],
+   "count": "int",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/backup/download [connected] #missing file": {
+  "shape": {
+   "error": "str",
+   "success": "bool"
+  },
+  "status": 404
+ },
+ "GET /api/backup/download [not connected] #missing file": {
+  "shape": {
+   "error": "str",
+   "success": "bool"
+  },
+  "status": 404
+ },
+ "GET /api/backup/list [connected]": {
+  "shape": {
+   "auto_backup_enabled": "bool",
+   "backup_hour": "int",
+   "backups": [
+    {
+     "created": "str",
+     "filename": "str",
+     "path": "str",
+     "size_bytes": "int",
+     "size_display": "str"
+    }
+   ],
+   "retention_days": "int",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/backup/list [not connected]": {
+  "shape": {
+   "auto_backup_enabled": "bool",
+   "backup_hour": "int",
+   "backups": [
+    {
+     "created": "str",
+     "filename": "str",
+     "path": "str",
+     "size_bytes": "int",
+     "size_display": "str"
+    }
+   ],
+   "retention_days": "int",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/channels [connected]": {
+  "shape": {
+   "channels": [
+    {
+     "index": "int",
+     "key": "str",
+     "name": "str"
+    }
+   ],
+   "count": "int",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/channels [not connected]": {
+  "shape": {
+   "channels": [
+    {
+     "index": "int",
+     "key": "str",
+     "name": "str"
+    }
+   ],
+   "count": "int",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/channels/<int:index>/qr [connected]": {
+  "shape": {
+   "qr_data": {
+    "key": "str",
+    "name": "str",
+    "type": "str"
+   },
+   "qr_image": "str",
+   "qr_text": "str",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/channels/<int:index>/qr [not connected]": {
+  "shape": {
+   "qr_data": {
+    "key": "str",
+    "name": "str",
+    "type": "str"
+   },
+   "qr_image": "str",
+   "qr_text": "str",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/channels/favorites [connected]": {
+  "shape": {
+   "favorite_channels": [
+    "int"
+   ],
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/channels/favorites [not connected]": {
+  "shape": {
+   "favorite_channels": [
+    "int"
+   ],
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/channels/muted [connected]": {
+  "shape": {
+   "muted_channels": [
+    "int"
+   ],
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/channels/muted [not connected]": {
+  "shape": {
+   "muted_channels": [
+    "int"
+   ],
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/channels/scopes [connected]": {
+  "shape": {
+   "scopes": {
+    "3": {
+     "channel_idx": "int",
+     "is_default": "int",
+     "key_hex": "str",
+     "name": "str",
+     "region_id": "int"
+    }
+   },
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/channels/scopes [not connected]": {
+  "shape": {
+   "scopes": {
+    "3": {
+     "channel_idx": "int",
+     "is_default": "int",
+     "key_hex": "str",
+     "name": "str",
+     "region_id": "int"
+    }
+   },
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/chat/settings [connected]": {
+  "shape": {
+   "path_popup_no_autoclose": "bool",
+   "path_popup_timeout_sec": "int",
+   "quote_max_bytes": "int"
+  },
+  "status": 200
+ },
+ "GET /api/chat/settings [not connected]": {
+  "shape": {
+   "path_popup_no_autoclose": "bool",
+   "path_popup_timeout_sec": "int",
+   "quote_max_bytes": "int"
+  },
+  "status": 200
+ },
+ "GET /api/check-update [connected] #github unreachable": {
+  "shape": {
+   "error": "str",
+   "success": "bool"
+  },
+  "status": 502
+ },
+ "GET /api/check-update [not connected] #github unreachable": {
+  "shape": {
+   "error": "str",
+   "success": "bool"
+  },
+  "status": 502
+ },
+ "GET /api/console/history [connected]": {
+  "shape": {
+   "commands": [
+    "str"
+   ],
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/console/history [not connected]": {
+  "shape": {
+   "commands": [
+    "str"
+   ],
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/console/output [connected]": {
+  "shape": {
+   "entries": [
+    {
+     "text": "str",
+     "ts": "str",
+     "type": "str"
+    }
+   ],
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/console/output [not connected]": {
+  "shape": {
+   "entries": [
+    {
+     "text": "str",
+     "ts": "str",
+     "type": "str"
+    }
+   ],
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/contacts [connected]": {
+  "shape": {
+   "contacts": [
+    "str"
+   ],
+   "count": "int",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/contacts [not connected]": {
+  "shape": {
+   "contacts": [
+    "str"
+   ],
+   "count": "int",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/contacts/<pubkey>/no_auto_flood [connected]": {
+  "shape": {
+   "no_auto_flood": "bool",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/contacts/<pubkey>/no_auto_flood [not connected]": {
+  "shape": {
+   "no_auto_flood": "bool",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/contacts/<pubkey>/paths [connected]": {
+  "shape": {
+   "paths": [
+    {
+     "contact_pubkey": "str",
+     "created_at": "str",
+     "hash_size": "int",
+     "id": "int",
+     "is_primary": "int",
+     "label": "str",
+     "path_hex": "str",
+     "sort_order": "int"
+    }
+   ],
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/contacts/<pubkey>/paths [not connected]": {
+  "shape": {
+   "paths": [
+    {
+     "contact_pubkey": "str",
+     "created_at": "str",
+     "hash_size": "int",
+     "id": "int",
+     "is_primary": "int",
+     "label": "str",
+     "path_hex": "str",
+     "sort_order": "int"
+    }
+   ],
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/contacts/blocked-names [connected]": {
+  "shape": {
+   "names": [
+    "str"
+   ],
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/contacts/blocked-names [not connected]": {
+  "shape": {
+   "names": [
+    "str"
+   ],
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/contacts/blocked-names-list [connected]": {
+  "shape": {
+   "blocked_names": [
+    {
+     "created_at": "str",
+     "name": "str"
+    }
+   ],
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/contacts/blocked-names-list [not connected]": {
+  "shape": {
+   "blocked_names": [
+    {
+     "created_at": "str",
+     "name": "str"
+    }
+   ],
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/contacts/cached [connected]": {
+  "shape": {
+   "contacts": [
+    "str"
+   ],
+   "count": "int",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/contacts/cached [not connected]": {
+  "shape": {
+   "contacts": [
+    "str"
+   ],
+   "count": "int",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/contacts/cleanup-settings [connected]": {
+  "shape": {
+   "settings": {
+    "date_field": "str",
+    "days": "int",
+    "enabled": "bool",
+    "hour": "int",
+    "name_filter": "str",
+    "types": [
+     "int"
+    ]
+   },
+   "success": "bool",
+   "timezone": "str"
+  },
+  "status": 200
+ },
+ "GET /api/contacts/cleanup-settings [not connected]": {
+  "shape": {
+   "settings": {
+    "date_field": "str",
+    "days": "int",
+    "enabled": "bool",
+    "hour": "int",
+    "name_filter": "str",
+    "types": [
+     "int"
+    ]
+   },
+   "success": "bool",
+   "timezone": "str"
+  },
+  "status": 200
+ },
+ "GET /api/contacts/detailed [connected]": {
+  "shape": {
+   "contacts": [
+    {
+     "adv_lat": "float",
+     "adv_lon": "float",
+     "flags": "int",
+     "is_blocked": "bool",
+     "is_ignored": "bool",
+     "is_protected": "bool",
+     "last_advert": "int",
+     "last_seen": "int",
+     "lastmod": "str",
+     "name": "str",
+     "out_path": "str",
+     "out_path_hash_mode": "int",
+     "out_path_len": "int",
+     "path_or_mode": "str",
+     "public_key": "str",
+     "public_key_prefix": "str",
+     "type": "int",
+     "type_label": "str"
+    }
+   ],
+   "count": "int",
+   "limit": "int",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/contacts/detailed [not connected]": {
+  "shape": {
+   "contacts": [],
+   "count": "int",
+   "limit": "int",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/contacts/pending [connected]": {
+  "shape": {
+   "count": "int",
+   "pending": [
+    {
+     "adv_lat": "float",
+     "adv_lon": "float",
+     "last_advert": "int",
+     "name": "str",
+     "public_key": "str",
+     "public_key_prefix": "str",
+     "type": "int",
+     "type_label": "str"
+    }
+   ],
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/contacts/pending [not connected]": {
+  "shape": {
+   "count": "int",
+   "pending": [],
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/contacts/protected [connected]": {
+  "shape": {
+   "count": "int",
+   "protected_contacts": [
+    "str"
+   ],
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/contacts/protected [not connected]": {
+  "shape": {
+   "count": "int",
+   "protected_contacts": [
+    "str"
+   ],
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/contacts/repeaters [connected]": {
+  "shape": {
+   "repeaters": [
+    {
+     "adv_lat": "float",
+     "adv_lon": "float",
+     "is_ignored": "int",
+     "last_advert": "str",
+     "name": "str",
+     "public_key": "str"
+    }
+   ],
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/contacts/repeaters [not connected]": {
+  "shape": {
+   "repeaters": [
+    {
+     "adv_lat": "float",
+     "adv_lon": "float",
+     "is_ignored": "int",
+     "last_advert": "str",
+     "name": "str",
+     "public_key": "str"
+    }
+   ],
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/contacts/settings [connected]": {
+  "shape": {
+   "settings": {
+    "auto_ignore_new_adverts": "bool",
+    "manual_add_contacts": "bool",
+    "suppress_advert_notifications": "bool"
+   },
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/contacts/settings [not connected]": {
+  "shape": {
+   "settings": {
+    "auto_ignore_new_adverts": "bool",
+    "manual_add_contacts": "bool",
+    "suppress_advert_notifications": "bool"
+   },
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/db/size [connected]": {
+  "shape": {
+   "path": "str",
+   "size": "int",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/db/size [not connected]": {
+  "shape": {
+   "path": "str",
+   "size": "int",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/db/vacuum/status [connected]": {
+  "shape": {
+   "finished_at": "null",
+   "running": "bool",
+   "started_at": "null",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/db/vacuum/status [not connected]": {
+  "shape": {
+   "finished_at": "null",
+   "running": "bool",
+   "started_at": "null",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/device/commands [connected]": {
+  "shape": {
+   "commands": [
+    {
+     "description": "str",
+     "name": "str"
+    }
+   ],
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/device/commands [not connected]": {
+  "shape": {
+   "commands": [
+    {
+     "description": "str",
+     "name": "str"
+    }
+   ],
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/device/config [connected]": {
+  "shape": {
+   "config": {
+    "advert_loc_policy": "int",
+    "lat": "float",
+    "lon": "float",
+    "name": "str",
+    "path_hash_mode": "int",
+    "radio_bw": "float",
+    "radio_cr": "int",
+    "radio_freq": "float",
+    "radio_sf": "int",
+    "tx_power": "int"
+   },
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/device/config [not connected]": {
+  "shape": {
+   "error": "str",
+   "success": "bool"
+  },
+  "status": 503
+ },
+ "GET /api/device/info [connected]": {
+  "shape": {
+   "info": {
+    "adv_lat": "float",
+    "adv_loc_policy": "int",
+    "adv_lon": "float",
+    "adv_type": "int",
+    "max_tx_power": "int",
+    "name": "str",
+    "public_key": "str",
+    "radio_bw": "float",
+    "radio_cr": "int",
+    "radio_freq": "float",
+    "radio_sf": "int",
+    "tx_power": "int"
+   },
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/device/info [not connected]": {
+  "shape": {
+   "error": "str",
+   "success": "bool"
+  },
+  "status": 503
+ },
+ "GET /api/device/settings [connected]": {
+  "shape": {
+   "settings": {
+    "manual_add_contacts": "bool"
+   },
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/device/settings [not connected]": {
+  "shape": {
+   "settings": {
+    "manual_add_contacts": "bool"
+   },
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/device/stats [connected]": {
+  "shape": {
+   "battery": {
+    "level": "int"
+   },
+   "db_stats": {
+    "acks": "int",
+    "advertisements": "int",
+    "channel_messages": "int",
+    "channels": "int",
+    "contact_paths": "int",
+    "contacts": "int",
+    "db_size_bytes": "int",
+    "device": "int",
+    "direct_messages": "int",
+    "echoes": "int",
+    "paths": "int",
+    "read_status": "int"
+   },
+   "stats": {
+    "core": {
+     "battery_mv": "int",
+     "errors": "int",
+     "queue_len": "int",
+     "uptime_secs": "int"
+    },
+    "packets": {
+     "direct_rx": "int",
+     "direct_tx": "int",
+     "flood_rx": "int",
+     "flood_tx": "int",
+     "recv": "int",
+     "sent": "int"
+    },
+    "radio": {
+     "last_rssi": "int",
+     "last_snr": "float",
+     "noise_floor": "int",
+     "rx_air_secs": "int",
+     "tx_air_secs": "int"
+    }
+   },
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/device/stats [not connected]": {
+  "shape": {
+   "error": "str",
+   "success": "bool"
+  },
+  "status": 503
+ },
+ "GET /api/diagnostics/captures/<capture_id>/download [connected] #unknown capture": {
+  "shape": {
+   "error": "str",
+   "success": "bool"
+  },
+  "status": 404
+ },
+ "GET /api/diagnostics/captures/<capture_id>/download [not connected] #unknown capture": {
+  "shape": {
+   "error": "str",
+   "success": "bool"
+  },
+  "status": 404
+ },
+ "GET /api/diagnostics/status [connected]": {
+  "shape": {
+   "captures": [],
+   "options": {
+    "default_duration_min": "int",
+    "default_max_mb": "int",
+    "durations": [
+     "int"
+    ]
+   },
+   "status": {
+    "recording": "bool"
+   },
+   "success": "bool",
+   "upload": {
+    "has_token": "bool",
+    "url": "str"
+   }
+  },
+  "status": 200
+ },
+ "GET /api/diagnostics/status [not connected]": {
+  "shape": {
+   "captures": [],
+   "options": {
+    "default_duration_min": "int",
+    "default_max_mb": "int",
+    "durations": [
+     "int"
+    ]
+   },
+   "status": {
+    "recording": "bool"
+   },
+   "success": "bool",
+   "upload": {
+    "has_token": "bool",
+    "url": "str"
+   }
+  },
+  "status": 200
+ },
+ "GET /api/dm/auto_retry [connected]": {
+  "shape": {
+   "direct_flood_retries": "int",
+   "direct_interval": "int",
+   "direct_max_retries": "int",
+   "flood_interval": "int",
+   "flood_max_retries": "int",
+   "grace_period": "int"
+  },
+  "status": 200
+ },
+ "GET /api/dm/auto_retry [not connected]": {
+  "shape": {
+   "direct_flood_retries": "int",
+   "direct_interval": "int",
+   "direct_max_retries": "int",
+   "flood_interval": "int",
+   "flood_max_retries": "int",
+   "grace_period": "int"
+  },
+  "status": 200
+ },
+ "GET /api/dm/conversations [connected]": {
+  "shape": {
+   "conversations": [
+    {
+     "conversation_id": "str",
+     "display_name": "str",
+     "last_message_preview": "str",
+     "last_message_timestamp": "int",
+     "message_count": "int",
+     "pubkey_prefix": "str",
+     "unread_count": "int"
+    }
+   ],
+   "count": "int",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/dm/conversations [not connected]": {
+  "shape": {
+   "conversations": [
+    {
+     "conversation_id": "str",
+     "display_name": "str",
+     "last_message_preview": "str",
+     "last_message_timestamp": "int",
+     "message_count": "int",
+     "pubkey_prefix": "str",
+     "unread_count": "int"
+    }
+   ],
+   "count": "int",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/dm/messages [connected]": {
+  "shape": {
+   "conversation_id": "str",
+   "count": "int",
+   "display_name": "str",
+   "messages": [
+    {
+     "content": "str",
+     "conversation_id": "str",
+     "datetime": "str",
+     "delivery_attempt": "null",
+     "delivery_max_attempts": "null",
+     "delivery_path": "null",
+     "delivery_path_hash_size": "int",
+     "delivery_status": "null",
+     "direction": "str",
+     "expected_ack": "null|str",
+     "hop_count": "int|null",
+     "id": "int",
+     "is_own": "bool",
+     "path_hash_size": "int",
+     "path_len": "int|null",
+     "sender": "str",
+     "snr": "float|null",
+     "timestamp": "int",
+     "txt_type": "int",
+     "type": "str"
+    }
+   ],
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/dm/messages [not connected]": {
+  "shape": {
+   "conversation_id": "str",
+   "count": "int",
+   "display_name": "str",
+   "messages": [
+    {
+     "content": "str",
+     "conversation_id": "str",
+     "datetime": "str",
+     "delivery_attempt": "null",
+     "delivery_max_attempts": "null",
+     "delivery_path": "null",
+     "delivery_path_hash_size": "int",
+     "delivery_status": "null",
+     "direction": "str",
+     "expected_ack": "null|str",
+     "hop_count": "int|null",
+     "id": "int",
+     "is_own": "bool",
+     "path_hash_size": "int",
+     "path_len": "int|null",
+     "sender": "str",
+     "snr": "float|null",
+     "timestamp": "int",
+     "txt_type": "int",
+     "type": "str"
+    }
+   ],
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/dm/updates [connected]": {
+  "shape": {
+   "conversations": [
+    {
+     "conversation_id": "str",
+     "display_name": "str",
+     "latest_timestamp": "int",
+     "unread_count": "int"
+    }
+   ],
+   "success": "bool",
+   "total_unread": "int"
+  },
+  "status": 200
+ },
+ "GET /api/dm/updates [not connected]": {
+  "shape": {
+   "conversations": [
+    {
+     "conversation_id": "str",
+     "display_name": "str",
+     "latest_timestamp": "int",
+     "unread_count": "int"
+    }
+   ],
+   "success": "bool",
+   "total_unread": "int"
+  },
+  "status": 200
+ },
+ "GET /api/logs [connected]": {
+  "shape": {
+   "count": "int",
+   "entries": [
+    {
+     "level": "str",
+     "logger": "str",
+     "message": "str",
+     "seq": "int",
+     "timestamp": "str"
+    }
+   ],
+   "loggers": [
+    "str"
+   ],
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/logs [not connected]": {
+  "shape": {
+   "count": "int",
+   "entries": [
+    {
+     "level": "str",
+     "logger": "str",
+     "message": "str",
+     "seq": "int",
+     "timestamp": "str"
+    }
+   ],
+   "loggers": [
+    "str"
+   ],
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/messages [connected]": {
+  "shape": {
+   "archive_date": "null",
+   "channel_idx": "int",
+   "count": "int",
+   "messages": [
+    {
+     "channel_idx": "int",
+     "content": "str",
+     "datetime": "str",
+     "echo_count": "int",
+     "echo_hash_sizes": [
+      "int"
+     ],
+     "echo_paths": [
+      "str"
+     ],
+     "echo_snrs": [
+      "float"
+     ],
+     "hop_count": "int|null",
+     "id": "int",
+     "is_own": "bool",
+     "packet_hash": "str",
+     "path_hash_size": "int",
+     "path_len": "int|null",
+     "pkt_payload": "str",
+     "raw_text": "str",
+     "sender": "str",
+     "sender_timestamp": "int",
+     "snr": "float|null",
+     "timestamp": "int",
+     "txt_type": "int"
+    }
+   ],
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/messages [not connected]": {
+  "shape": {
+   "archive_date": "null",
+   "channel_idx": "int",
+   "count": "int",
+   "messages": [
+    {
+     "channel_idx": "int",
+     "content": "str",
+     "datetime": "str",
+     "echo_count": "int",
+     "echo_hash_sizes": [
+      "int"
+     ],
+     "echo_paths": [
+      "str"
+     ],
+     "echo_snrs": [
+      "float"
+     ],
+     "hop_count": "int|null",
+     "id": "int",
+     "is_own": "bool",
+     "packet_hash": "str",
+     "path_hash_size": "int",
+     "path_len": "int|null",
+     "pkt_payload": "str",
+     "raw_text": "str",
+     "sender": "str",
+     "sender_timestamp": "int",
+     "snr": "float|null",
+     "timestamp": "int",
+     "txt_type": "int"
+    }
+   ],
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/messages/<int:msg_id>/meta [connected]": {
+  "shape": {
+   "echo_count": "int",
+   "echo_hash_sizes": [
+    "int"
+   ],
+   "echo_paths": [
+    "str"
+   ],
+   "echo_snrs": [
+    "float"
+   ],
+   "hop_count": "null",
+   "packet_hash": "str",
+   "path_hash_size": "int",
+   "path_len": "null",
+   "pkt_payload": "str",
+   "snr": "null",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/messages/<int:msg_id>/meta [not connected]": {
+  "shape": {
+   "echo_count": "int",
+   "echo_hash_sizes": [
+    "int"
+   ],
+   "echo_paths": [
+    "str"
+   ],
+   "echo_snrs": [
+    "float"
+   ],
+   "hop_count": "null",
+   "packet_hash": "str",
+   "path_hash_size": "int",
+   "path_len": "null",
+   "pkt_payload": "str",
+   "snr": "null",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/messages/meta [connected]": {
+  "shape": {
+   "metas": {
+    "1": {
+     "echo_count": "int",
+     "echo_hash_sizes": [
+      "int"
+     ],
+     "echo_paths": [
+      "str"
+     ],
+     "echo_snrs": [
+      "float"
+     ],
+     "hop_count": "int",
+     "packet_hash": "str",
+     "path_hash_size": "int",
+     "path_len": "int",
+     "pkt_payload": "str",
+     "snr": "float",
+     "success": "bool"
+    },
+    "2": {
+     "echo_count": "int",
+     "echo_hash_sizes": [
+      "int"
+     ],
+     "echo_paths": [
+      "str"
+     ],
+     "echo_snrs": [
+      "float"
+     ],
+     "hop_count": "null",
+     "packet_hash": "str",
+     "path_hash_size": "int",
+     "path_len": "null",
+     "pkt_payload": "str",
+     "snr": "null",
+     "success": "bool"
+    }
+   },
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/messages/meta [not connected]": {
+  "shape": {
+   "metas": {
+    "1": {
+     "echo_count": "int",
+     "echo_hash_sizes": [
+      "int"
+     ],
+     "echo_paths": [
+      "str"
+     ],
+     "echo_snrs": [
+      "float"
+     ],
+     "hop_count": "int",
+     "packet_hash": "str",
+     "path_hash_size": "int",
+     "path_len": "int",
+     "pkt_payload": "str",
+     "snr": "float",
+     "success": "bool"
+    },
+    "2": {
+     "echo_count": "int",
+     "echo_hash_sizes": [
+      "int"
+     ],
+     "echo_paths": [
+      "str"
+     ],
+     "echo_snrs": [
+      "float"
+     ],
+     "hop_count": "null",
+     "packet_hash": "str",
+     "path_hash_size": "int",
+     "path_len": "null",
+     "pkt_payload": "str",
+     "snr": "null",
+     "success": "bool"
+    }
+   },
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/messages/search [connected]": {
+  "shape": {
+   "count": "int",
+   "query": "str",
+   "results": [
+    {
+     "channel_idx": "int",
+     "channel_name": "str",
+     "content": "str",
+     "id": "int",
+     "is_own": "bool",
+     "sender": "str",
+     "source": "str",
+     "timestamp": "int"
+    }
+   ],
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/messages/search [not connected]": {
+  "shape": {
+   "count": "int",
+   "query": "str",
+   "results": [
+    {
+     "channel_idx": "int",
+     "channel_name": "str",
+     "content": "str",
+     "id": "int",
+     "is_own": "bool",
+     "sender": "str",
+     "source": "str",
+     "timestamp": "int"
+    }
+   ],
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/messages/updates [connected]": {
+  "shape": {
+   "channel_notify_profiles": {
+    "3": "str"
+   },
+   "channels": [
+    {
+     "has_updates": "bool",
+     "index": "int",
+     "last_message_preview": "str",
+     "last_message_time": "int",
+     "latest_timestamp": "int",
+     "name": "str",
+     "unread_count": "int"
+    }
+   ],
+   "favorite_channels": [
+    "int"
+   ],
+   "muted_channels": [
+    "int"
+   ],
+   "success": "bool",
+   "total_unread": "int"
+  },
+  "status": 200
+ },
+ "GET /api/messages/updates [not connected]": {
+  "shape": {
+   "channel_notify_profiles": {
+    "3": "str"
+   },
+   "channels": [
+    {
+     "has_updates": "bool",
+     "index": "int",
+     "last_message_preview": "str",
+     "last_message_time": "int",
+     "latest_timestamp": "int",
+     "name": "str",
+     "unread_count": "int"
+    }
+   ],
+   "favorite_channels": [
+    "int"
+   ],
+   "muted_channels": [
+    "int"
+   ],
+   "success": "bool",
+   "total_unread": "int"
+  },
+  "status": 200
+ },
+ "GET /api/notification-profiles [connected]": {
+  "shape": {
+   "device_name": "str",
+   "profiles": [
+    {
+     "id": "str",
+     "match": "str",
+     "name": "str",
+     "rules": [
+      {
+       "type": "str"
+      }
+     ]
+    }
+   ],
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/notification-profiles [not connected]": {
+  "shape": {
+   "device_name": "str",
+   "profiles": [
+    {
+     "id": "str",
+     "match": "str",
+     "name": "str",
+     "rules": [
+      {
+       "type": "str"
+      }
+     ]
+    }
+   ],
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/observer/brokers [connected]": {
+  "shape": {
+   "brokers": [
+    {
+     "has_password": "bool",
+     "host": "str",
+     "id": "int",
+     "is_disabled": "bool",
+     "name": "str",
+     "port": "int",
+     "tls_verify": "bool",
+     "use_tls": "bool",
+     "username": "str"
+    }
+   ],
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/observer/brokers [not connected]": {
+  "shape": {
+   "brokers": [
+    {
+     "has_password": "bool",
+     "host": "str",
+     "id": "int",
+     "is_disabled": "bool",
+     "name": "str",
+     "port": "int",
+     "tls_verify": "bool",
+     "use_tls": "bool",
+     "username": "str"
+    }
+   ],
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/observer/settings [connected]": {
+  "shape": {
+   "settings": {
+    "advert_interval_hours": "int",
+    "enabled": "bool",
+    "iata": "str"
+   },
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/observer/settings [not connected]": {
+  "shape": {
+   "settings": {
+    "advert_interval_hours": "int",
+    "enabled": "bool",
+    "iata": "str"
+   },
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/observer/status [connected]": {
+  "shape": {
+   "status": {
+    "brokers": [
+     {
+      "connected": "bool",
+      "has_password": "bool",
+      "host": "str",
+      "id": "int",
+      "is_disabled": "bool",
+      "last_error": "null",
+      "name": "str",
+      "port": "int",
+      "tls_verify": "bool",
+      "use_tls": "bool",
+      "username": "str"
+     }
+    ],
+    "enabled": "bool",
+    "iata": "str",
+    "last_advert_at": "null",
+    "origin": "null",
+    "origin_id": "null",
+    "packets_published": "int",
+    "packets_seen": "int",
+    "reason": "str",
+    "running": "bool",
+    "settings": {
+     "advert_interval_hours": "int",
+     "enabled": "bool",
+     "iata": "str"
+    }
+   },
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/observer/status [not connected]": {
+  "shape": {
+   "status": {
+    "brokers": [
+     {
+      "connected": "bool",
+      "has_password": "bool",
+      "host": "str",
+      "id": "int",
+      "is_disabled": "bool",
+      "last_error": "null",
+      "name": "str",
+      "port": "int",
+      "tls_verify": "bool",
+      "use_tls": "bool",
+      "username": "str"
+     }
+    ],
+    "enabled": "bool",
+    "iata": "str",
+    "last_advert_at": "null",
+    "origin": "null",
+    "origin_id": "null",
+    "packets_published": "int",
+    "packets_seen": "int",
+    "reason": "str",
+    "running": "bool",
+    "settings": {
+     "advert_interval_hours": "int",
+     "enabled": "bool",
+     "iata": "str"
+    }
+   },
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/path-analyzer/messages [connected]": {
+  "shape": {
+   "count": "int",
+   "days": "int",
+   "messages": [
+    {
+     "channel_idx": "int",
+     "channel_name": "str",
+     "content": "str",
+     "datetime": "str",
+     "echoes": [
+      {
+       "direction": "str",
+       "hash_size": "int",
+       "path": "str",
+       "received_at": "str",
+       "snr": "float"
+      }
+     ],
+     "hop_count": "int|null",
+     "id": "int",
+     "is_own": "bool",
+     "packet_hash": "null|str",
+     "path_hash_size": "int",
+     "pkt_payload": "null|str",
+     "sender": "str",
+     "snr": "float|null",
+     "timestamp": "int"
+    }
+   ],
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/path-analyzer/messages [not connected]": {
+  "shape": {
+   "count": "int",
+   "days": "int",
+   "messages": [
+    {
+     "channel_idx": "int",
+     "channel_name": "str",
+     "content": "str",
+     "datetime": "str",
+     "echoes": [
+      {
+       "direction": "str",
+       "hash_size": "int",
+       "path": "str",
+       "received_at": "str",
+       "snr": "float"
+      }
+     ],
+     "hop_count": "int|null",
+     "id": "int",
+     "is_own": "bool",
+     "packet_hash": "null|str",
+     "path_hash_size": "int",
+     "pkt_payload": "null|str",
+     "sender": "str",
+     "snr": "float|null",
+     "timestamp": "int"
+    }
+   ],
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/read_status [connected]": {
+  "shape": {
+   "channel_notify_profiles": {
+    "3": "str"
+   },
+   "channels": {
+    "0": "int",
+    "3": "int",
+    "4": "int"
+   },
+   "dm": {
+    "pk_c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1": "int"
+   },
+   "favorite_channels": [
+    "int"
+   ],
+   "muted_channels": [
+    "int"
+   ],
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/read_status [not connected]": {
+  "shape": {
+   "channel_notify_profiles": {
+    "3": "str"
+   },
+   "channels": {
+    "0": "int",
+    "3": "int",
+    "4": "int"
+   },
+   "dm": {
+    "pk_c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1": "int"
+   },
+   "favorite_channels": [
+    "int"
+   ],
+   "muted_channels": [
+    "int"
+   ],
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/regions [connected]": {
+  "shape": {
+   "regions": [
+    {
+     "created_at": "str",
+     "id": "int",
+     "is_default": "int",
+     "key_hex": "str",
+     "name": "str",
+     "updated_at": "str"
+    }
+   ],
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/regions [not connected]": {
+  "shape": {
+   "regions": [
+    {
+     "created_at": "str",
+     "id": "int",
+     "is_default": "int",
+     "key_hex": "str",
+     "name": "str",
+     "updated_at": "str"
+    }
+   ],
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/repeaters [connected]": {
+  "shape": {
+   "repeaters": [
+    {
+     "added_at": "str",
+     "adv_lat": "float",
+     "adv_lon": "float",
+     "last_advert": "int",
+     "last_login_at": "null",
+     "last_login_role": "null",
+     "name": "str",
+     "on_device": "bool",
+     "out_path": "str",
+     "out_path_hash_mode": "int",
+     "out_path_len": "int",
+     "password_set": "bool",
+     "path_or_mode": "str",
+     "public_key": "str"
+    }
+   ],
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/repeaters [not connected]": {
+  "shape": {
+   "repeaters": [
+    {
+     "added_at": "str",
+     "adv_lat": "null",
+     "adv_lon": "null",
+     "last_advert": "null",
+     "last_login_at": "null",
+     "last_login_role": "null",
+     "name": "str",
+     "on_device": "bool",
+     "out_path": "str",
+     "out_path_hash_mode": "int",
+     "out_path_len": "null",
+     "password_set": "bool",
+     "path_or_mode": "str",
+     "public_key": "str"
+    }
+   ],
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/repeaters/<public_key> [connected]": {
+  "shape": {
+   "repeater": {
+    "added_at": "str",
+    "adv_lat": "float",
+    "adv_lon": "float",
+    "last_advert": "int",
+    "last_login_at": "null",
+    "last_login_role": "null",
+    "name": "str",
+    "on_device": "bool",
+    "out_path": "str",
+    "out_path_hash_mode": "int",
+    "out_path_len": "int",
+    "password_set": "bool",
+    "path_or_mode": "str",
+    "public_key": "str"
+   },
+   "session": {
+    "logged_in": "bool"
+   },
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/repeaters/<public_key> [connected] #logged in": {
+  "shape": {
+   "repeater": {
+    "added_at": "str",
+    "adv_lat": "float",
+    "adv_lon": "float",
+    "last_advert": "int",
+    "last_login_at": "null",
+    "last_login_role": "null",
+    "name": "str",
+    "on_device": "bool",
+    "out_path": "str",
+    "out_path_hash_mode": "int",
+    "out_path_len": "int",
+    "password_set": "bool",
+    "path_or_mode": "str",
+    "public_key": "str"
+   },
+   "session": {
+    "is_admin": "bool",
+    "logged_in": "bool",
+    "logged_in_at": "float",
+    "permissions": "int"
+   },
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/repeaters/<public_key> [not connected]": {
+  "shape": {
+   "repeater": {
+    "added_at": "str",
+    "adv_lat": "null",
+    "adv_lon": "null",
+    "last_advert": "null",
+    "last_login_at": "null",
+    "last_login_role": "null",
+    "name": "str",
+    "on_device": "bool",
+    "out_path": "str",
+    "out_path_hash_mode": "int",
+    "out_path_len": "null",
+    "password_set": "bool",
+    "path_or_mode": "str",
+    "public_key": "str"
+   },
+   "session": {
+    "logged_in": "bool"
+   },
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/repeaters/<public_key>/clock [connected]": {
+  "shape": {
+   "error": "str",
+   "need_login": "bool",
+   "success": "bool"
+  },
+  "status": 401
+ },
+ "GET /api/repeaters/<public_key>/clock [connected] #logged in": {
+  "shape": {
+   "success": "bool",
+   "timestamp": "int"
+  },
+  "status": 200
+ },
+ "GET /api/repeaters/<public_key>/clock [connected] #logged in, no answer": {
+  "shape": {
+   "error": "str",
+   "success": "bool"
+  },
+  "status": 500
+ },
+ "GET /api/repeaters/<public_key>/clock [not connected]": {
+  "shape": {
+   "error": "str",
+   "need_login": "bool",
+   "success": "bool"
+  },
+  "status": 401
+ },
+ "GET /api/repeaters/<public_key>/neighbours [connected]": {
+  "shape": {
+   "error": "str",
+   "need_login": "bool",
+   "success": "bool"
+  },
+  "status": 401
+ },
+ "GET /api/repeaters/<public_key>/neighbours [connected] #logged in": {
+  "shape": {
+   "entries": [
+    {
+     "lat": "null",
+     "lon": "null",
+     "name": "str",
+     "pubkey_prefix": "str",
+     "secs_ago": "int",
+     "snr": "float"
+    }
+   ],
+   "fetched": "int",
+   "success": "bool",
+   "total": "int"
+  },
+  "status": 200
+ },
+ "GET /api/repeaters/<public_key>/neighbours [connected] #logged in, no answer": {
+  "shape": {
+   "error": "str",
+   "success": "bool"
+  },
+  "status": 500
+ },
+ "GET /api/repeaters/<public_key>/neighbours [not connected]": {
+  "shape": {
+   "error": "str",
+   "need_login": "bool",
+   "success": "bool"
+  },
+  "status": 401
+ },
+ "GET /api/repeaters/<public_key>/regions [connected]": {
+  "shape": {
+   "error": "str",
+   "need_login": "bool",
+   "success": "bool"
+  },
+  "status": 401
+ },
+ "GET /api/repeaters/<public_key>/regions [connected] #logged in": {
+  "shape": {
+   "default_scope": "null",
+   "entries": [
+    {
+     "depth": "int",
+     "flood_allowed": "bool",
+     "is_home": "bool",
+     "is_root": "bool",
+     "name": "str",
+     "parent": "null|str"
+    }
+   ],
+   "raw": "str",
+   "success": "bool",
+   "truncated": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/repeaters/<public_key>/regions [not connected]": {
+  "shape": {
+   "error": "str",
+   "need_login": "bool",
+   "success": "bool"
+  },
+  "status": 401
+ },
+ "GET /api/repeaters/<public_key>/session [connected]": {
+  "shape": {
+   "logged_in": "bool",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/repeaters/<public_key>/session [not connected]": {
+  "shape": {
+   "logged_in": "bool",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/repeaters/<public_key>/settings [connected]": {
+  "shape": {
+   "error": "str",
+   "need_login": "bool",
+   "success": "bool"
+  },
+  "status": 401
+ },
+ "GET /api/repeaters/<public_key>/settings [connected] #logged in": {
+  "shape": {
+   "errors": {},
+   "section": "str",
+   "success": "bool",
+   "unsupported": {},
+   "values": {
+    "guest.password": "str",
+    "name": "str"
+   }
+  },
+  "status": 200
+ },
+ "GET /api/repeaters/<public_key>/settings [not connected]": {
+  "shape": {
+   "error": "str",
+   "need_login": "bool",
+   "success": "bool"
+  },
+  "status": 401
+ },
+ "GET /api/repeaters/<public_key>/status [connected]": {
+  "shape": {
+   "error": "str",
+   "need_login": "bool",
+   "success": "bool"
+  },
+  "status": 401
+ },
+ "GET /api/repeaters/<public_key>/status [connected] #logged in": {
+  "shape": {
+   "data": {
+    "airtime": "int",
+    "bat": "int",
+    "direct_dups": "int",
+    "flood_dups": "int",
+    "full_evts": "int",
+    "last_rssi": "int",
+    "last_snr": "float",
+    "nb_recv": "int",
+    "nb_sent": "int",
+    "noise_floor": "int",
+    "pubkey_pre": "str",
+    "recv_direct": "int",
+    "recv_errors": "int",
+    "recv_flood": "int",
+    "rx_airtime": "int",
+    "sent_direct": "int",
+    "sent_flood": "int",
+    "tx_queue_len": "int",
+    "uptime": "int"
+   },
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/repeaters/<public_key>/status [connected] #logged in, no answer": {
+  "shape": {
+   "error": "str",
+   "success": "bool"
+  },
+  "status": 500
+ },
+ "GET /api/repeaters/<public_key>/status [not connected]": {
+  "shape": {
+   "error": "str",
+   "need_login": "bool",
+   "success": "bool"
+  },
+  "status": 401
+ },
+ "GET /api/repeaters/<public_key>/telemetry [connected]": {
+  "shape": {
+   "error": "str",
+   "need_login": "bool",
+   "success": "bool"
+  },
+  "status": 401
+ },
+ "GET /api/repeaters/<public_key>/telemetry [connected] #logged in": {
+  "shape": {
+   "lpp": [
+    {
+     "channel": "int",
+     "type": "str",
+     "value": "float"
+    }
+   ],
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/repeaters/<public_key>/telemetry [connected] #logged in, no answer": {
+  "shape": {
+   "error": "str",
+   "success": "bool"
+  },
+  "status": 500
+ },
+ "GET /api/repeaters/<public_key>/telemetry [not connected]": {
+  "shape": {
+   "error": "str",
+   "need_login": "bool",
+   "success": "bool"
+  },
+  "status": 401
+ },
+ "GET /api/retention-settings [connected]": {
+  "shape": {
+   "days": "int",
+   "days_adverts": "int",
+   "days_diagnostics": "int",
+   "days_dms": "int",
+   "enabled": "bool",
+   "hour": "int",
+   "include_adverts": "bool",
+   "include_diagnostics": "bool",
+   "include_dms": "bool",
+   "success": "bool",
+   "timezone": "str"
+  },
+  "status": 200
+ },
+ "GET /api/retention-settings [not connected]": {
+  "shape": {
+   "days": "int",
+   "days_adverts": "int",
+   "days_diagnostics": "int",
+   "days_dms": "int",
+   "enabled": "bool",
+   "hour": "int",
+   "include_adverts": "bool",
+   "include_diagnostics": "bool",
+   "include_dms": "bool",
+   "success": "bool",
+   "timezone": "str"
+  },
+  "status": 200
+ },
+ "GET /api/status [connected]": {
+  "shape": {
+   "connected": "bool",
+   "demo_has_unlock_code": "bool",
+   "demo_mode": "bool",
+   "demo_unlocked": "bool",
+   "device_name": "str",
+   "device_name_source": "str",
+   "diagnostics_recording": "bool",
+   "fw_ver_code": "int",
+   "latest_message_timestamp": "int",
+   "message_count": "int",
+   "path_hash_mode": "int",
+   "path_hash_size": "int",
+   "serial_port": "str",
+   "success": "bool",
+   "supports_raw_resend": "bool",
+   "transport_type": "str"
+  },
+  "status": 200
+ },
+ "GET /api/status [not connected]": {
+  "shape": {
+   "connected": "bool",
+   "demo_has_unlock_code": "bool",
+   "demo_mode": "bool",
+   "demo_unlocked": "bool",
+   "device_name": "str",
+   "device_name_source": "str",
+   "diagnostics_recording": "bool",
+   "fw_ver_code": "null",
+   "latest_message_timestamp": "int",
+   "message_count": "int",
+   "path_hash_mode": "int",
+   "path_hash_size": "int",
+   "serial_port": "str",
+   "success": "bool",
+   "supports_raw_resend": "bool",
+   "transport_type": "str"
+  },
+  "status": 200
+ },
+ "GET /api/ui/settings [connected]": {
+  "shape": {
+   "language": "str",
+   "toast_no_autoclose": "bool",
+   "toast_position": "str",
+   "toast_timeout_sec": "float"
+  },
+  "status": 200
+ },
+ "GET /api/ui/settings [not connected]": {
+  "shape": {
+   "language": "str",
+   "toast_no_autoclose": "bool",
+   "toast_position": "str",
+   "toast_timeout_sec": "float"
+  },
+  "status": 200
+ },
+ "GET /api/updater/status [connected] #updater unreachable": {
+  "shape": {
+   "available": "bool",
+   "message": "str",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/updater/status [not connected] #updater unreachable": {
+  "shape": {
+   "available": "bool",
+   "message": "str",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "GET /api/version [connected]": {
+  "shape": {
+   "branch": "str",
+   "docker_tag": "str",
+   "release": "str",
+   "success": "bool",
+   "version": "str"
+  },
+  "status": 200
+ },
+ "GET /api/version [not connected]": {
+  "shape": {
+   "branch": "str",
+   "docker_tag": "str",
+   "release": "str",
+   "success": "bool",
+   "version": "str"
+  },
+  "status": 200
+ },
+ "POST /api/analyzers [connected]": {
+  "shape": {
+   "analyzer": {
+    "created_at": "str",
+    "id": "int",
+    "is_default": "int",
+    "is_disabled": "int",
+    "name": "str",
+    "updated_at": "str",
+    "url_template": "str"
+   },
+   "success": "bool"
+  },
+  "status": 201
+ },
+ "POST /api/analyzers [not connected]": {
+  "shape": {
+   "analyzer": {
+    "created_at": "str",
+    "id": "int",
+    "is_default": "int",
+    "is_disabled": "int",
+    "name": "str",
+    "updated_at": "str",
+    "url_template": "str"
+   },
+   "success": "bool"
+  },
+  "status": 201
+ },
+ "POST /api/analyzers/<int:analyzer_id>/default [connected]": {
+  "shape": {
+   "analyzer": {
+    "created_at": "str",
+    "id": "int",
+    "is_default": "int",
+    "is_disabled": "int",
+    "name": "str",
+    "updated_at": "str",
+    "url_template": "str"
+   },
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/analyzers/<int:analyzer_id>/default [not connected]": {
+  "shape": {
+   "analyzer": {
+    "created_at": "str",
+    "id": "int",
+    "is_default": "int",
+    "is_disabled": "int",
+    "name": "str",
+    "updated_at": "str",
+    "url_template": "str"
+   },
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/archive/trigger [connected]": {
+  "shape": {
+   "error": "str",
+   "success": "bool"
+  },
+  "status": 500
+ },
+ "POST /api/archive/trigger [not connected]": {
+  "shape": {
+   "error": "str",
+   "success": "bool"
+  },
+  "status": 500
+ },
+ "POST /api/backup/create [connected]": {
+  "shape": {
+   "filename": "str",
+   "message": "str",
+   "size_bytes": "int",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/backup/create [not connected]": {
+  "shape": {
+   "filename": "str",
+   "message": "str",
+   "size_bytes": "int",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/channels [connected]": {
+  "shape": {
+   "channel": {
+    "key": "null",
+    "name": "str"
+   },
+   "message": "str",
+   "success": "bool"
+  },
+  "status": 201
+ },
+ "POST /api/channels [not connected]": {
+  "shape": {
+   "error": "str",
+   "success": "bool"
+  },
+  "status": 500
+ },
+ "POST /api/channels/<int:index>/favorite [connected]": {
+  "shape": {
+   "message": "str",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/channels/<int:index>/favorite [not connected]": {
+  "shape": {
+   "message": "str",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/channels/<int:index>/mute [connected]": {
+  "shape": {
+   "message": "str",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/channels/<int:index>/mute [not connected]": {
+  "shape": {
+   "message": "str",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/channels/join [connected]": {
+  "shape": {
+   "channel": {
+    "index": "int",
+    "key": "str",
+    "name": "str"
+   },
+   "message": "str",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/channels/join [not connected]": {
+  "shape": {
+   "error": "str",
+   "success": "bool"
+  },
+  "status": 500
+ },
+ "POST /api/chat/settings [connected]": {
+  "shape": {
+   "path_popup_no_autoclose": "bool",
+   "path_popup_timeout_sec": "int",
+   "quote_max_bytes": "int",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/chat/settings [not connected]": {
+  "shape": {
+   "path_popup_no_autoclose": "bool",
+   "path_popup_timeout_sec": "int",
+   "quote_max_bytes": "int",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/console/history [connected]": {
+  "shape": {
+   "commands": [
+    "str"
+   ],
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/console/history [not connected]": {
+  "shape": {
+   "commands": [
+    "str"
+   ],
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/console/output [connected]": {
+  "shape": {
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/console/output [not connected]": {
+  "shape": {
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/contacts/<pubkey>/paths [connected]": {
+  "shape": {
+   "id": "int",
+   "success": "bool"
+  },
+  "status": 201
+ },
+ "POST /api/contacts/<pubkey>/paths [not connected]": {
+  "shape": {
+   "id": "int",
+   "success": "bool"
+  },
+  "status": 201
+ },
+ "POST /api/contacts/<pubkey>/paths/<int:path_id>/apply [connected]": {
+  "shape": {
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/contacts/<pubkey>/paths/<int:path_id>/apply [not connected]": {
+  "shape": {
+   "error": "str",
+   "success": "bool"
+  },
+  "status": 503
+ },
+ "POST /api/contacts/<pubkey>/paths/clear [connected]": {
+  "shape": {
+   "paths_deleted": "int",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/contacts/<pubkey>/paths/clear [not connected]": {
+  "shape": {
+   "paths_deleted": "int",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/contacts/<pubkey>/paths/reorder [connected]": {
+  "shape": {
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/contacts/<pubkey>/paths/reorder [not connected]": {
+  "shape": {
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/contacts/<pubkey>/paths/reset_flood [connected]": {
+  "shape": {
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/contacts/<pubkey>/paths/reset_flood [not connected]": {
+  "shape": {
+   "error": "str",
+   "success": "bool"
+  },
+  "status": 503
+ },
+ "POST /api/contacts/<pubkey>/paths/set_direct [connected]": {
+  "shape": {
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/contacts/<pubkey>/paths/set_direct [not connected]": {
+  "shape": {
+   "error": "str",
+   "success": "bool"
+  },
+  "status": 503
+ },
+ "POST /api/contacts/<public_key>/block [connected]": {
+  "shape": {
+   "blocked": "bool",
+   "message": "str",
+   "public_key": "str",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/contacts/<public_key>/block [not connected]": {
+  "shape": {
+   "blocked": "bool",
+   "message": "str",
+   "public_key": "str",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/contacts/<public_key>/ignore [connected]": {
+  "shape": {
+   "ignored": "bool",
+   "message": "str",
+   "public_key": "str",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/contacts/<public_key>/ignore [not connected]": {
+  "shape": {
+   "ignored": "bool",
+   "message": "str",
+   "public_key": "str",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/contacts/<public_key>/move-to-cache [connected]": {
+  "shape": {
+   "message": "str",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/contacts/<public_key>/move-to-cache [not connected]": {
+  "shape": {
+   "error": "str",
+   "success": "bool"
+  },
+  "status": 400
+ },
+ "POST /api/contacts/<public_key>/protect [connected]": {
+  "shape": {
+   "message": "str",
+   "protected": "bool",
+   "public_key": "str",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/contacts/<public_key>/protect [not connected]": {
+  "shape": {
+   "message": "str",
+   "protected": "bool",
+   "public_key": "str",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/contacts/<public_key>/push-to-device [connected]": {
+  "shape": {
+   "message": "str",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/contacts/<public_key>/push-to-device [not connected]": {
+  "shape": {
+   "error": "str",
+   "success": "bool"
+  },
+  "status": 400
+ },
+ "POST /api/contacts/block-name [connected]": {
+  "shape": {
+   "blocked": "bool",
+   "message": "str",
+   "name": "str",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/contacts/block-name [not connected]": {
+  "shape": {
+   "blocked": "bool",
+   "message": "str",
+   "name": "str",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/contacts/cached/delete [connected]": {
+  "shape": {
+   "message": "str",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/contacts/cached/delete [not connected]": {
+  "shape": {
+   "message": "str",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/contacts/cleanup [connected]": {
+  "shape": {
+   "deleted_count": "int",
+   "failed_count": "int",
+   "failures": [],
+   "message": "str",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/contacts/cleanup [not connected]": {
+  "shape": {
+   "deleted_count": "int",
+   "failed_count": "int",
+   "failures": [],
+   "message": "str",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/contacts/cleanup-settings [connected]": {
+  "shape": {
+   "message": "str",
+   "settings": {
+    "date_field": "str",
+    "days": "int",
+    "enabled": "bool",
+    "hour": "int",
+    "name_filter": "str",
+    "types": [
+     "int"
+    ]
+   },
+   "success": "bool",
+   "timezone": "str"
+  },
+  "status": 200
+ },
+ "POST /api/contacts/cleanup-settings [not connected]": {
+  "shape": {
+   "message": "str",
+   "settings": {
+    "date_field": "str",
+    "days": "int",
+    "enabled": "bool",
+    "hour": "int",
+    "name_filter": "str",
+    "types": [
+     "int"
+    ]
+   },
+   "success": "bool",
+   "timezone": "str"
+  },
+  "status": 200
+ },
+ "POST /api/contacts/delete [connected]": {
+  "shape": {
+   "message": "str",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/contacts/delete [not connected]": {
+  "shape": {
+   "error": "str",
+   "success": "bool"
+  },
+  "status": 500
+ },
+ "POST /api/contacts/manual-add [connected]": {
+  "shape": {
+   "name": "str",
+   "public_key": "str",
+   "renamed": "bool",
+   "success": "bool",
+   "target": "str",
+   "updated": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/contacts/manual-add [not connected]": {
+  "shape": {
+   "name": "str",
+   "public_key": "str",
+   "renamed": "bool",
+   "success": "bool",
+   "target": "str",
+   "updated": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/contacts/pending/approve [connected]": {
+  "shape": {
+   "message": "str",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/contacts/pending/approve [not connected]": {
+  "shape": {
+   "error": "str",
+   "success": "bool"
+  },
+  "status": 500
+ },
+ "POST /api/contacts/pending/clear [connected]": {
+  "shape": {
+   "message": "str",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/contacts/pending/clear [not connected]": {
+  "shape": {
+   "message": "str",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/contacts/pending/reject [connected]": {
+  "shape": {
+   "message": "str",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/contacts/pending/reject [not connected]": {
+  "shape": {
+   "error": "str",
+   "success": "bool"
+  },
+  "status": 500
+ },
+ "POST /api/contacts/preview-cleanup [connected]": {
+  "shape": {
+   "contacts": [
+    {
+     "adv_lat": "float",
+     "adv_lon": "float",
+     "last_advert": "int",
+     "lastmod": "str",
+     "name": "str",
+     "out_path": "str",
+     "out_path_hash_mode": "int",
+     "out_path_len": "int",
+     "public_key": "str",
+     "type": "int",
+     "type_label": "str"
+    }
+   ],
+   "count": "int",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/contacts/preview-cleanup [not connected]": {
+  "shape": {
+   "contacts": [],
+   "count": "int",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/contacts/settings [connected]": {
+  "shape": {
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/contacts/settings [not connected]": {
+  "shape": {
+   "error": "str",
+   "success": "bool"
+  },
+  "status": 500
+ },
+ "POST /api/db/vacuum [connected]": {
+  "shape": {
+   "running": "bool",
+   "started": "bool",
+   "success": "bool"
+  },
+  "status": 202
+ },
+ "POST /api/db/vacuum [not connected]": {
+  "shape": {
+   "running": "bool",
+   "started": "bool",
+   "success": "bool"
+  },
+  "status": 202
+ },
+ "POST /api/demo/lock [connected]": {
+  "shape": {
+   "success": "bool",
+   "unlocked": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/demo/lock [not connected]": {
+  "shape": {
+   "success": "bool",
+   "unlocked": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/demo/unlock [connected]": {
+  "shape": {
+   "error": "str",
+   "success": "bool"
+  },
+  "status": 400
+ },
+ "POST /api/demo/unlock [not connected]": {
+  "shape": {
+   "error": "str",
+   "success": "bool"
+  },
+  "status": 400
+ },
+ "POST /api/device/command [connected]": {
+  "shape": {
+   "command": "str",
+   "message": "str",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/device/command [not connected]": {
+  "shape": {
+   "command": "str",
+   "error": "str",
+   "success": "bool"
+  },
+  "status": 500
+ },
+ "POST /api/device/config [connected]": {
+  "shape": {
+   "message": "str",
+   "name": "null",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/device/config [not connected]": {
+  "shape": {
+   "error": "str",
+   "success": "bool"
+  },
+  "status": 503
+ },
+ "POST /api/device/reboot [connected]": {
+  "shape": {
+   "message": "str",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/device/reboot [not connected]": {
+  "shape": {
+   "error": "str",
+   "success": "bool"
+  },
+  "status": 503
+ },
+ "POST /api/device/settings [connected]": {
+  "shape": {
+   "message": "str",
+   "settings": {
+    "manual_add_contacts": "bool"
+   },
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/device/settings [not connected]": {
+  "shape": {
+   "error": "str",
+   "success": "bool"
+  },
+  "status": 500
+ },
+ "POST /api/diagnostics/stop [connected]": {
+  "shape": {
+   "error": "str",
+   "success": "bool"
+  },
+  "status": 409
+ },
+ "POST /api/diagnostics/stop [not connected]": {
+  "shape": {
+   "error": "str",
+   "success": "bool"
+  },
+  "status": 409
+ },
+ "POST /api/diagnostics/upload-settings [connected]": {
+  "shape": {
+   "settings": {
+    "has_token": "bool",
+    "url": "str"
+   },
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/diagnostics/upload-settings [not connected]": {
+  "shape": {
+   "settings": {
+    "has_token": "bool",
+    "url": "str"
+   },
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/dm/auto_retry [connected]": {
+  "shape": {
+   "direct_flood_retries": "int",
+   "direct_interval": "int",
+   "direct_max_retries": "int",
+   "flood_interval": "int",
+   "flood_max_retries": "int",
+   "grace_period": "int",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/dm/auto_retry [not connected]": {
+  "shape": {
+   "direct_flood_retries": "int",
+   "direct_interval": "int",
+   "direct_max_retries": "int",
+   "flood_interval": "int",
+   "flood_max_retries": "int",
+   "grace_period": "int",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/dm/messages [connected]": {
+  "shape": {
+   "dm_id": "int",
+   "expected_ack": "str",
+   "message": "str",
+   "recipient": "str",
+   "status": "str",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/dm/messages [connected] #malformed json": {
+  "shape": {
+   "error": "str",
+   "success": "bool"
+  },
+  "status": 500
+ },
+ "POST /api/dm/messages [not connected]": {
+  "shape": {
+   "error": "str",
+   "success": "bool"
+  },
+  "status": 500
+ },
+ "POST /api/dm/messages [not connected] #malformed json": {
+  "shape": {
+   "error": "str",
+   "success": "bool"
+  },
+  "status": 500
+ },
+ "POST /api/i18n/reload [connected]": {
+  "shape": {
+   "languages": {
+    "en": "str",
+    "pl": "str"
+   },
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/i18n/reload [not connected]": {
+  "shape": {
+   "languages": {
+    "en": "str",
+    "pl": "str"
+   },
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/messages [connected]": {
+  "shape": {
+   "channel_idx": "int",
+   "id": "int",
+   "message": "str",
+   "success": "bool",
+   "timestamp": "int"
+  },
+  "status": 200
+ },
+ "POST /api/messages [connected] #malformed json": {
+  "shape": {
+   "error": "str",
+   "success": "bool"
+  },
+  "status": 500
+ },
+ "POST /api/messages [not connected]": {
+  "shape": {
+   "error": "str",
+   "success": "bool"
+  },
+  "status": 500
+ },
+ "POST /api/messages [not connected] #malformed json": {
+  "shape": {
+   "error": "str",
+   "success": "bool"
+  },
+  "status": 500
+ },
+ "POST /api/messages/<int:msg_id>/resend [connected]": {
+  "shape": {
+   "bytes": "int",
+   "id": "int",
+   "message": "str",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/messages/<int:msg_id>/resend [not connected]": {
+  "shape": {
+   "error": "str",
+   "success": "bool"
+  },
+  "status": 400
+ },
+ "POST /api/notification-profiles [connected]": {
+  "shape": {
+   "profile": {
+    "id": "str",
+    "match": "str",
+    "name": "str",
+    "rules": [
+     {
+      "type": "str",
+      "value": "str"
+     }
+    ]
+   },
+   "success": "bool"
+  },
+  "status": 201
+ },
+ "POST /api/notification-profiles [not connected]": {
+  "shape": {
+   "profile": {
+    "id": "str",
+    "match": "str",
+    "name": "str",
+    "rules": [
+     {
+      "type": "str",
+      "value": "str"
+     }
+    ]
+   },
+   "success": "bool"
+  },
+  "status": 201
+ },
+ "POST /api/observer/brokers [connected]": {
+  "shape": {
+   "broker": {
+    "has_password": "bool",
+    "host": "str",
+    "id": "int",
+    "is_disabled": "bool",
+    "name": "str",
+    "port": "int",
+    "tls_verify": "bool",
+    "use_tls": "bool",
+    "username": "str"
+   },
+   "success": "bool"
+  },
+  "status": 201
+ },
+ "POST /api/observer/brokers [not connected]": {
+  "shape": {
+   "broker": {
+    "has_password": "bool",
+    "host": "str",
+    "id": "int",
+    "is_disabled": "bool",
+    "name": "str",
+    "port": "int",
+    "tls_verify": "bool",
+    "use_tls": "bool",
+    "username": "str"
+   },
+   "success": "bool"
+  },
+  "status": 201
+ },
+ "POST /api/observer/settings [connected]": {
+  "shape": {
+   "settings": {
+    "advert_interval_hours": "int",
+    "enabled": "bool",
+    "iata": "str"
+   },
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/observer/settings [not connected]": {
+  "shape": {
+   "settings": {
+    "advert_interval_hours": "int",
+    "enabled": "bool",
+    "iata": "str"
+   },
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/read_status/mark_all_read [connected]": {
+  "shape": {
+   "message": "str",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/read_status/mark_all_read [not connected]": {
+  "shape": {
+   "message": "str",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/read_status/mark_read [connected]": {
+  "shape": {
+   "message": "str",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/read_status/mark_read [not connected]": {
+  "shape": {
+   "message": "str",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/regions [connected]": {
+  "shape": {
+   "region": {
+    "created_at": "str",
+    "id": "int",
+    "is_default": "int",
+    "key_hex": "str",
+    "name": "str",
+    "updated_at": "str"
+   },
+   "success": "bool"
+  },
+  "status": 201
+ },
+ "POST /api/regions [not connected]": {
+  "shape": {
+   "region": {
+    "created_at": "str",
+    "id": "int",
+    "is_default": "int",
+    "key_hex": "str",
+    "name": "str",
+    "updated_at": "str"
+   },
+   "success": "bool"
+  },
+  "status": 201
+ },
+ "POST /api/regions/<int:region_id>/default [connected]": {
+  "shape": {
+   "region": {
+    "created_at": "str",
+    "id": "int",
+    "is_default": "int",
+    "key_hex": "str",
+    "name": "str",
+    "updated_at": "str"
+   },
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/regions/<int:region_id>/default [not connected]": {
+  "shape": {
+   "region": {
+    "created_at": "str",
+    "id": "int",
+    "is_default": "int",
+    "key_hex": "str",
+    "name": "str",
+    "updated_at": "str"
+   },
+   "success": "bool",
+   "warning": "str"
+  },
+  "status": 200
+ },
+ "POST /api/repeaters [connected]": {
+  "shape": {
+   "success": "bool"
+  },
+  "status": 201
+ },
+ "POST /api/repeaters [not connected]": {
+  "shape": {
+   "success": "bool"
+  },
+  "status": 201
+ },
+ "POST /api/repeaters/<public_key>/action [connected]": {
+  "shape": {
+   "error": "str",
+   "need_login": "bool",
+   "success": "bool"
+  },
+  "status": 401
+ },
+ "POST /api/repeaters/<public_key>/action [connected] #logged in": {
+  "shape": {
+   "elapsed_ms": "int",
+   "ok": "bool",
+   "reply": "str",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/repeaters/<public_key>/action [not connected]": {
+  "shape": {
+   "error": "str",
+   "need_login": "bool",
+   "success": "bool"
+  },
+  "status": 401
+ },
+ "POST /api/repeaters/<public_key>/cli [connected]": {
+  "shape": {
+   "error": "str",
+   "need_login": "bool",
+   "success": "bool"
+  },
+  "status": 401
+ },
+ "POST /api/repeaters/<public_key>/cli [connected] #logged in": {
+  "shape": {
+   "elapsed_ms": "int",
+   "output": "str",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/repeaters/<public_key>/cli [not connected]": {
+  "shape": {
+   "error": "str",
+   "need_login": "bool",
+   "success": "bool"
+  },
+  "status": 401
+ },
+ "POST /api/repeaters/<public_key>/login [connected]": {
+  "shape": {
+   "error": "str",
+   "success": "bool"
+  },
+  "status": 504
+ },
+ "POST /api/repeaters/<public_key>/login [connected] #answered": {
+  "shape": {
+   "is_admin": "bool",
+   "name": "str",
+   "permissions": "int",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/repeaters/<public_key>/login [not connected]": {
+  "shape": {
+   "error": "str",
+   "success": "bool"
+  },
+  "status": 503
+ },
+ "POST /api/repeaters/<public_key>/logout [connected]": {
+  "shape": {
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/repeaters/<public_key>/logout [not connected]": {
+  "shape": {
+   "error": "str",
+   "success": "bool"
+  },
+  "status": 503
+ },
+ "POST /api/repeaters/<public_key>/neighbours/remove [connected]": {
+  "shape": {
+   "error": "str",
+   "need_login": "bool",
+   "success": "bool"
+  },
+  "status": 401
+ },
+ "POST /api/repeaters/<public_key>/neighbours/remove [connected] #logged in": {
+  "shape": {
+   "elapsed_ms": "int",
+   "ok": "bool",
+   "removed_all": "bool",
+   "reply": "str",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/repeaters/<public_key>/neighbours/remove [not connected]": {
+  "shape": {
+   "error": "str",
+   "need_login": "bool",
+   "success": "bool"
+  },
+  "status": 401
+ },
+ "POST /api/repeaters/<public_key>/regions [connected]": {
+  "shape": {
+   "error": "str",
+   "need_login": "bool",
+   "success": "bool"
+  },
+  "status": 401
+ },
+ "POST /api/repeaters/<public_key>/regions [connected] #logged in": {
+  "shape": {
+   "action": "str",
+   "command": "str",
+   "dirty": "bool",
+   "elapsed_ms": "int",
+   "error": "null",
+   "ok": "bool",
+   "reply": "str",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/repeaters/<public_key>/regions [not connected]": {
+  "shape": {
+   "error": "str",
+   "need_login": "bool",
+   "success": "bool"
+  },
+  "status": 401
+ },
+ "POST /api/repeaters/<public_key>/settings [connected]": {
+  "shape": {
+   "error": "str",
+   "need_login": "bool",
+   "success": "bool"
+  },
+  "status": 401
+ },
+ "POST /api/repeaters/<public_key>/settings [connected] #logged in": {
+  "shape": {
+   "results": {
+    "name": {
+     "error": "str",
+     "reply": "str",
+     "status": "str"
+    }
+   },
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/repeaters/<public_key>/settings [not connected]": {
+  "shape": {
+   "error": "str",
+   "need_login": "bool",
+   "success": "bool"
+  },
+  "status": 401
+ },
+ "POST /api/retention-settings [connected]": {
+  "shape": {
+   "message": "str",
+   "settings": {
+    "days": "int",
+    "days_adverts": "int",
+    "days_diagnostics": "int",
+    "days_dms": "int",
+    "enabled": "bool",
+    "hour": "int",
+    "include_adverts": "bool",
+    "include_diagnostics": "bool",
+    "include_dms": "bool"
+   },
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/retention-settings [not connected]": {
+  "shape": {
+   "message": "str",
+   "settings": {
+    "days": "int",
+    "days_adverts": "int",
+    "days_diagnostics": "int",
+    "days_dms": "int",
+    "enabled": "bool",
+    "hour": "int",
+    "include_adverts": "bool",
+    "include_diagnostics": "bool",
+    "include_dms": "bool"
+   },
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/sync [connected]": {
+  "shape": {
+   "message": "str",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/sync [not connected]": {
+  "shape": {
+   "message": "str",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "POST /api/ui/settings [connected]": {
+  "shape": {
+   "language": "str",
+   "success": "bool",
+   "toast_no_autoclose": "bool",
+   "toast_position": "str",
+   "toast_timeout_sec": "float"
+  },
+  "status": 200
+ },
+ "POST /api/ui/settings [not connected]": {
+  "shape": {
+   "language": "str",
+   "success": "bool",
+   "toast_no_autoclose": "bool",
+   "toast_position": "str",
+   "toast_timeout_sec": "float"
+  },
+  "status": 200
+ },
+ "POST /api/updater/trigger [connected] #updater unreachable": {
+  "shape": {
+   "error": "str",
+   "success": "bool"
+  },
+  "status": 503
+ },
+ "POST /api/updater/trigger [not connected] #updater unreachable": {
+  "shape": {
+   "error": "str",
+   "success": "bool"
+  },
+  "status": 503
+ },
+ "PUT /api/analyzers/<int:analyzer_id> [connected]": {
+  "shape": {
+   "analyzer": {
+    "created_at": "str",
+    "id": "int",
+    "is_default": "int",
+    "is_disabled": "int",
+    "name": "str",
+    "updated_at": "str",
+    "url_template": "str"
+   },
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "PUT /api/analyzers/<int:analyzer_id> [not connected]": {
+  "shape": {
+   "analyzer": {
+    "created_at": "str",
+    "id": "int",
+    "is_default": "int",
+    "is_disabled": "int",
+    "name": "str",
+    "updated_at": "str",
+    "url_template": "str"
+   },
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "PUT /api/channels/<int:index>/notifications [connected]": {
+  "shape": {
+   "mode": "str",
+   "profile_id": "null",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "PUT /api/channels/<int:index>/notifications [not connected]": {
+  "shape": {
+   "mode": "str",
+   "profile_id": "null",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "PUT /api/channels/<int:index>/scope [connected]": {
+  "shape": {
+   "scope": "null",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "PUT /api/channels/<int:index>/scope [not connected]": {
+  "shape": {
+   "scope": "null",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "PUT /api/contacts/<pubkey>/no_auto_flood [connected]": {
+  "shape": {
+   "no_auto_flood": "bool",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "PUT /api/contacts/<pubkey>/no_auto_flood [not connected]": {
+  "shape": {
+   "no_auto_flood": "bool",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "PUT /api/contacts/<pubkey>/paths/<int:path_id> [connected]": {
+  "shape": {
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "PUT /api/contacts/<pubkey>/paths/<int:path_id> [not connected]": {
+  "shape": {
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "PUT /api/notification-profiles/<profile_id> [connected]": {
+  "shape": {
+   "profile": {
+    "id": "str",
+    "match": "str",
+    "name": "str",
+    "rules": [
+     {
+      "type": "str"
+     }
+    ]
+   },
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "PUT /api/notification-profiles/<profile_id> [not connected]": {
+  "shape": {
+   "profile": {
+    "id": "str",
+    "match": "str",
+    "name": "str",
+    "rules": [
+     {
+      "type": "str"
+     }
+    ]
+   },
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "PUT /api/observer/brokers/<int:broker_id> [connected]": {
+  "shape": {
+   "broker": {
+    "has_password": "bool",
+    "host": "str",
+    "id": "int",
+    "is_disabled": "bool",
+    "name": "str",
+    "port": "int",
+    "tls_verify": "bool",
+    "use_tls": "bool",
+    "username": "str"
+   },
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "PUT /api/observer/brokers/<int:broker_id> [not connected]": {
+  "shape": {
+   "broker": {
+    "has_password": "bool",
+    "host": "str",
+    "id": "int",
+    "is_disabled": "bool",
+    "name": "str",
+    "port": "int",
+    "tls_verify": "bool",
+    "use_tls": "bool",
+    "username": "str"
+   },
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "PUT /api/repeaters/<public_key> [connected]": {
+  "shape": {
+   "password_set": "bool",
+   "success": "bool"
+  },
+  "status": 200
+ },
+ "PUT /api/repeaters/<public_key> [not connected]": {
+  "shape": {
+   "password_set": "bool",
+   "success": "bool"
+  },
+  "status": 200
+ }
+}
