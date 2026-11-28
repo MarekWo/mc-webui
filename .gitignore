@@ -77,6 +77,7 @@ data/
 *.log
 *.sql
 !app/schema.sql
+!tests/fixtures/db/*.sql
 *.sqlite
 *.db
 
