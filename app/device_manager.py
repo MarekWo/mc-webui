@@ -772,15 +772,13 @@ class DeviceManager:
             logger.warning(f"_refresh_channel_secret({channel_idx}) failed: {e}")
             return self._channel_secrets.get(channel_idx)
         if not info:
-            # idx is empty on the device — drop any stale cache entry
-            old = self._channel_secrets.pop(channel_idx, None)
-            if old is not None:
-                logger.info(f"Channel idx {channel_idx} no longer exists on device — cleared stale cache")
-                try:
-                    self.db.delete_channel(channel_idx)
-                except Exception:
-                    pass
-            return None
+            # get_channel_info() returns None for a timeout, a lost reply or an
+            # empty payload: the read failed, which says nothing about the
+            # slot. Keep the cache and the channels row (an empty slot comes
+            # back as a CHANNEL_INFO without a name, never as None).
+            logger.warning(f"_refresh_channel_secret({channel_idx}): no reply, "
+                           f"keeping the cached secret")
+            return self._channel_secrets.get(channel_idx)
         secret = info.get('secret') or ''
         name = info.get('name') or ''
         if not (isinstance(secret, str) and len(secret) == 32 and secret != '0' * 32):
