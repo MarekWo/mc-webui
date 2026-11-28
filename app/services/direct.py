@@ -38,6 +38,7 @@ class DirectMessagingService(RadioService):
         self.boot_id = uuid.uuid4().hex
         self._rotated = set()         # contact keys switched to a configured path
         self._cancel_requested = set()  # dm_ids whose retry the user cancelled
+        self._delivered = set()       # dm_ids confirmed while their task still runs
 
     # -- persisted state (R11) -------------------------------------------------
 
@@ -363,6 +364,7 @@ class DirectMessagingService(RadioService):
         self._rotated.discard(contact_pubkey)
         self._retry_tasks.pop(dm_id, None)
         self._retry_context.pop(dm_id, None)
+        self._delivered.discard(dm_id)
 
     async def _retry_body(self, dm_id: int, contact, text: str,
                           timestamp: int, initial_ack: str,
@@ -467,6 +469,8 @@ class DirectMessagingService(RadioService):
         # ── Local helper: update context, emit status, send ──
         # Delivery info is stored by _on_ack() using _retry_context (avoids cancel race)
         async def _retry(attempt_num, min_wait_s):
+            if dm_id in self._delivered:
+                return True   # a handler confirmed it while the previous wait ended
             display = attempt_num + 1  # attempt 0 = initial send = display 1
             self._retry_context[dm_id] = {
                 'attempt': display, 'max_attempts': max_attempts,
@@ -632,12 +636,17 @@ class DirectMessagingService(RadioService):
             await self._restore_primary_path(contact, contact_pubkey)
 
         # ── Common epilogue: mark failed, grace period for late ACKs ──
+        now = int(time.time())
+        closed = await self._persist('dm_retry_finish', dm_id, 'failed', now,
+                                     accept_until=now + int(cfg['grace_period']),
+                                     attempt=attempt + 1, max_attempts=max_attempts)
+        if closed is False or dm_id in self._delivered:
+            # Confirmed while the last wait was ending (ACK handler or PATH):
+            # the retry is delivered, not failed.
+            logger.info(f"DM retry: dm_id={dm_id} was confirmed during the last wait")
+            return
         (await self._run_db(self._database().update_dm_delivery_info, dm_id, attempt + 1, max_attempts, ''))
         (await self._run_db(self._database().update_dm_delivery_status, dm_id, 'failed'))
-        now = int(time.time())
-        await self._persist('dm_retry_finish', dm_id, 'failed', now,
-                            accept_until=now + int(cfg['grace_period']),
-                            attempt=attempt + 1, max_attempts=max_attempts)
         self._emit_retry_failed(dm_id, initial_ack, attempt + 1, max_attempts)
         logger.warning(f"DM retry exhausted ({attempt + 1} total attempts, scenario={scenario}) "
                        f"for dm_id={dm_id}")
@@ -651,50 +660,134 @@ class DirectMessagingService(RadioService):
             logger.debug(f"Grace period expired, cleaned {len(stale)} pending acks for dm_id={dm_id}")
 
     async def _confirm_delivery(self, dm_id: int, ack_code: str, ack_event):
-        """Store ACK and notify frontend.
+        """The retry task saw the ACK it was waiting for (see confirm())."""
+        await self.confirm(ack_code, getattr(ack_event, 'payload', {}) or {},
+                           source='wait', dm_id=dm_id)
 
-        The database part is one writer job (R6); the retry state and the
-        announcements stay on the loop.
+    # -- the one confirmation (R11) -------------------------------------------
+
+    async def on_ack(self, ack_code: str, data: dict) -> None:
+        """ACK push from the device: confirm the DM it belongs to, if any."""
+        await self.confirm(ack_code, data, source='ack', dm_id=self._pending_acks.get(ack_code))
+
+    async def confirm_by_path(self, pubkey: str, data: dict) -> None:
+        """PATH_UPDATE from a contact with a DM in flight: the backup confirmation.
+
+        The firmware sends a piggybacked ACK by flood as both ACK and
+        PATH_UPDATE; if the ACK was missed, the path confirms. Only the oldest
+        DM in flight to this contact is confirmed.
         """
-        data = getattr(ack_event, 'payload', {})
+        for ack_code, dm_id in list(self._pending_acks.items()):
+            if await self.confirm(ack_code, data, source='path', dm_id=dm_id,
+                                  contact_pubkey=pubkey) != 'other':
+                return
+        if self._has_state():
+            row = await self._run_db(self._database().dm_retry_oldest_open_for_contact,
+                                     pubkey, int(time.time()))
+            if row:
+                await self.confirm(row.get('confirmed_code'), data, source='path',
+                                   dm_id=row['dm_id'], contact_pubkey=pubkey)
 
-        def _store():
-            # Only store if not already stored by _on_ack handler
-            existing = self._database().get_ack_for_dm(ack_code)
-            if not existing:
-                self._database().insert_ack(
-                    expected_ack=ack_code,
-                    snr=data.get('snr'),
-                    rssi=data.get('rssi'),
-                    route_type=data.get('route_type', ''),
-                    dm_id=dm_id,
-                )
-            # Save delivery info from retry context (attempt count + path).
-            # Taken inside the job, after _on_ack's own job (R6 ordering).
+    async def confirm(self, code: Optional[str], data: dict, *, source: str,
+                      dm_id: Optional[int] = None, contact_pubkey: Optional[str] = None):
+        """The one way a DM becomes delivered (audit section 2, R11).
+
+        ``source``: 'ack' (the ACK handler), 'wait' (the retry task saw its
+        own ACK), 'path' (PATH_UPDATE). The database part is one writer job:
+        the acks row, the retry transition and the DM row's delivery fields,
+        so whichever path comes first wins and the others change nothing.
+        A late ACK after 'failed' still confirms inside the accept window.
+        Returns 'confirmed', 'already', 'stored' (an ACK of no DM), or
+        'other' (PATH: this DM is not to that contact).
+        """
+        now = int(time.time())
+        events = bool(self._radio.events)
+        discovered = data.get('path', '') if source == 'path' else None
+        disc_hash = None
+        if source == 'path':
+            mode = data.get('path_hash_mode')
+            if isinstance(mode, int) and mode >= 0:
+                disc_hash = mode + 1
+        if source == 'path':
+            ack = {'route_type': 'PATH_FLOOD'}
+        else:
+            ack = {'snr': data.get('snr'), 'rssi': data.get('rssi'),
+                   'route_type': data.get('route_type', '')}
+
+        # Known to this process: the code is still registered (live retry, or
+        # its grace period); the database window is for codes from a restart.
+        in_memory = dm_id is not None
+
+        def job():
+            nonlocal dm_id
+            db = self._database()
+            state = self._has_state()
+            if source == 'path':
+                dm = db.get_dm_by_id(dm_id)
+                if not (dm and dm.get('contact_pubkey') == contact_pubkey
+                        and dm.get('direction') == 'out'):
+                    return 'other', None, None
+            if source in ('ack', 'path') and code and db.get_ack_for_dm(code):
+                return 'already', None, None
+            if dm_id is None and code and state:
+                row = db.dm_retry_lookup_code(code, now)
+                if row:
+                    dm_id = row['dm_id']
+            if dm_id is None:
+                db.insert_ack(expected_ack=code, dm_id=None, **ack)
+                return 'stored', None, None
+
             ctx = self._retry_context.pop(dm_id, None)
-            if ctx:
-                self._database().update_dm_delivery_info(
-                    dm_id, ctx['attempt'], ctx['max_attempts'], ctx['path'],
-                    ctx.get('hash_size', 1))
-            # Mark delivery_status so reloading messages from DB shows delivered
-            self._database().update_dm_delivery_status(dm_id, 'delivered')
-            return ctx, (self._database().get_dm_by_id(dm_id) if self._radio.events else None)
-        ctx, dm = await self._run_db(_store)
+            if ctx is None and state:
+                row = db.get_dm_retry(dm_id)
+                if row:
+                    ctx = {'attempt': row['attempt'], 'max_attempts': row['max_attempts'],
+                           'path': row['path'] or '', 'hash_size': row['hash_size'] or 1}
+            if ctx is not None and source == 'path':
+                ctx = dict(ctx, path=discovered or '',
+                           hash_size=disc_hash or ctx.get('hash_size', 1))
+            info = dict(attempt=ctx['attempt'], max_attempts=ctx['max_attempts'],
+                        path=ctx['path'], hash_size=ctx.get('hash_size', 1)) if ctx else {}
+            if state:
+                done = db.dm_retry_confirm(dm_id, code, source, now, ack=ack,
+                                           in_window=in_memory, **info)
+            else:
+                if code and not db.get_ack_for_dm(code):
+                    db.insert_ack(expected_ack=code, dm_id=dm_id, **ack)
+                if info:
+                    db.update_dm_delivery_info(dm_id, info['attempt'], info['max_attempts'],
+                                               info['path'], info['hash_size'])
+                done = (db.get_dm_by_id(dm_id) or {}).get('delivery_status') != 'delivered'
+                if done:
+                    db.update_dm_delivery_status(dm_id, 'delivered')
+            if not done:
+                return 'already', None, None
+            dm = db.get_dm_by_id(dm_id) if (events or not (ctx or {}).get('path')) else None
+            return 'confirmed', ctx, dm
 
-        logger.info(f"DM delivery confirmed: dm_id={dm_id}, ack={ack_code}")
+        outcome, ctx, dm = await self._run_db(job)
+        if outcome in ('other', 'already'):
+            return outcome
 
-        if self._radio.events:
-            # Emit original expected_ack so frontend can match the DOM element
-            original_ack = ack_code
-            if dm and dm.get('expected_ack'):
-                original_ack = dm['expected_ack']
-            self._radio._publish('ack', {
-                'expected_ack': original_ack,
-                'dm_id': dm_id,
-                'snr': data.get('snr'),
-            })
+        if outcome == 'stored':
+            logger.info(f"ACK received: {code}")
+        elif source == 'path':
+            logger.info(f"PATH delivery confirmed for dm_id={dm_id}")
+        elif source == 'ack':
+            logger.info(f"ACK received: {code} (dm_id={dm_id})")
+        else:
+            logger.info(f"DM delivery confirmed: dm_id={dm_id}, ack={code}")
 
-            # Emit delivery info so frontend shows attempt count + route immediately
+        if events:
+            original = (dm or {}).get('expected_ack') or code
+            if source == 'path':
+                payload = {'expected_ack': original, 'dm_id': dm_id, 'route_type': 'PATH_FLOOD'}
+            elif source == 'ack':
+                payload = {'expected_ack': original, 'dm_id': dm_id, 'snr': data.get('snr'),
+                           'rssi': data.get('rssi'), 'route_type': data.get('route_type', '')}
+            else:
+                payload = {'expected_ack': original, 'dm_id': dm_id, 'snr': data.get('snr')}
+            self._radio._publish('ack', payload)
             if ctx:
                 self._radio._publish('dm_delivered_info', {
                     'dm_id': dm_id,
@@ -703,9 +796,24 @@ class DirectMessagingService(RadioService):
                     'path': ctx['path'],
                     'hash_size': ctx.get('hash_size', 1),
                 })
+        if outcome == 'stored':
+            return outcome
+        if dm_id in self._retry_tasks:
+            self._delivered.add(dm_id)
 
-        # Cleanup pending acks for this DM
-        stale = [k for k, v in self._pending_acks.items() if v == dm_id]
-        for k in stale:
+        # A FLOOD delivery has no path yet: read it from the device shortly
+        if ctx and not ctx['path'] and source in ('ack', 'path'):
+            pubkey = contact_pubkey or (dm or {}).get('contact_pubkey', '')
+            if pubkey:
+                asyncio.ensure_future(self._radio._delayed_path_backfill(dm_id, pubkey))
+
+        if source != 'wait':
+            task = self._retry_tasks.get(dm_id)
+            if task and not task.done():
+                task.cancel()
+                why = 'PATH confirmed' if source == 'path' else 'ACK received'
+                logger.info(f"Cancelled retry task for dm_id={dm_id} ({why})")
+        for k in [k for k, v in self._pending_acks.items() if v == dm_id]:
             self._pending_acks.pop(k, None)
         self._retry_tasks.pop(dm_id, None)
+        return outcome

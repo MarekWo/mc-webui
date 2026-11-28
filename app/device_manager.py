@@ -926,90 +926,7 @@ class DeviceManager:
             if not ack_code:
                 return
 
-            # Check if this ACK belongs to a pending DM retry
-            dm_id = self._pending_acks.get(ack_code)
-
-            def _store():
-                # One writer job (R6) for everything this handler did before
-                # its first announcement, the retry context included: the
-                # retry task's own confirmation (also a writer job, queued
-                # later) then sees the ACK stored and the context taken, as it
-                # did when this ran synchronously on the loop.
-                # Only store if not already stored (retry task may have handled it)
-                existing = self.db.get_ack_for_dm(ack_code)
-                if existing:
-                    return None
-
-                self.db.insert_ack(
-                    expected_ack=ack_code,
-                    snr=data.get('snr'),
-                    rssi=data.get('rssi'),
-                    route_type=data.get('route_type', ''),
-                    dm_id=dm_id,
-                )
-                dm = self.db.get_dm_by_id(dm_id) if (dm_id and self.events) else None
-                ctx = dm_rec = None
-                if dm_id:
-                    # Store delivery info from retry context (before cancel races)
-                    ctx = self._retry_context.pop(dm_id, None)
-                    if ctx:
-                        self.db.update_dm_delivery_info(
-                            dm_id, ctx['attempt'], ctx['max_attempts'], ctx['path'],
-                            ctx.get('hash_size', 1))
-                        if not ctx['path']:
-                            dm_rec = self.db.get_dm_by_id(dm_id)
-                return dm, ctx, dm_rec
-
-            stored = await self._db(_store)
-            if stored is None:
-                return
-            dm, ctx, dm_rec = stored
-
-            logger.info(f"ACK received: {ack_code}" +
-                         (f" (dm_id={dm_id})" if dm_id else ""))
-
-            if self.events:
-                # Emit the ORIGINAL expected_ack (from DB) so frontend can match
-                # the DOM element. Retry sends generate new ack codes, but the
-                # DOM still has the original expected_ack from the first send.
-                original_ack = ack_code
-                if dm and dm.get('expected_ack'):
-                    original_ack = dm['expected_ack']
-                self._publish('ack', {
-                    'expected_ack': original_ack,
-                    'dm_id': dm_id,
-                    'snr': data.get('snr'),
-                    'rssi': data.get('rssi'),
-                    'route_type': data.get('route_type', ''),
-                })
-
-            # Announce delivery info and cancel retry task
-            if dm_id:
-                if ctx:
-                    if self.events:
-                        self._publish('dm_delivered_info', {
-                            'dm_id': dm_id,
-                            'attempt': ctx['attempt'],
-                            'max_attempts': ctx['max_attempts'],
-                            'path': ctx['path'],
-                            'hash_size': ctx.get('hash_size', 1),
-                        })
-                    # If path is empty (FLOOD delivery), schedule delayed read from device
-                    if not ctx['path']:
-                        contact_pk = dm_rec.get('contact_pubkey', '') if dm_rec else ''
-                        if contact_pk:
-                            asyncio.ensure_future(
-                                self._delayed_path_backfill(dm_id, contact_pk))
-
-                task = self._retry_tasks.get(dm_id)
-                if task and not task.done():
-                    task.cancel()
-                    logger.info(f"Cancelled retry task for dm_id={dm_id} (ACK received)")
-                # Cleanup all pending acks for this DM
-                stale = [k for k, v in self._pending_acks.items() if v == dm_id]
-                for k in stale:
-                    self._pending_acks.pop(k, None)
-                self._retry_tasks.pop(dm_id, None)
+            await self.direct.on_ack(ack_code, data)
 
         except Exception as e:
             logger.error(f"Error handling ACK: {e}")
@@ -1159,67 +1076,8 @@ class DeviceManager:
                     'public_key': pubkey,
                 })
 
-            # Backup: check for pending DM to this contact
-            for ack_code, dm_id in list(self._pending_acks.items()):
-                def _confirm_by_path(ack_code=ack_code, dm_id=dm_id):
-                    # One writer job (R6): lookup, check and insert together
-                    dm = self.db.get_dm_by_id(dm_id)
-                    if not (dm and dm.get('contact_pubkey') == pubkey
-                            and dm.get('direction') == 'out'):
-                        return 'other'
-                    if self.db.get_ack_for_dm(ack_code):
-                        return 'already'
-                    self.db.insert_ack(
-                        expected_ack=ack_code,
-                        route_type='PATH_FLOOD',
-                        dm_id=dm_id,
-                    )
-                    return 'confirmed'
-                outcome = await self._db(_confirm_by_path)
-                if outcome != 'other':
-                    if outcome == 'confirmed':
-                        logger.info(f"PATH delivery confirmed for dm_id={dm_id}")
-                        if self.events:
-                            self._publish('ack', {
-                                'expected_ack': ack_code,
-                                'dm_id': dm_id,
-                                'route_type': 'PATH_FLOOD',
-                            })
-                        # Store delivery info — use path from PATH event (actual discovered route)
-                        ctx = self._retry_context.pop(dm_id, None)
-                        discovered_path = data.get('path', '')
-                        # Derive hash_size from PATH event's path_hash_mode, fallback to ctx
-                        disc_hash_size = ctx.get('hash_size', 1) if ctx else 1
-                        path_hash_mode = data.get('path_hash_mode')
-                        if isinstance(path_hash_mode, int) and path_hash_mode >= 0:
-                            disc_hash_size = path_hash_mode + 1
-                        if ctx:
-                            await self._db(
-                                self.db.update_dm_delivery_info,
-                                dm_id, ctx['attempt'], ctx['max_attempts'], discovered_path,
-                                disc_hash_size)
-                            if self.events:
-                                self._publish('dm_delivered_info', {
-                                    'dm_id': dm_id,
-                                    'attempt': ctx['attempt'],
-                                    'max_attempts': ctx['max_attempts'],
-                                    'path': discovered_path,
-                                    'hash_size': disc_hash_size,
-                                })
-                            # If path still empty, schedule delayed read from device contacts
-                            if not discovered_path and pubkey:
-                                asyncio.ensure_future(
-                                    self._delayed_path_backfill(dm_id, pubkey))
-                        # Cancel retry task — delivery already confirmed
-                        task = self._retry_tasks.get(dm_id)
-                        if task and not task.done():
-                            task.cancel()
-                            logger.info(f"Cancelled retry task for dm_id={dm_id} (PATH confirmed)")
-                        stale_acks = [k for k, v in self._pending_acks.items() if v == dm_id]
-                        for k in stale_acks:
-                            self._pending_acks.pop(k, None)
-                        self._retry_tasks.pop(dm_id, None)
-                    break  # Only confirm the most recent pending DM to this contact
+            # Backup delivery confirmation (DirectMessagingService, R11)
+            await self.direct.confirm_by_path(pubkey, data)
 
             # Update delivery_path for recently-delivered DMs where _on_ack
             # stored empty path (FLOOD mode) before PATH_UPDATE could provide it

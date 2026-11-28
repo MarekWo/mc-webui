@@ -383,8 +383,8 @@ class TestAck:
         assert len(rows(db, 'acks')) == 1
         assert [e[0] for e in emits(device)] == ['ack']
 
-    @pytest.mark.pinned_bug('D11')
     def test_ack_for_a_pending_dm_without_retry_task(self, device, db):
+        # Was pinned_bug D11 (delivery_status left NULL); R11: one confirmation.
         dm_id = outgoing_dm(db, expected_ack='a0000001')
         # a retry attempt registered its own code next to the original
         device.dm._pending_acks.update({'a0000001': dm_id, 'a0000002': dm_id})
@@ -402,10 +402,7 @@ class TestAck:
         dm = rows(db, 'direct_messages')[0]
         assert (dm['delivery_attempt'], dm['delivery_max_attempts'], dm['delivery_path'],
                 dm['delivery_path_hash_size']) == (2, 4, 'aabb', 1)
-        # D11: 'delivered' is written only by _confirm_delivery (inside the retry
-        # task); this path leaves delivery_status as it was. Stage 3: one
-        # confirmation path that writes the status.
-        assert dm['delivery_status'] is None
+        assert dm['delivery_status'] == 'delivered'
         assert emits(device) == [
             # the ORIGINAL expected_ack from the DM row, not the code that arrived
             ('ack', '/chat', {'expected_ack': 'a0000001', 'dm_id': dm_id, 'snr': None,
@@ -484,8 +481,9 @@ class TestPathUpdate:
         assert len(cache_invalidations.calls) == 1
         assert emits(device) == [('path_changed', '/chat', {'public_key': KEY})]
 
-    @pytest.mark.pinned_bug('D11')
     def test_path_update_confirms_a_pending_dm(self, device, db, cache_invalidations):
+        # Was pinned_bug D11 (no status; the 'ack' carried the retry code the
+        # page cannot match); R11: one confirmation, the original code.
         dm_id = outgoing_dm(db, expected_ack='a0000001')
         device.dm._pending_acks['a0000002'] = dm_id   # a retry attempt's code
         device.dm._retry_context[dm_id] = {'attempt': 2, 'max_attempts': 4,
@@ -501,14 +499,10 @@ class TestPathUpdate:
         dm = rows(db, 'direct_messages')[0]
         # the PATH event's (empty) path replaces the one the attempt used
         assert (dm['delivery_attempt'], dm['delivery_path'], dm['delivery_path_hash_size'],
-                dm['delivery_status']) == (2, '', 1, None)
-        # Section 4 / D11: a third 'ack' payload shape (no snr/rssi) carrying the
-        # code that was pending, not the DM's original expected_ack as _on_ack
-        # emits; and delivery_status is not written. Stage 3: one shape, one
-        # confirmation path.
+                dm['delivery_status']) == (2, '', 1, 'delivered')
         assert emits(device) == [
             ('path_changed', '/chat', {'public_key': KEY}),
-            ('ack', '/chat', {'expected_ack': 'a0000002', 'dm_id': dm_id,
+            ('ack', '/chat', {'expected_ack': 'a0000001', 'dm_id': dm_id,
                               'route_type': 'PATH_FLOOD'}),
             ('dm_delivered_info', '/chat', {'dm_id': dm_id, 'attempt': 2,
                                             'max_attempts': 4, 'path': '',

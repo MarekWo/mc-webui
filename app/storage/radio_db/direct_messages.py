@@ -126,7 +126,7 @@ class DirectMessageRepository:
                    FROM direct_messages
                    WHERE contact_pubkey=? AND direction='out'
                    AND (delivery_path IS NULL OR delivery_path='')
-                   AND delivery_status IS NULL
+                   AND (delivery_status IS NULL OR delivery_status = 'delivered')
                    AND delivery_attempt IS NOT NULL
                    ORDER BY id DESC LIMIT 1""",
                 (contact_pubkey,)

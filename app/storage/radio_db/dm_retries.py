@@ -87,11 +87,13 @@ class DmRetryRepository:
     def confirm(self, dm_id: int, code: Optional[str], source: str, now: int,
                 ack: Optional[Dict] = None, attempt: Optional[int] = None,
                 max_attempts: Optional[int] = None, path: Optional[str] = None,
-                hash_size: Optional[int] = None) -> bool:
+                hash_size: Optional[int] = None, in_window: bool = False) -> bool:
         """Mark a DM delivered: the acks row, the retry transition and the DM row.
 
         Idempotent: True only for the call that made the transition. A retry
-        that is no longer active is reopened only inside its accept window.
+        that is no longer active is reopened only inside its accept window
+        (``in_window``: the caller knows it is, e.g. the code is still
+        registered in the live process's grace period).
         Without a retry row (a DM sent before R11) the DM row is still set.
         """
         with self._connect() as conn:
@@ -107,8 +109,8 @@ class DmRetryRepository:
                 cur = conn.execute(
                     f"""UPDATE dm_retries SET state = 'delivered', confirmed_by = ?,
                         confirmed_code = ?, finished_at = ?, updated_at = ?
-                        WHERE dm_id = ? AND state != 'delivered' AND {OPEN_UNALIASED}""",
-                    (source, code, now, now, dm_id, now))
+                        WHERE dm_id = ? AND state != 'delivered' AND (? OR {OPEN_UNALIASED})""",
+                    (source, code, now, now, dm_id, 1 if in_window else 0, now))
                 if not cur.rowcount:
                     return False
             else:

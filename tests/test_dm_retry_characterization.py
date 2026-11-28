@@ -353,10 +353,9 @@ class TestDelivery:
     def test_one_ack_is_handled_by_on_ack_and_by_the_waiting_task(self, device, db):
         """Both the subscribed _on_ack and the task's own wait see the same ACK.
 
-        _on_ack runs first (stores the ack row, emits, takes the retry context,
-        cancels the task); on Python 3.11 the task's wait_for still returns
-        the event, so _confirm_delivery runs too: it writes 'delivered' and
-        emits a second 'ack' (without rssi/route_type).
+        Until R11 both confirmed it: two 'ack' emits with different payloads.
+        Now the first confirmation wins in the database and the second
+        changes nothing, so the page hears about it once.
         """
         add_contact(device, db)
         device.dispatcher.ack_wait(1)
@@ -365,8 +364,8 @@ class TestDelivery:
         assert device.socketio.events('ack') == [
             {'expected_ack': code(device, 1), 'dm_id': dm_id, 'snr': None, 'rssi': None,
              'route_type': ''},
-            {'expected_ack': code(device, 1), 'dm_id': dm_id, 'snr': None},
         ]
+        assert db.get_dm_by_id(dm_id)['delivery_status'] == 'delivered'
         assert device.socketio.events('dm_delivered_info') == [
             {'dm_id': dm_id, 'attempt': 1, 'max_attempts': 4, 'path': '', 'hash_size': 1}]
         # _retry_tasks holds the concurrent.futures.Future of
@@ -398,21 +397,20 @@ class TestDelivery:
         assert (row['delivery_status'], row['delivery_attempt'], row['delivery_path'],
                 row['delivery_path_hash_size']) == ('delivered', 8, 'bbcc', 2)
 
-    @pytest.mark.pinned_bug('D11')
-    def test_ack_for_an_earlier_code_cancels_the_task_and_leaves_status_unset(self, device, db):
+    def test_ack_for_an_earlier_code_cancels_the_task_and_writes_delivered(self, device, db):
         """The ACK for attempt 1 arrives while the task waits for attempt 2's code.
 
-        Only _on_ack sees it: ack row, emits and delivery info are written and
-        the task is cancelled, but delivery_status stays NULL ('delivered' is
-        written only by _confirm_delivery). R11: one confirmation function.
+        Only _on_ack sees it. Was pinned_bug D11: delivery_status stayed NULL
+        ('delivered' was written only by _confirm_delivery). R11: one
+        confirmation function writes it, whoever confirms.
         """
         add_contact(device, db)
         device.dispatcher.answer(2, lambda w: ack(code(device, 1)))
         dm_id, task = run(device)
 
-        assert task.cancelled()
+        assert task.cancelled() or task.result(0) is None
         row = db.get_dm_by_id(dm_id)
-        assert row['delivery_status'] is None
+        assert row['delivery_status'] == 'delivered'
         assert (row['delivery_attempt'], row['delivery_max_attempts']) == (2, 4)
         assert acks_rows(db) == [{'expected_ack': code(device, 1), 'route_type': '', 'dm_id': dm_id}]
         assert device.socketio.events('dm_retry_failed') == []
@@ -432,33 +430,29 @@ class TestDelivery:
         assert path_changes(device) == [('aa', 0), ('bbcc', 1), ('aa', 0)]
         assert db.get_dm_retry(dm_id)['path_rotated'] == 0
 
-    @pytest.mark.pinned_bug('D11')
-    def test_path_update_confirms_and_cancels_without_status(self, device, db):
+    def test_path_update_confirms_and_writes_delivered(self, device, db):
         """PATH_UPDATE for the contact while a DM is pending counts as delivery.
 
         meshcore 2.3.19 sends PATH_UPDATE with the public key only, so the
         'discovered path' is always empty: delivery info keeps the context's
         hash size, the path stays '' and a delayed backfill is scheduled.
+        Was pinned_bug D11 (status left NULL, 'ack' carried the pending retry
+        code instead of the DM's own); R11: one confirmation function.
         """
         add_contact(device, db)
         device.dispatcher.answer(2, lambda w: path_update(PUB))
         dm_id, task = run(device)
 
-        assert task.cancelled()
-        # stored under the first pending code found for the DM, route PATH_FLOOD
+        assert task.cancelled() or task.result(0) is None
         assert acks_rows(db) == [{'expected_ack': code(device, 1), 'route_type': 'PATH_FLOOD',
                                   'dm_id': dm_id}]
         row = db.get_dm_by_id(dm_id)
-        assert row['delivery_status'] is None
-        assert (row['delivery_attempt'], row['delivery_path'], row['delivery_path_hash_size']) == (
-            2, '', 1)
+        assert row['delivery_status'] == 'delivered'
+        assert row['delivery_path'] == '' and row['delivery_path_hash_size'] == 1
         assert device.socketio.events('ack') == [
             {'expected_ack': code(device, 1), 'dm_id': dm_id, 'route_type': 'PATH_FLOOD'}]
+        assert device.socketio.events('dm_retry_failed') == []
         assert device.mc.ensure_contacts_calls == [{'follow': True}]
-        # two delayed path backfills for the same DM: one from the confirmation
-        # branch, one from the 'PATH event had no path' branch, which finds the
-        # DM again because its delivery_status is still NULL
-        assert device.clock.sleeps == [3.0, 3.0]
         assert device.dm._pending_acks == {}
 
     def test_path_update_for_another_contact_does_not_confirm(self, device, db):
@@ -468,12 +462,11 @@ class TestDelivery:
         assert attempts(device) == [0, 1, 2, 3]
         assert db.get_dm_by_id(dm_id)['delivery_status'] == 'failed'
 
-    @pytest.mark.pinned_bug('D11')
-    def test_late_ack_in_the_grace_period_keeps_failed(self, device, db):
+    def test_late_ack_in_the_grace_period_writes_delivered(self, device, db):
         """After exhaustion the codes stay registered for the grace period.
 
-        A late ACK is stored with the dm_id and emitted, but nothing rewrites
-        'failed': the database then says both failed and acked.
+        A late ACK is stored with the dm_id, emitted, and turns 'failed' into
+        'delivered'.
         """
         add_contact(device, db)
 
@@ -483,12 +476,15 @@ class TestDelivery:
         device.clock.on_sleep = late_ack
         dm_id, _ = run(device)
 
+        # Was pinned_bug D11 ('failed' stayed next to the ack). Marek
+        # 2026-11-28: a late ACK inside the grace period means delivered.
         row = db.get_dm_by_id(dm_id)
-        assert row['delivery_status'] == 'failed'
+        assert row['delivery_status'] == 'delivered'
+        assert db.get_dm_retry(dm_id)['state'] == 'delivered'
         assert acks_rows(db) == [{'expected_ack': code(device, 2), 'route_type': '', 'dm_id': dm_id}]
         assert device.socketio.events('ack')[-1]['expected_ack'] == code(device, 1)
-        # no retry context left after exhaustion, so no delivery info is written
-        assert device.socketio.events('dm_delivered_info') == []
+        # the delivery info comes from the persisted retry row now
+        assert [e['attempt'] for e in device.socketio.events('dm_delivered_info')] == [4]
 
     def test_ack_after_the_grace_period_is_stored_without_a_dm(self, device, db):
         add_contact(device, db)
