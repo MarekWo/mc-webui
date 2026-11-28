@@ -6,7 +6,7 @@ The Container Watchdog is a systemd service that monitors the `mc-webui` Docker 
 
 - **Health monitoring** - Checks container status every 30 seconds
 - **Log monitoring** - Two pattern classes (see [Failure detection](#failure-detection))
-- **Automatic restart** - Restarts the container when issues are detected
+- **Automatic restart** - Restarts the container when issues are detected, with a backoff for TCP/BLE radios that restarts do not bring back (see [Restart policy](#restart-policy))
 - **Auto-start stopped container** - Starts the container if it has stopped (configurable)
 - **Hardware USB reset** - Performs a low-level USB bus reset (unbind/bind or DTR/RTS) if the LoRa device freezes. *Note: USB reset is automatically skipped if a TCP connection is used.*
 - **Diagnostic logging** - Captures container logs before restart for troubleshooting
@@ -19,6 +19,13 @@ The Container Watchdog is a systemd service that monitors the `mc-webui` Docker 
 
 - **Hard patterns** — any single occurrence triggers a restart. These are the long-standing "device clearly dead" messages: `No response from meshcore node, disconnecting`, `Device connected but self_info is empty`, `Failed to connect after 10 attempts`.
 - **Soft patterns** — any of these failing **5 or more times in the last 2 minutes** triggers a restart. Catches the "sluggish but not dead" mode where the firmware briefly stalls on `get_stats_*` / `get_battery` commands (empty-string `concurrent.futures.TimeoutError`) while passive RX still works: `get_stats_core failed:`, `get_stats_radio failed:`, `get_stats_packets failed:`, `Failed to get battery:`, `Failed to get channel`.
+
+## Restart policy
+
+- **USB/serial radios** — every detection restarts the container. After 3 restarts within 8 minutes the watchdog stops the container, resets the device (DTR/RTS, then the USB bus) and starts it again.
+- **TCP and BLE radios** — the radio is on the far side of a network link, and a restart cannot bring back a radio that has stopped answering; it only drops in-memory state (repeater logins, DMs being retried). The first 3 restarts in a row happen at once; after that each one waits for a backoff that starts at 2 minutes and doubles up to 15 minutes (`BACKOFF_FREE_RESTARTS`, `BACKOFF_BASE`, `BACKOFF_MAX`). Every skipped restart is logged with the time of the next attempt. While a backoff is running, an app that has not logged `Connected to device:` within 5 minutes of the last restart counts as still down, even if its logs are quiet (it gives up after 10 connection attempts). The streak ends once the app has connected and then run 5 minutes without a failure; failed attempts logged before that connection no longer count.
+- For TCP and BLE the log window never reaches back before the last restart, so errors from the previous run do not trigger the next restart. `/status` shows the current backoff under `restart_backoff`.
+- A container that Docker reports as `unhealthy`, or one that has stopped, is restarted or started at once, without a backoff.
 
 In parallel, the app exposes [`/health/strict`](architecture.md#health-endpoints) — a stricter device-health check that the watchdog (or any external monitor) can consume to react before the soft-pattern threshold is reached.
 
@@ -113,6 +120,9 @@ If you need to customize the behavior, the service supports these environment va
 | `HTTP_PORT` | `5051` | HTTP status port (0 to disable) |
 | `AUTO_START` | `true` | Start stopped container (set to `false` to disable) |
 | `USB_DEVICE_PATH` | *(auto-detected)* | Path to the LoRa device for hardware USB bus reset |
+| `BACKOFF_FREE_RESTARTS` | `3` | TCP/BLE: restarts in a row before the backoff starts |
+| `BACKOFF_BASE` | `120` | TCP/BLE: first backoff delay in seconds, doubled after each further restart |
+| `BACKOFF_MAX` | `900` | TCP/BLE: longest backoff delay in seconds |
 
 To modify defaults, create an override file:
 ```bash
