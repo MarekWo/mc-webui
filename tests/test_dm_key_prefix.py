@@ -1,0 +1,198 @@
+"""
+Regression tests: a DM addressed by public-key prefix.
+
+send_dm() used to find the contact by prefix, send the message on air and
+then store the row under the prefix, which broke the contacts foreign key:
+the caller got 'FOREIGN KEY constraint failed' for a message that was sent,
+nothing was stored and nothing retried. The prefix is now resolved to the
+full key before anything is sent, and an unknown or ambiguous prefix fails
+before anything goes on air.
+
+Every recipient path (web UI / API via app.meshcore.cli.send_dm, console
+`msg`) ends in DeviceManager.send_dm, so these tests cover them all.
+
+Run: python -m pytest tests/test_dm_key_prefix.py -v
+"""
+
+import asyncio
+import tempfile
+import threading
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+pytest.importorskip('meshcore', reason='app.device_manager needs the meshcore lib')
+
+from meshcore.events import Event, EventType  # noqa: E402
+
+from app.database import Database  # noqa: E402
+from app.device_manager import DeviceManager  # noqa: E402
+
+PUB = 'b1' * 32
+TWIN = 'b1' * 6 + 'ff' * 26      # shares PUB's first 12 hex chars
+OTHER = 'c2' * 32
+TEXT = 'hello'
+ACK = 'deadbeef'
+
+
+class FakeCommands:
+    def __init__(self):
+        self.sent = []
+
+    def send_msg(self, contact, text, timestamp=None, attempt=0):
+        self.sent.append(contact['public_key'])
+        return Event(EventType.MSG_SENT, {'type': 0, 'expected_ack': bytes.fromhex(ACK),
+                                          'suggested_timeout': 10000})
+
+
+class FakeMC:
+    def __init__(self, *pubkeys):
+        self.commands = FakeCommands()
+        self.contacts = {k: {'public_key': k, 'adv_name': f'n{i}'}
+                         for i, k in enumerate(pubkeys)}
+
+    def get_contact_by_key_prefix(self, prefix):
+        # Same as meshcore 2.3: the first match wins, ambiguity is not checked.
+        prefix = (prefix or '').lower()
+        if not prefix:
+            return None
+        return next((c for c in self.contacts.values()
+                     if c['public_key'].startswith(prefix)), None)
+
+    def get_contact_by_name(self, name):
+        return next((c for c in self.contacts.values() if c['adv_name'] == name), None)
+
+
+@pytest.fixture
+def loop():
+    loop = asyncio.new_event_loop()
+    thread = threading.Thread(target=loop.run_forever, daemon=True)
+    thread.start()
+    yield loop
+    loop.call_soon_threadsafe(loop.stop)
+    thread.join(timeout=5)
+
+
+def make_manager(loop, *pubkeys):
+    tmp = tempfile.mkdtemp()
+    db = Database(Path(tmp) / 'test.db')
+    for k in pubkeys:
+        db.upsert_contact(k, name=k[:4], source='device')
+    manager = DeviceManager(config=SimpleNamespace(MC_DEVICE_NAME='auto'),
+                            db=db, socketio=SimpleNamespace(emit=lambda *a, **k: None))
+    manager.mc = FakeMC(*pubkeys)
+    manager._connected = True
+    manager._loop = loop
+    manager.execute = lambda coro, timeout=None: coro   # send_msg is sync here
+    manager.retried = []
+
+    async def retry_task(dm_id, contact, *args):
+        manager.retried.append((dm_id, contact['public_key']))
+
+    manager._dm_retry_task = retry_task
+    return manager
+
+
+def finish_retries(manager):
+    for task in manager._retry_tasks.values():
+        task.result(timeout=5)
+
+
+class TestKeyPrefix:
+    def test_prefix_is_stored_and_retried_under_the_full_key(self, loop):
+        dm = make_manager(loop, PUB, OTHER)
+
+        result = dm.send_dm(PUB[:12], TEXT)
+
+        assert result['success'] is True, result
+        assert dm.mc.commands.sent == [PUB]
+        row = dm.db.get_dm_by_id(result['id'])
+        assert row['contact_pubkey'] == PUB
+        assert row['expected_ack'] == ACK
+        assert dm._pending_acks[ACK] == result['id']
+        finish_retries(dm)
+        assert dm.retried == [(result['id'], PUB)]
+
+    def test_uppercase_prefix(self, loop):
+        dm = make_manager(loop, PUB)
+        result = dm.send_dm(PUB[:16].upper(), TEXT)
+        assert result['success'] is True, result
+        assert dm.db.get_dm_by_id(result['id'])['contact_pubkey'] == PUB
+
+    def test_full_key_still_works(self, loop):
+        dm = make_manager(loop, PUB, TWIN)
+        result = dm.send_dm(PUB, TEXT)
+        assert result['success'] is True, result
+        assert dm.mc.commands.sent == [PUB]
+
+    def test_ambiguous_prefix_sends_nothing(self, loop):
+        dm = make_manager(loop, PUB, TWIN)
+
+        result = dm.send_dm(PUB[:12], TEXT)
+
+        assert result['success'] is False
+        assert 'matches 2 contacts' in result['error']
+        assert dm.mc.commands.sent == []
+        assert dm.db.get_dm_by_id(1) is None
+        assert dm._retry_tasks == {}
+
+    def test_longer_prefix_disambiguates(self, loop):
+        dm = make_manager(loop, PUB, TWIN)
+        result = dm.send_dm(TWIN[:14], TEXT)
+        assert result['success'] is True, result
+        assert dm.mc.commands.sent == [TWIN]
+
+    @pytest.mark.parametrize('key', ['a0' * 6, '', '   '])
+    def test_unknown_or_empty_key_sends_nothing(self, loop, key):
+        dm = make_manager(loop, PUB)
+
+        result = dm.send_dm(key, TEXT)
+
+        assert result['success'] is False
+        assert result['error'].startswith('Contact not on device.')
+        assert dm.mc.commands.sent == []
+        assert dm._retry_tasks == {}
+
+
+class TestCallers:
+    """The routes that take a recipient pass a prefix straight through."""
+
+    def test_api_cli_wrapper_with_prefix(self, loop, monkeypatch):
+        from app.meshcore import cli
+        dm = make_manager(loop, PUB)
+        monkeypatch.setattr(cli, '_get_dm', lambda: dm)
+
+        success, result = cli.send_dm(PUB[:12], TEXT)
+
+        assert success is True, result
+        assert dm.db.get_dm_by_id(result['id'])['contact_pubkey'] == PUB
+
+    def test_api_cli_wrapper_with_name(self, loop, monkeypatch):
+        from app.meshcore import cli
+        dm = make_manager(loop, PUB, OTHER)
+        monkeypatch.setattr(cli, '_get_dm', lambda: dm)
+
+        success, result = cli.send_dm('n1', TEXT)
+
+        assert success is True, result
+        assert dm.mc.commands.sent == [OTHER]
+
+    def test_console_msg_with_prefix(self, loop, monkeypatch):
+        from app import main
+        dm = make_manager(loop, PUB)
+        monkeypatch.setattr(main, 'device_manager', dm)
+
+        assert main._execute_console_command(['msg', PUB[:12], 'hello', 'there']) == 'DM sent'
+        assert dm.mc.commands.sent == [PUB]
+        assert dm.db.get_dm_by_id(1)['contact_pubkey'] == PUB
+
+    def test_console_msg_with_ambiguous_prefix(self, loop, monkeypatch):
+        from app import main
+        dm = make_manager(loop, PUB, TWIN)
+        monkeypatch.setattr(main, 'device_manager', dm)
+
+        reply = main._execute_console_command(['msg', PUB[:12], 'hello'])
+
+        assert 'matches 2 contacts' in reply
+        assert dm.mc.commands.sent == []

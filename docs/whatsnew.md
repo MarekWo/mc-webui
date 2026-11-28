@@ -12,6 +12,8 @@ For deep technical notes, see [architecture.md](architecture.md). For the full g
 
 ### Fixes
 
+- **A direct message addressed by the start of a public key is stored and retried.** When the recipient was given as a key prefix rather than the full key (in the web UI or the API, or with the console's `msg`), the message went out over the radio, but the app then reported an error, kept no copy and never retried it. The prefix is now turned into the contact's full key before anything is sent. A prefix that matches more than one contact is refused before sending, and the error asks for a longer prefix, so a message can no longer go to whichever of two contacts happened to come first.
+
 - **A channel message the radio did not take is no longer shown as sent.** When the radio refused a message, or never answered, the message was still stored and displayed as sent. The same happened one step earlier with the region: if the radio did not confirm the region for the channel, the message went out anyway, under whatever region the previous message had used. Both cases now end with an error and nothing is stored, so the conversation shows what actually left the radio.
 
 - **Channels no longer disappear after a restart when earlier channels were removed.** Removing a channel leaves its slot on the radio empty. With three or more empty slots in a row, the app stopped reading the channel list there on the next connection and then forgot every channel further down, even though the radio still had them. It now reads every slot, and forgets a channel only when the radio itself reports that slot as empty.

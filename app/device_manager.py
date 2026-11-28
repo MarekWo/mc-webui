@@ -2343,21 +2343,45 @@ class DeviceManager:
             logger.error(f"resend_channel_message #{msg_id} failed: {e}")
             return {'success': False, 'error': str(e)}
 
+    def _resolve_dm_recipient(self, key: str):
+        """Find the device contact for a full public key or a unique prefix.
+
+        Returns (contact, None) or (None, error). Unlike
+        mc.get_contact_by_key_prefix(), which returns the first match, an
+        ambiguous prefix is refused, so a DM never goes to a guessed contact.
+        """
+        key = (key or '').strip().lower()
+        not_found = (f'Contact not on device. '
+                     f'Re-add {key[:12]}... via Contacts page.')
+        if not key:
+            return None, not_found
+        contacts = self.mc.contacts or {}
+        contact = contacts.get(key)
+        if contact and contact.get('public_key'):
+            return contact, None
+        matches = [c for c in contacts.values()
+                   if (c.get('public_key') or '').lower().startswith(key)]
+        if not matches:
+            # Contact must exist on device to send DM
+            return None, not_found
+        if len(matches) > 1:
+            return None, (f'Key prefix {key} matches {len(matches)} contacts. '
+                          f'Use a longer prefix or the full public key.')
+        return matches[0], None
+
     def send_dm(self, recipient_pubkey: str, text: str) -> Dict:
         """Send a direct message with background retry. Returns result dict."""
         if not self.is_connected:
             return {'success': False, 'error': 'Device not connected'}
 
         try:
-            # Find contact in device's contact table
-            contact = self.mc.contacts.get(recipient_pubkey)
-            if not contact:
-                contact = self.mc.get_contact_by_key_prefix(recipient_pubkey)
-            if not contact:
-                # Contact must exist on device to send DM
-                return {'success': False,
-                        'error': f'Contact not on device. '
-                                 f'Re-add {recipient_pubkey[:12]}... via Contacts page.'}
+            # Find contact in device's contact table. A key prefix must match
+            # exactly one contact, and everything after this point (the stored
+            # row, the ACK mapping, the retries) uses the contact's full key.
+            contact, error = self._resolve_dm_recipient(recipient_pubkey)
+            if error:
+                return {'success': False, 'error': error}
+            recipient_pubkey = contact.get('public_key', '').lower()
 
             # Generate timestamp once — same for all retries (enables receiver dedup)
             timestamp = int(time.time())
