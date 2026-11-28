@@ -63,3 +63,13 @@ def test_full_key_is_required(tmp_path):
     reg = ServerDatabase(tmp_path / 's.db').radios
     with pytest.raises(sqlite3.IntegrityError):
         reg.record_connected('9cebbd27', 'x.db')
+
+
+def test_current_is_the_last_recorded_even_within_one_second(tmp_path):
+    reg = ServerDatabase(tmp_path / 's.db').radios
+    assert reg.current() is None
+    reg.record_connected(KEY_A, 'a.db', at=5)
+    reg.record_connected(KEY_B, 'b.db', at=5)
+    assert reg.current()['public_key'] == KEY_B
+    reg.register_seen(KEY_A, 'a.db', seen_at=9)     # backfill never moves it
+    assert reg.current()['public_key'] == KEY_B

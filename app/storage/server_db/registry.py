@@ -27,6 +27,18 @@ class RadioRegistryRepository:
                        name = COALESCE(excluded.name, radios.name),
                        last_connected_at = excluded.last_connected_at""",
                 (public_key, db_file, name, now, now))
+            conn.execute(
+                """INSERT INTO server_meta (key, value) VALUES ('current_radio', ?)
+                   ON CONFLICT(key) DO UPDATE SET value = excluded.value""",
+                (public_key,))
+
+    def current(self) -> Optional[Dict]:
+        """The radio that connected last (set by record_connected only)."""
+        with self._provider.transaction() as conn:
+            row = conn.execute(
+                """SELECT r.* FROM radios r JOIN server_meta m
+                   ON m.key = 'current_radio' AND m.value = r.public_key""").fetchone()
+            return dict(row) if row else None
 
     def register_seen(self, public_key: str, db_file: str, name: Optional[str] = None,
                       seen_at: Optional[int] = None) -> None:

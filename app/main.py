@@ -79,6 +79,19 @@ def _pubkey_db_name(public_key: str) -> str:
     return f"mc_{public_key[:8].lower()}.db"
 
 
+def _long_pubkey_db_name(public_key: str) -> str:
+    """The name used when the 8-hex name is taken by another radio's file."""
+    return f"mc_{public_key[:16].lower()}.db"
+
+
+def _belongs_to_other_radio(path: Path, public_key: str) -> Optional[str]:
+    """The full key stored in ``path`` when it is not ``public_key``, else None."""
+    stored = _read_pubkey_from_db(path) if path.exists() else None
+    if stored and stored.lower() != public_key.lower():
+        return stored.lower()
+    return None
+
+
 def _read_pubkey_from_db(db_path: Path) -> Optional[str]:
     """Probe an existing DB file for the device public key.
 
@@ -133,7 +146,8 @@ def _resolve_db_path() -> Path:
     # 1. Scan for new-format DBs (mc_????????.db)
     try:
         new_format = sorted(
-            [f for f in db_dir.glob('mc_????????.db') if f.is_file()],
+            [f for f in list(db_dir.glob('mc_????????.db'))
+             + list(db_dir.glob('mc_????????????????.db')) if f.is_file()],
             key=lambda f: f.stat().st_mtime,
             reverse=True
         )
@@ -148,7 +162,7 @@ def _resolve_db_path() -> Path:
         old_format = sorted(
             [f for f in db_dir.glob('*.db')
              if f.name != 'mc-webui.db'
-             and not re.match(r'^mc_[0-9a-f]{8}\.db$', f.name)
+             and not re.match(r'^mc_[0-9a-f]{8}(?:[0-9a-f]{8})?\.db$', f.name)
              and f.is_file()],
             key=lambda f: f.stat().st_mtime,
             reverse=True
@@ -185,14 +199,60 @@ def _resolve_db_path() -> Path:
     return legacy
 
 
-def _migrate_db_to_pubkey(db, public_key: str):
-    """Rename DB file to public-key-based name if needed.
+def _migrate_db_to_pubkey(db, public_key: str, registry=None):
+    """Pick the connected radio's own database file, then record it (R5).
 
-    Called after device connects and provides its public key.
+    Called after device connects and provides its public key. ``registry``
+    (the server database's radio registry) remembers which file each radio
+    uses and makes a radio change visible in the log; without it the file
+    choice alone runs, as before R5.
     """
+    _choose_radio_db(db, public_key)
+    if registry is not None:
+        try:
+            _record_radio(registry, public_key, db.db_path.name)
+        except Exception as e:
+            logger.error(f"Radio registry update failed: {e}")
+
+
+def _record_radio(registry, public_key: str, db_file: str):
+    last = registry.current()
+    if last and last['public_key'] != public_key.lower():
+        logger.warning(
+            f"Radio changed: last connected was {last['public_key'][:8]}... "
+            f"({last['name'] or 'unnamed'}, {last['db_file']}), now {public_key[:8].lower()}... "
+            f"using {db_file}")
+    registry.record_connected(public_key, db_file)
+
+
+def _backfill_radio_registry(registry, db_dir: Path):
+    """First start with a server database: register the radio files on disk."""
+    if registry.list():
+        return
+    for f in sorted(Path(db_dir).glob('mc_*.db')):
+        key = _read_pubkey_from_db(f)
+        if key and len(key) == 64:
+            try:
+                registry.register_seen(key, f.name, seen_at=int(f.stat().st_mtime))
+            except Exception as e:
+                logger.warning(f"Could not register {f.name}: {e}")
+
+
+def _choose_radio_db(db, public_key: str):
+    """Rename DB file to public-key-based name if needed (the pre-R5 logic)."""
     target_name = _pubkey_db_name(public_key)
     current = db.db_path
     target = current.parent / target_name
+
+    # The 8-hex name may hold another radio's history (a prefix collision or
+    # a copied file): never adopt it, use the 16-hex name instead (R5).
+    other = _belongs_to_other_radio(target, public_key)
+    if other:
+        longer = current.parent / _long_pubkey_db_name(public_key)
+        logger.error(
+            f"Database {target.name} belongs to radio {other[:16]}..., not to the "
+            f"connected {public_key[:16].lower()}...; using {longer.name} instead")
+        target = longer
 
     if current.resolve() == target.resolve():
         return
@@ -351,6 +411,7 @@ def create_app(testing=False, database=None, manager=None, server_database=None)
         server_db = ServerDatabase(Path(db.db_path).parent / 'server' / 'mc-server.db')
     else:
         server_db = ServerDatabase(config.server_db_path)
+        _backfill_radio_registry(server_db.radios, Path(db.db_path).parent)
     app.server_db = server_db
 
     # One-time seed: add Letsmesh Analyzer row so it behaves like any other entry.
@@ -384,7 +445,8 @@ def create_app(testing=False, database=None, manager=None, server_database=None)
 
     # Pick the database file that belongs to the connected radio before the
     # connect sequence writes anything (device row, channels) into it.
-    device_manager.on_device_identity = lambda public_key: _migrate_db_to_pubkey(db, public_key)
+    device_manager.on_device_identity = lambda public_key: _migrate_db_to_pubkey(
+        db, public_key, registry=server_db.radios)
 
     # Start device connection in background (non-blocking)
     device_manager.start()
@@ -470,7 +532,7 @@ def _start_device_name_watch():
                 # that attempt failed. It must come before the device row is
                 # written: the check for a swapped radio reads that row.
                 if pubkey:
-                    _migrate_db_to_pubkey(db, pubkey)
+                    _migrate_db_to_pubkey(db, pubkey, registry=server_db.radios)
 
                 # Ensure device info is stored in current DB
                 if device_manager.self_info:
