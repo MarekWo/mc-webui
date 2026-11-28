@@ -9,3 +9,9 @@ def send_expect_ok(mc, payload: bytes):
     """Coroutine: write ``payload`` and wait for the OK or ERROR reply."""
     from meshcore.events import EventType
     return mc.commands.send(payload, [EventType.OK, EventType.ERROR])
+
+
+def wait_for(mc, event_name: str, **kwargs):
+    """Coroutine: ``mc.wait_for_event(EventType.<event_name>, ...)``."""
+    from meshcore.events import EventType
+    return mc.wait_for_event(getattr(EventType, event_name), **kwargs)

@@ -15,7 +15,6 @@ import threading
 import time
 from concurrent.futures import TimeoutError as FuturesTimeoutError
 from typing import Optional, Any, Dict, List, Tuple
-from urllib.parse import urlparse, parse_qs
 
 from app.domain.packets import (
     GRP_TXT_TYPE_BYTE,
@@ -43,6 +42,12 @@ from app.services.repeaters import (
     BUSY_ERROR, RegionMoveRefused, RepeaterBusy, RepeaterRefused, RepeaterService,
 )
 from app.services.legacy import failure
+from app.domain.contacts import (  # noqa: F401  (re-exported: app.main, tests)
+    CONTACT_FLAG_BITS, CONTACT_FLAG_REMOTE_CLI, TXT_TYPE_CLI_COMMAND,
+    _device_contact_name, _device_contact_record, describe_contact_flags, parse_meshcore_uri,
+)
+from app.services.contacts import ContactsService
+from app.services.paths import PathsService
 
 # Forced to DEBUG by app.main.configure_logging() at startup, not here at import.
 logger = logging.getLogger(__name__)
@@ -56,114 +61,6 @@ def _to_str(val) -> str:
         return val.hex()
     return str(val)
 
-
-# Contact flag bits (firmware ContactInfo.h). 0x10 is new in firmware 1.18: a
-# contact holding it may run ANY companion CLI command on our node over the
-# mesh (reboot, radio settings, `get wifi.pwd`), and the app never sees them.
-CONTACT_FLAG_REMOTE_CLI = 0x10
-CONTACT_FLAG_BITS = (
-    (0x01, 'favourite'),
-    (0x02, 'telemetry: base'),
-    (0x04, 'telemetry: location'),
-    (0x08, 'telemetry: environment'),
-    (CONTACT_FLAG_REMOTE_CLI, 'remote CLI'),
-)
-
-# txt_type of a contact message carrying a CLI command (firmware 1.18,
-# TXT_TYPE_CLI_COMMAND). The companion runs it itself for a contact holding
-# CONTACT_FLAG_REMOTE_CLI; for anyone else it hands the text to us instead.
-TXT_TYPE_CLI_COMMAND = 3
-
-# Companion CLI over the app link (CMD_RUN_CLI_COMMAND) needs firmware 1.18.
-
-
-def describe_contact_flags(flags: int) -> str:
-    """Name the set bits of a contact flags byte, e.g. 'favourite, remote CLI'."""
-    names = [name for bit, name in CONTACT_FLAG_BITS if flags & bit]
-    known = 0
-    for bit, _ in CONTACT_FLAG_BITS:
-        known |= bit
-    if flags & ~known & 0xFF:
-        names.append(f'unknown 0x{flags & ~known & 0xFF:02x}')
-    return ', '.join(names) or 'none'
-
-
-def _device_contact_name(contact: Dict) -> str:
-    """Name of an mc.contacts entry: the library stores it as 'adv_name'."""
-    return (contact or {}).get('adv_name') or (contact or {}).get('name') or ''
-
-
-def _device_contact_record(contact: Dict) -> Dict:
-    """Complete a contact dict for meshcore's add_contact()/update_contact().
-
-    The library builds CMD_ADD_UPDATE_CONTACT from fixed keys and reads every
-    one of them unconditionally, and the firmware overwrites the stored
-    contact with whatever arrives. A dict assembled from an advert or from the
-    DB has no out_path*/flags, keeps last_advert as text and may carry None
-    coordinates, each of which raised before anything reached the device.
-    Missing values become those of a freshly added contact: no flags (above
-    all no remote CLI permission) and flood routing.
-    """
-    def num(value, cast, default):
-        try:
-            return cast(value) if value is not None else default
-        except (TypeError, ValueError):
-            return default
-
-    record = dict(contact)
-    record.update({
-        'public_key': contact['public_key'].lower(),
-        'adv_name': contact.get('adv_name') or contact.get('name') or '',
-        'type': num(contact.get('type', contact.get('adv_type')), int, 0),
-        'flags': num(contact.get('flags'), int, 0) & 0xFF,
-        'out_path': contact.get('out_path') or '',
-        'out_path_len': num(contact.get('out_path_len'), int, -1),
-        'out_path_hash_mode': num(contact.get('out_path_hash_mode'), int, 0),
-        'last_advert': int(num(contact.get('last_advert'), float, 0)),
-        'adv_lat': num(contact.get('adv_lat'), float, 0.0),
-        'adv_lon': num(contact.get('adv_lon'), float, 0.0),
-    })
-    return record
-
-
-def parse_meshcore_uri(uri: str) -> Optional[Dict]:
-    """Parse meshcore://contact/add?name=...&public_key=...&type=... URI.
-
-    Returns dict with 'name', 'public_key', 'type' keys, or None if not a valid mobile-app URI.
-    """
-    if not uri or not uri.startswith('meshcore://'):
-        return None
-
-    try:
-        # urlparse needs a scheme it recognizes; meshcore:// works fine
-        parsed = urlparse(uri)
-        if parsed.netloc != 'contact' or parsed.path != '/add':
-            return None
-
-        params = parse_qs(parsed.query)
-        public_key = params.get('public_key', [None])[0]
-        name = params.get('name', [None])[0]
-
-        if not public_key or not name:
-            return None
-
-        # Validate public_key: 64 hex characters
-        public_key = public_key.strip().lower()
-        if len(public_key) != 64:
-            return None
-        bytes.fromhex(public_key)  # validate hex
-
-        contact_type = int(params.get('type', ['1'])[0])
-        if contact_type not in (1, 2, 3, 4):
-            contact_type = 1
-
-        return {
-            'name': name.strip(),
-            'public_key': public_key,
-            'type': contact_type,
-        }
-    except (ValueError, IndexError, KeyError):
-        return None
 
 
 class DeviceManager:
@@ -216,6 +113,8 @@ class DeviceManager:
         self.clock = ClockService(self)
         self.regions = RegionsService(self, lambda: self.db)
         self.telemetry = TelemetryService(self)
+        self.contacts = ContactsService(self, lambda: self.db)
+        self.paths = PathsService(self, lambda: self.db)
         self.operations = OperationRegistry(publish=self._publish)
         self.repeaters = RepeaterService(self, find_contact=lambda key: self.find_contact(key))
 
@@ -2811,108 +2710,76 @@ class DeviceManager:
             self._pending_acks.pop(k, None)
         self._retry_tasks.pop(dm_id, None)
 
-    def get_contacts_from_device(self) -> List[Dict]:
-        """Refresh contacts from device and return the list."""
-        if not self.is_connected:
-            return []
+    # -- contacts and paths (ContactsService, PathsService; R9) ------------
 
-        try:
-            self.execute(self.mc.ensure_contacts(follow=True))
-            self._sync_contacts_to_db()
-            return self.db.get_contacts()
-        except Exception as e:
-            logger.error(f"Failed to get contacts: {e}")
-            return self.db.get_contacts()  # return cached
+    def get_contacts_from_device(self):
+        return self.contacts.get_contacts_from_device()
 
-    def delete_contact(self, pubkey: str) -> Dict:
-        """Delete a contact from device and soft-delete in database."""
-        if not self.is_connected:
-            return {'success': False, 'error': 'Device not connected'}
+    def delete_contact(self, pubkey: str):
+        return self.contacts.delete_contact(pubkey)
 
-        try:
-            self.execute(self.mc.commands.remove_contact(pubkey))
-            self.db.delete_contact(pubkey)  # soft-delete: sets source='advert'
-            # Also remove from in-memory contacts cache
-            if self.mc.contacts and pubkey in self.mc.contacts:
-                del self.mc.contacts[pubkey]
-            return {'success': True, 'message': 'Contact deleted'}
-        except Exception as e:
-            logger.error(f"Failed to delete contact: {e}")
-            return {'success': False, 'error': str(e)}
+    def delete_cached_contact(self, pubkey: str):
+        return self.contacts.delete_cached_contact(pubkey)
 
-    def delete_cached_contact(self, pubkey: str) -> Dict:
-        """Hard-delete a cache-only contact from the database."""
-        try:
-            # Don't delete if contact is on device
-            if self.mc and self.mc.contacts and pubkey in self.mc.contacts:
-                return {'success': False, 'error': 'Contact is on device, use delete_contact instead'}
-            deleted = self.db.hard_delete_contact(pubkey)
-            if deleted:
-                return {'success': True, 'message': 'Cache contact deleted'}
-            return {'success': False, 'error': 'Contact not found in cache'}
-        except Exception as e:
-            logger.error(f"Failed to delete cached contact: {e}")
-            return {'success': False, 'error': str(e)}
+    def push_to_device(self, pubkey: str):
+        return self.contacts.push_to_device(pubkey)
 
-    def push_to_device(self, pubkey: str) -> Dict:
-        """Push a cache-only contact to the device."""
-        if not self.is_connected:
-            return {'success': False, 'error': 'Device not connected'}
+    def move_to_cache(self, pubkey: str):
+        return self.contacts.move_to_cache(pubkey)
 
-        # Already on device?
-        if self.mc.contacts and pubkey in self.mc.contacts:
-            return {'success': False, 'error': 'Contact is already on device'}
+    def reset_path(self, pubkey: str):
+        return self.contacts.reset_path(pubkey)
 
-        db_contact = self.db.get_contact(pubkey)
-        if not db_contact:
-            return {'success': False, 'error': 'Contact not found in cache'}
+    def send_advert(self, flood: bool = False):
+        return self.contacts.send_advert(flood)
 
-        name = db_contact.get('name', '')
-        contact_type = db_contact.get('type', 1)
-        if contact_type == 0:
-            contact_type = 1  # NONE → COM
+    def check_connection(self):
+        return self.contacts.check_connection()
 
-        return self.add_contact_manual(
-            name=name,
-            public_key=pubkey,
-            contact_type=contact_type,
-        )
+    def set_manual_add_contacts(self, enabled: bool):
+        return self.contacts.set_manual_add_contacts(enabled)
 
-    def move_to_cache(self, pubkey: str) -> Dict:
-        """Move a device contact to cache (remove from device, keep in DB)."""
-        if not self.is_connected:
-            return {'success': False, 'error': 'Device not connected'}
+    def get_pending_contacts(self):
+        return self.contacts.get_pending_contacts()
 
-        if not self.mc.contacts or pubkey not in self.mc.contacts:
-            return {'success': False, 'error': 'Contact not on device'}
+    def approve_contact(self, pubkey: str):
+        return self.contacts.approve_contact(pubkey)
 
-        contact = self.mc.contacts[pubkey]
-        name = contact.get('adv_name', contact.get('name', ''))
+    def add_contact_manual(self, name: str, public_key: str, contact_type: int = 1):
+        return self.contacts.add_contact_manual(name, public_key, contact_type)
 
-        try:
-            self.execute(self.mc.commands.remove_contact(pubkey))
-            self.db.delete_contact(pubkey)  # soft-delete: sets source='advert'
-            if self.mc.contacts and pubkey in self.mc.contacts:
-                del self.mc.contacts[pubkey]
-            logger.info(f"Moved to cache: {name} ({pubkey[:12]}...)")
-            return {'success': True, 'message': f'{name} moved to cache'}
-        except Exception as e:
-            logger.error(f"Failed to move contact to cache: {e}")
-            return {'success': False, 'error': str(e)}
+    def reject_contact(self, pubkey: str):
+        return self.contacts.reject_contact(pubkey)
 
-    def reset_path(self, pubkey: str) -> Dict:
-        """Reset path to a contact."""
-        if not self.is_connected:
-            return {'success': False, 'error': 'Device not connected'}
+    def clear_pending_contacts(self):
+        return self.contacts.clear_pending_contacts()
 
-        try:
-            logger.info(f"Executing reset_path for {pubkey[:12]}...")
-            result = self.execute(self.mc.commands.reset_path(pubkey))
-            logger.info(f"reset_path result: {result}")
-            return {'success': True, 'message': 'Path reset'}
-        except Exception as e:
-            logger.error(f"Failed to reset path: {e}")
-            return {'success': False, 'error': str(e)}
+    def contact_info(self, name_or_key: str):
+        return self.paths.contact_info(name_or_key)
+
+    def contact_path(self, name_or_key: str):
+        return self.paths.contact_path(name_or_key)
+
+    def discover_path(self, name_or_key: str):
+        return self.paths.discover_path(name_or_key)
+
+    def change_path(self, name_or_key: str, path: str, hash_size: int = 1):
+        return self.paths.change_path(name_or_key, path, hash_size)
+
+    def advert_path(self, name_or_key: str):
+        return self.paths.advert_path(name_or_key)
+
+    def share_contact(self, name_or_key: str):
+        return self.paths.share_contact(name_or_key)
+
+    def export_contact(self, name_or_key: str):
+        return self.paths.export_contact(name_or_key)
+
+    def import_contact_uri(self, uri: str):
+        return self.paths.import_contact_uri(uri)
+
+    def change_contact_flags(self, name_or_key: str, flags: int):
+        return self.paths.change_contact_flags(name_or_key, flags)
 
     def get_device_info(self) -> Dict:
         """Get device info. Returns info dict or empty dict (DeviceService)."""
@@ -3001,239 +2868,6 @@ class DeviceManager:
             return {'success': True, 'message': f'Channel {idx} removed'}
         except Exception as e:
             logger.error(f"Failed to remove channel: {e}")
-            return {'success': False, 'error': str(e)}
-
-    def send_advert(self, flood: bool = False) -> Dict:
-        """Send advertisement."""
-        if not self.is_connected:
-            return {'success': False, 'error': 'Device not connected'}
-
-        try:
-            self.execute(self.mc.commands.send_advert(flood=flood))
-            return {'success': True, 'message': 'Advert sent'}
-        except Exception as e:
-            logger.error(f"Failed to send advert: {e}")
-            return {'success': False, 'error': str(e)}
-
-    def check_connection(self) -> bool:
-        """Check if device is connected and responsive."""
-        if not self.is_connected:
-            return False
-        try:
-            self.execute(self.mc.commands.send_appstart(), timeout=5)
-            return True
-        except Exception:
-            return False
-
-    def set_manual_add_contacts(self, enabled: bool) -> Dict:
-        """Enable/disable manual contact approval mode."""
-        if not self.is_connected:
-            return {'success': False, 'error': 'Device not connected'}
-
-        try:
-            self.execute(self.mc.commands.set_manual_add_contacts(enabled))
-            return {'success': True, 'message': f'Manual add contacts: {enabled}'}
-        except KeyError as e:
-            # Firmware may not support all fields needed by meshcore lib
-            logger.warning(f"set_manual_add_contacts unsupported by firmware: {e}")
-            return {'success': False, 'error': f'Firmware does not support this setting: {e}'}
-        except Exception as e:
-            logger.error(f"Failed to set manual_add_contacts: {e}")
-            return {'success': False, 'error': str(e)}
-
-    def get_pending_contacts(self) -> List[Dict]:
-        """Get contacts pending manual approval."""
-        if not self.is_connected:
-            return []
-
-        try:
-            pending = self.mc.pending_contacts or {}
-            return [
-                {
-                    'public_key': pk,
-                    'name': c.get('adv_name', c.get('name', '')),
-                    'type': c.get('type', c.get('adv_type', 0)),
-                    'adv_lat': c.get('adv_lat'),
-                    'adv_lon': c.get('adv_lon'),
-                    'last_advert': c.get('last_advert'),
-                }
-                for pk, c in pending.items()
-            ]
-        except Exception as e:
-            logger.error(f"Failed to get pending contacts: {e}")
-            return []
-
-    def approve_contact(self, pubkey: str) -> Dict:
-        """Approve a pending contact."""
-        if not self.is_connected:
-            return {'success': False, 'error': 'Device not connected'}
-
-        try:
-            contact = (self.mc.pending_contacts or {}).get(pubkey)
-            # Also check DB cache for contacts not in meshcore's pending list
-            if not contact:
-                db_contact = self.db.get_contact(pubkey)
-                if db_contact and db_contact.get('source') == 'advert':
-                    contact = {
-                        'public_key': pubkey,
-                        'name': db_contact.get('name', ''),
-                        'adv_name': db_contact.get('name', ''),
-                        'type': db_contact.get('type', 0),
-                        'adv_lat': db_contact.get('adv_lat'),
-                        'adv_lon': db_contact.get('adv_lon'),
-                        'last_advert': db_contact.get('last_advert'),
-                    }
-            if not contact:
-                return {'success': False, 'error': 'Contact not in pending list'}
-
-            # Only a NEW_CONTACT event yields a complete record; the advert
-            # and DB shapes above lack the keys add_contact() requires.
-            contact = _device_contact_record(contact)
-            from meshcore.events import EventType
-            event = self.execute(self.mc.commands.add_contact(contact))
-            if event is None or getattr(event, 'type', None) == EventType.ERROR:
-                return {'success': False,
-                        'error': f'Device refused the contact: {_event_error_text(event)}'}
-
-            # Refresh mc.contacts so send_dm can find the new contact
-            self.execute(self.mc.ensure_contacts(follow=True))
-
-            # Fallback: if ensure_contacts didn't pick up the new contact,
-            # add it manually to mc.contacts (firmware may need time)
-            if pubkey not in (self.mc.contacts or {}):
-                if self.mc.contacts is None:
-                    self.mc.contacts = {}
-                self.mc.contacts[pubkey] = contact
-                logger.info(f"Manually added {pubkey[:12]}... to mc.contacts")
-
-            last_adv = contact.get('last_advert')
-            last_advert_val = (
-                str(int(last_adv))
-                if last_adv and isinstance(last_adv, (int, float)) and last_adv > 0
-                else str(int(time.time()))
-            )
-            self.db.upsert_contact(
-                public_key=pubkey,
-                name=contact.get('adv_name', contact.get('name', '')),
-                type=contact.get('type', contact.get('adv_type', 0)),
-                adv_lat=contact.get('adv_lat'),
-                adv_lon=contact.get('adv_lon'),
-                last_advert=last_advert_val,
-                source='device',
-            )
-            # Re-link orphaned DMs (from previous ON DELETE SET NULL)
-            contact_name = contact.get('adv_name', contact.get('name', ''))
-            self.db.relink_orphaned_dms(pubkey, name=contact_name)
-
-            # Remove from pending list after successful approval
-            self.mc.pending_contacts.pop(pubkey, None)
-            return {'success': True, 'message': 'Contact approved'}
-        except Exception as e:
-            logger.error(f"Failed to approve contact: {e}")
-            return {'success': False, 'error': str(e)}
-
-    def add_contact_manual(self, name: str, public_key: str, contact_type: int = 1) -> Dict:
-        """Add a contact manually from name, public_key and type.
-
-        This bypasses the pending/advert mechanism entirely — uses CMD_ADD_UPDATE_CONTACT
-        (same as the MeshCore mobile app's QR code / URI sharing).
-        """
-        if not self.is_connected:
-            return {'success': False, 'error': 'Device not connected'}
-
-        # Validate inputs
-        public_key = public_key.strip().lower()
-        name = name.strip()
-        if not name:
-            return {'success': False, 'error': 'Name is required'}
-        if len(public_key) != 64:
-            return {'success': False, 'error': 'Public key must be 64 hex characters'}
-        try:
-            bytes.fromhex(public_key)
-        except ValueError:
-            return {'success': False, 'error': 'Public key must be valid hex'}
-        if contact_type not in (1, 2, 3, 4):
-            return {'success': False, 'error': 'Type must be 1 (COM), 2 (REP), 3 (ROOM), or 4 (SENS)'}
-
-        try:
-            # Re-adding a key the device already holds is a rename. The
-            # firmware overwrites the whole stored contact, so start from the
-            # device's own record: a rebuilt one would silently drop its flags
-            # (favourite, telemetry and remote-CLI permissions) and its path.
-            existing = (self.mc.contacts or {}).get(public_key)
-            contact = _device_contact_record({
-                **(existing or {'public_key': public_key}),
-                'adv_name': name,
-                'type': contact_type,
-            })
-
-            from meshcore.events import EventType
-            event = self.execute(self.mc.commands.add_contact(contact))
-            if event is None or getattr(event, 'type', None) == EventType.ERROR:
-                return {'success': False,
-                        'error': f'Device refused the contact: {_event_error_text(event)}'}
-
-            # Refresh mc.contacts from device
-            self.execute(self.mc.ensure_contacts(follow=True))
-
-            # Fallback: add to in-memory contacts if firmware needs time
-            if public_key not in (self.mc.contacts or {}):
-                if self.mc.contacts is None:
-                    self.mc.contacts = {}
-                self.mc.contacts[public_key] = contact
-                logger.info(f"Manually added {public_key[:12]}... to mc.contacts")
-            else:
-                # ensure_contacts() only refetches after an advert, so the
-                # in-memory record would keep the old name until then
-                self.mc.contacts[public_key].update(contact)
-
-            self.db.upsert_contact(
-                public_key=public_key,
-                name=name,
-                type=contact_type,
-                flags=contact['flags'],
-                adv_lat=contact['adv_lat'],
-                adv_lon=contact['adv_lon'],
-                last_advert=str(contact['last_advert'] or int(time.time())),
-                source='device',
-            )
-            # Re-link orphaned DMs
-            self.db.relink_orphaned_dms(public_key, name=name)
-
-            logger.info(f"Manual add contact: {name} ({public_key[:12]}...) type={contact_type}")
-            return {'success': True, 'message': f'Contact {name} added to device'}
-        except Exception as e:
-            logger.error(f"Failed to add contact manually: {e}")
-            return {'success': False, 'error': str(e)}
-
-    def reject_contact(self, pubkey: str) -> Dict:
-        """Reject a pending contact (remove from pending list without adding)."""
-        if not self.is_connected:
-            return {'success': False, 'error': 'Device not connected'}
-
-        try:
-            removed = self.mc.pending_contacts.pop(pubkey, None)
-            if removed:
-                return {'success': True, 'message': 'Contact rejected'}
-            # Also check DB cache - remove cache-only contacts on reject
-            db_contact = self.db.get_contact(pubkey)
-            if db_contact and db_contact.get('source') == 'advert':
-                self.db.hard_delete_contact(pubkey)
-                return {'success': True, 'message': 'Contact rejected'}
-            return {'success': False, 'error': 'Contact not in pending list'}
-        except Exception as e:
-            logger.error(f"Failed to reject contact: {e}")
-            return {'success': False, 'error': str(e)}
-
-    def clear_pending_contacts(self) -> Dict:
-        """Clear all pending contacts."""
-        try:
-            count = len(self.mc.pending_contacts) if self.mc and self.mc.pending_contacts else 0
-            if self.mc and self.mc.pending_contacts is not None:
-                self.mc.pending_contacts.clear()
-            return {'success': True, 'message': f'Cleared {count} pending contacts'}
-        except Exception as e:
-            logger.error(f"Failed to clear pending contacts: {e}")
             return {'success': False, 'error': str(e)}
 
     def get_battery(self) -> Optional[Dict]:
@@ -3437,185 +3071,6 @@ class DeviceManager:
         return ''
 
     # ── Contact Management (extended) ────────────────────────────
-
-    def contact_info(self, name_or_key: str) -> Dict:
-        """Get full info for a contact."""
-        if not self.is_connected:
-            return {'success': False, 'error': 'Device not connected'}
-        contact, error = self.find_contact(name_or_key)
-        if error:
-            return {'success': False, 'error': error}
-        return {'success': True, 'data': dict(contact)}
-
-    def contact_path(self, name_or_key: str) -> Dict:
-        """Get path info for a contact."""
-        if not self.is_connected:
-            return {'success': False, 'error': 'Device not connected'}
-        contact, error = self.find_contact(name_or_key)
-        if error:
-            return {'success': False, 'error': error}
-        return {'success': True, 'data': {
-            'out_path': contact.get('out_path', ''),
-            'out_path_len': contact.get('out_path_len', -1),
-            'out_path_hash_mode': contact.get('out_path_hash_mode', 0),
-        }}
-
-    def discover_path(self, name_or_key: str) -> Dict:
-        """Discover a new path to a contact."""
-        if not self.is_connected:
-            return {'success': False, 'error': 'Device not connected'}
-        contact, error = self.find_contact(name_or_key)
-        if error:
-            return {'success': False, 'error': error}
-        try:
-            from meshcore.events import EventType
-            res = self.execute(
-                self.mc.commands.send_path_discovery(contact),
-                timeout=10
-            )
-            timeout = 30
-            if res and hasattr(res, 'payload') and 'suggested_timeout' in res.payload:
-                timeout = res.payload['suggested_timeout'] / 600
-            timeout = max(timeout, contact.get('timeout', 0) or 30)
-            event = self.execute(
-                self.mc.wait_for_event(EventType.PATH_RESPONSE, timeout=timeout),
-                timeout=timeout + 5
-            )
-            if event and hasattr(event, 'payload'):
-                return {'success': True, 'data': event.payload}
-            return {'success': False, 'error': 'No path response (timeout)'}
-        except Exception as e:
-            logger.error(f"discover_path failed: {e}")
-            return {'success': False, 'error': str(e)}
-
-    def change_path(self, name_or_key: str, path: str, hash_size: int = 1) -> Dict:
-        """Change the path to a contact. hash_size: 1/2/3 bytes per hop."""
-        if not self.is_connected:
-            return {'success': False, 'error': 'Device not connected'}
-        contact, error = self.find_contact(name_or_key)
-        if error:
-            return {'success': False, 'error': error}
-        try:
-            self.execute(self._change_path_async(contact, path, hash_size=hash_size), timeout=10)
-            return {'success': True, 'message': f'Path changed for {contact.get("adv_name", name_or_key)}'}
-        except Exception as e:
-            logger.error(f"change_path failed: {e}")
-            return {'success': False, 'error': str(e)}
-
-    def advert_path(self, name_or_key: str) -> Dict:
-        """Get advertisement path for a contact."""
-        if not self.is_connected:
-            return {'success': False, 'error': 'Device not connected'}
-        contact, error = self.find_contact(name_or_key)
-        if error:
-            return {'success': False, 'error': error}
-        try:
-            event = self.execute(self.mc.commands.get_advert_path(contact), timeout=10)
-            if event and hasattr(event, 'payload'):
-                return {'success': True, 'data': event.payload}
-            return {'success': False, 'error': 'No advert path response'}
-        except Exception as e:
-            logger.error(f"advert_path failed: {e}")
-            return {'success': False, 'error': str(e)}
-
-    def share_contact(self, name_or_key: str) -> Dict:
-        """Share a contact with others on the mesh."""
-        if not self.is_connected:
-            return {'success': False, 'error': 'Device not connected'}
-        contact, error = self.find_contact(name_or_key)
-        if error:
-            return {'success': False, 'error': error}
-        try:
-            self.execute(self.mc.commands.share_contact(contact), timeout=10)
-            return {'success': True, 'message': f'Contact shared: {contact.get("adv_name", name_or_key)}'}
-        except Exception as e:
-            logger.error(f"share_contact failed: {e}")
-            return {'success': False, 'error': str(e)}
-
-    def export_contact(self, name_or_key: str) -> Dict:
-        """Export a contact as URI."""
-        if not self.is_connected:
-            return {'success': False, 'error': 'Device not connected'}
-        contact, error = self.find_contact(name_or_key)
-        if error:
-            return {'success': False, 'error': error}
-        try:
-            event = self.execute(self.mc.commands.export_contact(contact), timeout=10)
-            if event and hasattr(event, 'payload'):
-                uri = event.payload.get('uri', '')
-                if isinstance(uri, bytes):
-                    uri = 'meshcore://' + uri.hex()
-                return {'success': True, 'data': {'uri': uri}}
-            return {'success': False, 'error': 'No export response'}
-        except Exception as e:
-            logger.error(f"export_contact failed: {e}")
-            return {'success': False, 'error': str(e)}
-
-    def import_contact_uri(self, uri: str) -> Dict:
-        """Import a contact from meshcore:// URI.
-
-        Supports two formats:
-        - Mobile app URI: meshcore://contact/add?name=...&public_key=...&type=...
-        - Hex blob URI:   meshcore://<hex_data> (signed advert blob)
-        """
-        if not self.is_connected:
-            return {'success': False, 'error': 'Device not connected'}
-
-        # Try mobile app URI format first
-        parsed = parse_meshcore_uri(uri)
-        if parsed:
-            return self.add_contact_manual(parsed['name'], parsed['public_key'], parsed['type'])
-
-        # Fallback: hex blob (signed advert) format
-        try:
-            if uri.startswith('meshcore://'):
-                hex_data = uri[11:]
-            else:
-                hex_data = uri
-            contact_bytes = bytes.fromhex(hex_data)
-            self.execute(self.mc.commands.import_contact(contact_bytes), timeout=10)
-            # Refresh contacts
-            self.execute(self.mc.commands.get_contacts(), timeout=10)
-            return {'success': True, 'message': 'Contact imported'}
-        except ValueError:
-            return {'success': False, 'error': 'Invalid URI format (expected mobile app URI or hex data)'}
-        except Exception as e:
-            logger.error(f"import_contact failed: {e}")
-            return {'success': False, 'error': str(e)}
-
-    def change_contact_flags(self, name_or_key: str, flags: int) -> Dict:
-        """Replace a contact's whole flags byte (bits: CONTACT_FLAG_BITS)."""
-        if not self.is_connected:
-            return {'success': False, 'error': 'Device not connected'}
-        if not 0 <= flags <= 0xFF:
-            return {'success': False, 'error': 'Flags must be 0-255'}
-        contact, error = self.find_contact(name_or_key)
-        if error:
-            return {'success': False, 'error': error}
-        name = contact.get('adv_name', name_or_key)
-        old_flags = int(contact.get('flags') or 0)
-        try:
-            from meshcore.events import EventType
-            event = self.execute(self.mc.commands.change_contact_flags(contact, flags), timeout=10)
-            if event is None or getattr(event, 'type', None) == EventType.ERROR:
-                # the library writes the new value into the record before sending
-                contact['flags'] = old_flags
-                return {'success': False, 'error': _event_error_text(event)}
-        except Exception as e:
-            contact['flags'] = old_flags
-            logger.error(f"change_flags failed: {e}")
-            return {'success': False, 'error': str(e)}
-
-        if flags & CONTACT_FLAG_REMOTE_CLI and not old_flags & CONTACT_FLAG_REMOTE_CLI:
-            logger.warning(f"Remote CLI permission GRANTED to {name} "
-                           f"({contact.get('public_key', '')[:12]}...)")
-        elif old_flags & CONTACT_FLAG_REMOTE_CLI and not flags & CONTACT_FLAG_REMOTE_CLI:
-            logger.info(f"Remote CLI permission revoked from {name}")
-        self._publish('contacts.changed')
-        return {'success': True, 'message': f'Flags changed for {name}',
-                'old_flags': old_flags, 'flags': flags}
-
-    # ── Device Management ────────────────────────────────────────
 
     def query_device(self) -> Dict:
         """Query device for firmware version and hardware info (DeviceService)."""
