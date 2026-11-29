@@ -684,12 +684,11 @@ function connectChatSocket() {
             }
             // Reorder: move this channel to the top of its tier in sidebar + dropdown
             moveChannelToTopOfTier(data.channel_idx);
-            // Update unread count for this channel. On a channel with a
-            // notification profile only a passing message counts, matching
-            // what the server will report on the next poll.
+            // Update unread count for this channel. The server decides
+            // (data.notify, R17): on a channel with a notification profile
+            // only a passing message counts, as the next poll will report.
             const onOpenChannel = data.channel_idx === currentChannelIdx;
-            const profile = channelNotifyProfile(data.channel_idx);
-            const countsAsUnread = !profile || notificationProfileMatches(profile, data.sender, data.content);
+            const countsAsUnread = messageAttention(data) !== 'quiet';
             if (!onOpenChannel && countsAsUnread) {
                 unreadCounts[data.channel_idx] = (unreadCounts[data.channel_idx] || 0) + 1;
                 updateUnreadBadges();
@@ -5052,36 +5051,22 @@ function channelNotifyMode(idx) {
 }
 
 /**
- * Evaluate one rule. Mirrors rule_matches() in app/notify_profiles.py: the
- * server decides the unread badge with the same rules, so the two must agree.
+ * The server's notification decision for a 'new_message' payload (R17,
+ * app/domain/notify_rules.py): all | profile | quiet | muted | dm | own.
+ * Without one (a payload from before R17) fail open: alert unless muted.
  */
-function notificationRuleMatches(rule, sender, content) {
-    if (!rule) return false;
-    if (rule.type === 'mention') {
-        return !!notifyProfileDeviceName && textMatches(content, notifyProfileDeviceName);
-    }
-    if (rule.type === 'text') {
-        return !!rule.value && textMatches(content, rule.value);
-    }
-    if (rule.type === 'sender') {
-        return !!rule.value && textMatches(sender, rule.value);
-    }
-    return false;
+function messageAttention(data) {
+    const decided = data && data.notify && data.notify.attention;
+    if (decided) return decided;
+    if (data && data.is_own) return 'own';
+    if (data && data.type === 'dm') return 'dm';
+    return mutedChannels.has(data && data.channel_idx) ? 'muted' : 'all';
 }
 
-/** True when a message passes the profile (any rule, or all, per its match mode). */
-function notificationProfileMatches(profile, sender, content) {
-    const rules = (profile && profile.rules) || [];
-    if (rules.length === 0) return false;
-    const test = r => notificationRuleMatches(r, sender || '', content || '');
-    return profile.match === 'all' ? rules.every(test) : rules.some(test);
-}
-
-/** Whether a message on this channel should ask for attention at all. */
-function channelMessageWantsAttention(idx, sender, content) {
-    if (mutedChannels.has(idx)) return false;
-    const profile = channelNotifyProfile(idx);
-    return !profile || notificationProfileMatches(profile, sender, content);
+/** Whether a message should post a notification (badge rules aside). */
+function messageWantsAttention(data) {
+    const attention = messageAttention(data);
+    return attention === 'all' || attention === 'profile' || attention === 'dm';
 }
 
 /**
@@ -5090,7 +5075,7 @@ function channelMessageWantsAttention(idx, sender, content) {
  * @param {Object} data - A 'new_message' payload of type 'channel'
  */
 function notifyChannelMessage(data) {
-    if (!channelMessageWantsAttention(data.channel_idx, data.sender, data.content)) return;
+    if (!messageWantsAttention(data)) return;
 
     const channel = (availableChannels || []).find(ch => ch && ch.index === data.channel_idx);
     notifyIncomingMessage({

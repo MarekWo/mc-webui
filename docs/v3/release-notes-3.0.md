@@ -52,12 +52,24 @@ upgrade needs manual steps.
   messages*). Owner and viewer roles. `/api/v1/auth/*` for apps.
   See [authentication.md](../authentication.md).
 - `python -m app.auth reset-password | status | logout-browsers | revoke-tokens`.
+- **Notifications decided by the server** (R17): one evaluation of channel mute and
+  notification profiles per incoming message. Apps get live `notify` frames on
+  `/api/v1/ws` (not replayed after a reconnect; use the new `attention_count` of
+  `/api/v1/conversations`), and each paired device has its own switch and sound
+  (`/api/v1/notifications/settings`, or the owner on `/api/v1/auth/devices/{id}`).
+  Viewers and demo visitors get notifications only for what they may read. New:
+  `GET /api/v1/notification-profiles`, `PATCH /api/v1/channels/{id}` (mute, favourite,
+  profile). The browser's notification switch stays in the browser.
 
 ## Changed
 - **`/api/v1`** (R16): versioned API for native clients, described by
   `GET /api/v1/openapi.json` (snapshot `docs/v3/openapi-v1.json`): `/server`, `/sync`,
   conversations, messages, contacts, channels, device, sending, read markers, operations,
   and the live stream `/api/v1/ws`. The 2.x `/api/*` stays for the web UI.
+- The web UI no longer evaluates notification profiles itself: it alerts on the server's
+  decision carried by each live message (`notify.attention`). Unchanged behaviour: a muted
+  channel counts its badge without alerting, a profile channel counts and alerts only for
+  passing messages.
 - Viewers and demo visitors may DM only chat contacts (a DM to a repeater is run there as
   an admin CLI command), on `/api/dm/messages` too.
 - `POST /api/read_status/mark_read` validates `channel_idx` / `conversation_id` and clamps
