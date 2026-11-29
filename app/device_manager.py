@@ -659,8 +659,7 @@ class DeviceManager:
             self.mc.auto_update_contacts = False
 
             # Fetch initial contacts from device
-            await self.mc.ensure_contacts()
-            self._sync_contacts_to_db()
+            await self._load_initial_contacts()
 
             # Cache channel secrets for pkt_payload computation
             await self._load_channel_secrets()
@@ -695,6 +694,47 @@ class DeviceManager:
         except Exception as e:
             logger.error(f"Device connection failed: {e}")
             self._connected = False
+
+    # Attempts and per-attempt timeout for the startup contact fetch. The
+    # library waits only 5 s for the first contact frame; over BLE that can
+    # run out before the radio starts streaming, and the fetch then returns
+    # an ERROR event with nothing loaded (seen on the demo box).
+    _INITIAL_CONTACTS_ATTEMPTS = 3
+    _INITIAL_CONTACTS_TIMEOUT = 15
+
+    async def _load_initial_contacts(self):
+        """Load the device's contacts at connect time and sync them to the DB.
+
+        A fetch that came back empty is retried with a longer timeout, so the
+        app does not run with no contacts (and no DB sync) until an advert
+        happens to trigger a refetch.
+        """
+        await self.mc.ensure_contacts()
+        attempt = 1
+        while not self.mc.contacts and attempt < self._INITIAL_CONTACTS_ATTEMPTS:
+            attempt += 1
+            logger.warning(f"No contacts loaded from device; retrying "
+                           f"({attempt}/{self._INITIAL_CONTACTS_ATTEMPTS})")
+            try:
+                await self.mc.commands.get_contacts(
+                    lastmod=0, timeout=self._INITIAL_CONTACTS_TIMEOUT)
+            except Exception as e:
+                logger.warning(f"Contacts fetch failed: {e}")
+        if not self.mc.contacts:
+            logger.warning("Device returned no contacts at startup")
+        self._sync_contacts_to_db()
+
+    async def _refresh_contacts(self):
+        """ensure_contacts(follow=True), syncing the DB when it was empty before.
+
+        If the startup fetch got nothing, the first advert's refetch is the one
+        that fills mc.contacts, and the DB must be synced then too.
+        """
+        was_empty = not self.mc.contacts
+        await self.mc.ensure_contacts(follow=True)
+        if was_empty and self.mc.contacts:
+            logger.info("Contacts loaded from device after startup")
+            self._sync_contacts_to_db()
 
     async def _load_channel_secrets(self):
         """Load channel secrets from device for pkt_payload computation and persist to DB."""
@@ -1327,7 +1367,7 @@ class DeviceManager:
             # but with auto_update_contacts=False we must refresh manually.
             # Uses incremental fetch (lastmod) so only changed contacts are read.
             if self.mc.contacts_dirty:
-                await self.mc.ensure_contacts(follow=True)
+                await self._refresh_contacts()
 
             # Look up full contact details from meshcore's contact list
             contact = (self.mc.contacts or {}).get(pubkey, {})
@@ -1344,7 +1384,7 @@ class DeviceManager:
             # If contact is still unknown, firmware may have just auto-added it.
             if not name and pubkey not in (self.mc.contacts or {}):
                 logger.info(f"Unknown advert from {pubkey[:8]}..., refreshing contacts")
-                await self.mc.ensure_contacts(follow=True)
+                await self._refresh_contacts()
                 contact = (self.mc.contacts or {}).get(pubkey, {})
                 name = contact.get('adv_name', contact.get('name', ''))
 
