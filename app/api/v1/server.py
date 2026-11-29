@@ -1,0 +1,43 @@
+"""GET /api/v1/server and GET /api/v1/openapi.json (R16), both public.
+
+A native client calls /server first: what this server is, which features it
+has (clients test features, not versions) and how to authenticate.
+"""
+
+from flask import current_app, jsonify
+
+from app import version as app_version
+from app.api.v1 import api_v1_bp
+from app.api.v1 import openapi
+from app.auth.guard import TOKEN_HEADER
+
+API_VERSION = 1
+
+# Appended to by the commits that add a capability (sync, ws, ...).
+FEATURES = ['auth', 'pairing', 'openapi']
+
+
+@api_v1_bp.route('/server', methods=['GET'])
+def get_server():
+    guard = current_app.auth_guard
+    enabled = guard.enabled
+    return jsonify({
+        'name': 'mc-webui',
+        'version': app_version.RELEASE_VERSION,
+        'build': app_version.VERSION_STRING,
+        'api_version': API_VERSION,
+        'instance': current_app.instance_keys.instance_id,
+        'features': list(FEATURES),
+        'auth': {
+            'enabled': enabled,
+            'setup_required': enabled and not current_app.auth.has_password(),
+            'demo': bool(guard.demo),
+            'methods': ['pairing_code', 'password'] if enabled else [],
+            'token_header': TOKEN_HEADER,
+        },
+    })
+
+
+@api_v1_bp.route('/openapi.json', methods=['GET'])
+def get_openapi():
+    return jsonify(openapi.build())

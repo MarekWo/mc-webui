@@ -31,6 +31,7 @@ PUBLIC = frozenset({
     'POST /api/v1/auth/pair',
     'POST /api/v1/auth/token',
     'GET /api/v1/server',
+    'GET /api/v1/openapi.json',
 })
 
 VIEWER_PAGES = frozenset({

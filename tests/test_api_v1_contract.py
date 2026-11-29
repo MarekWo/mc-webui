@@ -1,0 +1,393 @@
+"""R16: the /api/v1 contract (app/api/v1/openapi.py, docs/v3/openapi-v1.json).
+
+- route parity: every /api/v1 rule in the url_map is documented, and back;
+- the document is self-consistent ($refs resolve, operationIds unique) and its
+  ``x-mc-role`` per operation matches app/auth/roles.py;
+- the committed snapshot equals the served document (MC_UPDATE_SNAPSHOTS=1
+  rewrites it);
+- a case table drives the real app and validates every answer against the
+  documented response schema (Draft 2020-12, ``nullable`` turned into type
+  lists, objects closed with additionalProperties: false unless the document
+  says otherwise, so an undocumented field fails);
+- a coverage guard: every documented (operation, status) has a case, or a
+  reason in ``NOT_COVERED``.
+
+Adding an endpoint: document it in openapi.py and add rows to ``CASES``. The
+401 (anonymous), 403 (viewer on an owner route) and 409 (/auth while
+MC_AUTH=off) rows are generated from the document.
+"""
+
+import copy
+import json
+import os
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Dict, Optional
+
+import pytest
+
+pytest.importorskip('meshcore', reason='app.main needs the meshcore lib')
+jsonschema = pytest.importorskip('jsonschema')
+
+from app.api.v1 import openapi  # noqa: E402
+from app.auth import roles  # noqa: E402
+
+SNAPSHOT = Path(__file__).resolve().parents[1] / 'docs' / 'v3' / 'openapi-v1.json'
+UPDATE = os.environ.get('MC_UPDATE_SNAPSHOTS') == '1'
+PASSWORD = 'owner password 1'
+METHODS = ('get', 'post', 'put', 'patch', 'delete')
+
+DOC = openapi.build()
+
+
+def flask_to_openapi(rule: str) -> str:
+    return re.sub(r'<(?:[^:<>]+:)?([^<>]+)>', r'{\1}', rule)
+
+
+def operations(doc=DOC):
+    """(method, path, operation) for every documented operation."""
+    for path, item in doc['paths'].items():
+        for method in METHODS:
+            if method in item:
+                yield method, path, item[method]
+
+
+def v1_rules(app):
+    """{(method, openapi path): flask rule} of the app's /api/v1 routes."""
+    found = {}
+    for rule in app.url_map.iter_rules():
+        if rule.rule.startswith('/api/v1/'):
+            for method in rule.methods - {'HEAD', 'OPTIONS'}:
+                found[(method.lower(), flask_to_openapi(rule.rule))] = rule.rule
+    return found
+
+
+# ---------------------------------------------------------------- the document
+
+def test_route_parity(app):
+    routes = set(v1_rules(app))
+    documented = {(m, p) for m, p, _ in operations()}
+    assert sorted(routes - documented) == [], 'v1 routes missing from app/api/v1/openapi.py'
+    assert sorted(documented - routes) == [], 'documented operations with no route'
+
+
+def test_refs_resolve_and_operation_ids_are_unique():
+    def walk(node):
+        if isinstance(node, dict):
+            for k, v in node.items():
+                if k == '$ref':
+                    yield v
+                else:
+                    yield from walk(v)
+        elif isinstance(node, list):
+            for v in node:
+                yield from walk(v)
+
+    for target in set(walk(DOC)):
+        assert target.startswith('#/'), target
+        node = DOC
+        for part in target[2:].split('/'):
+            assert part in node, f'unresolved $ref {target}'
+            node = node[part]
+    ids = [o['operationId'] for _, _, o in operations()]
+    assert len(ids) == len(set(ids))
+    for _, path, o in operations():
+        names = set(re.findall(r'{([^}]+)}', path))
+        assert names == {p['name'] for p in o.get('parameters', []) if p['in'] == 'path'}, path
+
+
+def expected_role(method: str, flask_rule: str) -> str:
+    key = roles.rule_key(method.upper(), flask_rule)
+    if key in roles.PUBLIC:
+        return 'public'
+    if method == 'get':
+        return 'viewer' if key in roles.VIEWER_READ else 'owner'
+    return 'viewer_send' if key in roles.VIEWER_SEND else 'owner'
+
+
+def test_documented_roles_match_the_policy(app):
+    rules = v1_rules(app)
+    wrong = [(m, p, o['x-mc-role'], expected_role(m, rules[(m, p)]))
+             for m, p, o in operations() if (m, p) in rules
+             and o['x-mc-role'] != expected_role(m, rules[(m, p)])]
+    assert wrong == []
+    for m, p, o in operations():
+        assert (o['x-mc-role'] == 'public') == (o.get('security') == []), (m, p)
+
+
+def test_snapshot_matches_the_document():
+    if UPDATE:
+        SNAPSHOT.write_text(json.dumps(DOC, indent=2, sort_keys=True, ensure_ascii=False) + '\n',
+                            encoding='utf-8', newline='\n')
+        return
+    assert SNAPSHOT.exists(), 'no snapshot; run with MC_UPDATE_SNAPSHOTS=1'
+    assert json.loads(SNAPSHOT.read_text(encoding='utf-8')) == DOC, \
+        'docs/v3/openapi-v1.json is stale; run with MC_UPDATE_SNAPSHOTS=1'
+
+
+def test_served_document_is_the_module(client):
+    resp = client.get('/api/v1/openapi.json')
+    assert resp.status_code == 200 and resp.get_json() == DOC
+
+
+# ---------------------------------------------------------------- schema checks
+
+def to_json_schema(node):
+    """OpenAPI 3.0 schema -> JSON Schema 2020-12, strict about unknown fields."""
+    if isinstance(node, list):
+        return [to_json_schema(v) for v in node]
+    if not isinstance(node, dict):
+        return node
+    node = {k: to_json_schema(v) for k, v in node.items()}
+    if '$ref' in node:
+        node['$ref'] = node['$ref'].replace('#/components/schemas/', '#/$defs/')
+    if 'properties' in node and 'additionalProperties' not in node:
+        node['additionalProperties'] = False
+    if node.pop('nullable', False):
+        if 'enum' in node:
+            node['enum'] = list(node['enum']) + [None]
+        if 'type' in node:
+            node['type'] = [node['type'], 'null']
+        else:
+            node = {'anyOf': [{'type': 'null'}, node]}
+    return node
+
+
+DEFS = to_json_schema(DOC['components']['schemas'])
+
+
+def response_schema(method: str, path: str, status: int) -> dict:
+    responses = DOC['paths'][path][method]['responses']
+    resp = responses.get(str(status))
+    assert resp is not None, f'{method.upper()} {path} does not document {status}'
+    if '$ref' in resp:
+        resp = DOC['components']['responses'][resp['$ref'].rsplit('/', 1)[1]]
+    schema = to_json_schema(resp['content']['application/json']['schema'])
+    return {**schema, '$defs': DEFS}
+
+
+def validate(method: str, path: str, status: int, body):
+    schema = response_schema(method, path, status)
+    jsonschema.Draft202012Validator.check_schema(schema)
+    errors = sorted(jsonschema.Draft202012Validator(schema).iter_errors(body), key=str)
+    assert not errors, '\n'.join(f'{list(e.absolute_path)}: {e.message}' for e in errors[:5])
+
+
+def test_the_converter():
+    s = to_json_schema({'type': 'object', 'properties': {
+        'a': {'type': 'string', 'nullable': True, 'enum': ['x']},
+        'b': {'nullable': True, 'allOf': [{'$ref': '#/components/schemas/Error'}]}}})
+    assert s['additionalProperties'] is False
+    assert s['properties']['a'] == {'type': ['string', 'null'], 'enum': ['x', None]}
+    assert s['properties']['b']['anyOf'][0] == {'type': 'null'}
+    assert s['properties']['b']['anyOf'][1]['allOf'][0]['$ref'] == '#/$defs/Error'
+
+
+def test_validation_is_strict():
+    good = {'error': {'code': 'x', 'message': 'y'}}
+    validate('get', '/api/v1/auth/devices', 401, good)
+    for bad in ({'error': {'code': 'x'}}, {'error': {'code': 'x', 'message': 'y', 'extra': 1}},
+                {'success': False, 'error': 'x'}):
+        with pytest.raises(AssertionError):
+            validate('get', '/api/v1/auth/devices', 401, bad)
+
+
+# ---------------------------------------------------------------- the case table
+
+@dataclass
+class Case:
+    """One request and the status it must answer with.
+
+    ``who``: anon | owner (browser session) | owner_token | viewer (token) |
+    auth_off (MC_AUTH=off, everyone is the owner). ``url`` defaults to the
+    path with its parameters from ``ctx.vars``; ``setup(ctx)`` runs first and
+    may fill ``ctx.vars``. ``radio`` builds the app on the connected fake radio.
+    ``check(ctx, body)`` returns truthy when the body is right beyond its schema.
+    """
+    method: str
+    path: str
+    status: int
+    who: str = 'owner'
+    json: Any = None
+    url: Optional[str] = None
+    setup: Optional[Callable] = None
+    check: Optional[Callable] = None
+    radio: bool = False
+    name: str = ''
+
+    @property
+    def id(self):
+        return f'{self.method} {self.path} {self.status} {self.who}{" " + self.name if self.name else ""}'
+
+
+@dataclass
+class Ctx:
+    app: Any
+    db: Any
+    client: Any = None
+    device: Any = None
+    vars: Dict[str, str] = field(default_factory=dict)
+
+    def pair(self, role='viewer', name='paired') -> int:
+        return self.app.auth.pair_with_password(PASSWORD, name, role=role)['device_id']
+
+
+# A value every path converter accepts: the guard rows only need a route match.
+PARAM_SAMPLES = {'device_id': '1'}
+DEFAULT_PARAM = '1'
+
+V1 = '/api/v1'
+
+
+def _pair_device(ctx):
+    ctx.vars['device_id'] = str(ctx.pair())
+
+
+def _issue_code(ctx):
+    ctx.app.auth.create_pairing_code('viewer', 'phone')
+
+
+def _issued_code(ctx):
+    ctx.vars['code'] = ctx.app.auth.create_pairing_code('viewer', 'phone')['code']
+
+
+CASES = [
+    # -- server -----------------------------------------------------------------
+    Case('GET', f'{V1}/server', 200, 'anon',
+         check=lambda ctx, b: (b['auth']['enabled'] and not b['auth']['setup_required']
+                               and b['instance'] == ctx.app.instance_keys.instance_id)),
+    Case('GET', f'{V1}/server', 200, 'auth_off', name='auth off',
+         check=lambda ctx, b: b['auth'] == {'enabled': False, 'setup_required': False,
+                                            'demo': False, 'methods': [],
+                                            'token_header': 'X-MC-Token'}),
+    Case('GET', f'{V1}/openapi.json', 200, 'anon'),
+    # -- auth -------------------------------------------------------------------
+    Case('POST', f'{V1}/auth/pair', 201, 'anon', setup=_issued_code,
+         json=lambda ctx: {'code': ctx.vars['code'], 'device_name': 'Pixel'}),
+    Case('POST', f'{V1}/auth/pair', 401, 'anon', json={'code': 'NOPE0-NOPE0'}),
+    Case('POST', f'{V1}/auth/token', 201, 'anon', json={'password': PASSWORD, 'role': 'viewer'}),
+    Case('POST', f'{V1}/auth/token', 400, 'anon', json={'password': PASSWORD, 'role': 'root'}),
+    Case('POST', f'{V1}/auth/token', 401, 'anon', json={'password': 'wrong'}),
+    Case('GET', f'{V1}/auth/me', 200, 'owner'),
+    Case('GET', f'{V1}/auth/me', 200, 'viewer', name='viewer'),
+    Case('GET', f'{V1}/auth/me', 200, 'auth_off', name='auth off'),
+    Case('GET', f'{V1}/auth/devices', 200, 'owner', setup=_pair_device),
+    Case('PATCH', f'{V1}/auth/devices/{{device_id}}', 200, 'owner', setup=_pair_device,
+         json={'name': 'renamed'}),
+    Case('PATCH', f'{V1}/auth/devices/{{device_id}}', 400, 'owner', setup=_pair_device,
+         json={'role': 'root'}),
+    Case('PATCH', f'{V1}/auth/devices/{{device_id}}', 404, 'owner', url=f'{V1}/auth/devices/999',
+         json={'name': 'x'}),
+    Case('DELETE', f'{V1}/auth/devices/{{device_id}}', 200, 'owner', setup=_pair_device),
+    Case('DELETE', f'{V1}/auth/devices/{{device_id}}', 404, 'owner',
+         url=f'{V1}/auth/devices/999'),
+    Case('POST', f'{V1}/auth/devices/revoke-all', 200, 'owner', setup=_pair_device),
+    Case('POST', f'{V1}/auth/pairing-codes', 201, 'owner', json={'role': 'viewer'}),
+    Case('POST', f'{V1}/auth/pairing-codes', 400, 'owner', json={'role': 'root'}),
+    Case('GET', f'{V1}/auth/pairing-codes/current', 200, 'owner', name='none'),
+    Case('GET', f'{V1}/auth/pairing-codes/current', 200, 'owner', setup=_issue_code,
+         name='pending', check=lambda ctx, b: b['pairing']['state'] == 'pending'),
+    Case('DELETE', f'{V1}/auth/pairing-codes/current', 200, 'owner', setup=_issue_code),
+    Case('PUT', f'{V1}/auth/password', 200, 'owner',
+         json={'current': PASSWORD, 'new': 'another password 2'}),
+    Case('PUT', f'{V1}/auth/password', 400, 'owner', json={'current': PASSWORD, 'new': 'short'}),
+    Case('PUT', f'{V1}/auth/password', 401, 'owner', name='wrong current',
+         json={'current': 'wrong', 'new': 'another password 2'}),
+    Case('GET', f'{V1}/auth/settings', 200, 'owner'),
+    Case('PUT', f'{V1}/auth/settings', 200, 'owner', json={'viewer_can_send': True}),
+    Case('PUT', f'{V1}/auth/settings', 400, 'owner', json={'viewer_can_send': 'yes'}),
+    Case('POST', f'{V1}/auth/sessions/logout-others', 200, 'owner'),
+    Case('GET', f'{V1}/auth/me', 200, 'owner_token', name='token'),
+]
+
+# (operationId, status): why no case drives it
+NOT_COVERED = {
+    ('pairWithCode', '429'): 'rate limit, tests/test_auth_web.py',
+    ('issueToken', '429'): 'rate limit, tests/test_auth_web.py',
+    ('changePassword', '429'): 'rate limit, tests/test_auth.py',
+}
+
+
+def guard_cases():
+    """The 401/403/409 rows every operation of a kind has, from the document."""
+    out = []
+    for method, path, o in operations():
+        responses = o['responses']
+        if '401' in responses and o['x-mc-role'] != 'public':
+            out.append(Case(method.upper(), path, 401, 'anon', name='guard'))
+        if '403' in responses and o['x-mc-role'] in ('owner', 'viewer_send'):
+            out.append(Case(method.upper(), path, 403, 'viewer', name='guard'))
+        if '409' in responses and path.startswith(f'{V1}/auth/') and path != f'{V1}/auth/me':
+            out.append(Case(method.upper(), path, 409, 'auth_off', name='auth off',
+                            json={} if method not in openapi.SAFE else None))
+    return out
+
+
+ALL_CASES = CASES + guard_cases()
+
+
+def _url(case: Case, ctx: Ctx) -> str:
+    if case.url:
+        return case.url.format(**ctx.vars)
+    return re.sub(r'{([^}]+)}',
+                  lambda m: ctx.vars.get(m.group(1), PARAM_SAMPLES.get(m.group(1), DEFAULT_PARAM)),
+                  case.path)
+
+
+def _client(app, who):
+    c = app.test_client()
+    if who == 'owner':
+        sid = app.auth.create_session('127.0.0.1', 'pytest')
+        c.set_cookie(app.auth_guard.cookie_name, sid)
+        c.environ_base['HTTP_X_CSRF_TOKEN'] = app.auth.csrf_token(sid)
+    elif who in ('owner_token', 'viewer'):
+        role = 'owner' if who == 'owner_token' else 'viewer'
+        token = app.auth.pair_with_password(PASSWORD, who, role=role)['token']
+        c.environ_base['HTTP_X_MC_TOKEN'] = token
+    return c
+
+
+def run_case(case: Case, request, make_app, db):
+    device = request.getfixturevalue('device') if case.radio else None
+    manager = device.dm if device else None
+    if case.who == 'auth_off':
+        app = make_app(manager=manager, auth='off')
+    else:
+        app = make_app(manager=manager, auth='on')
+        app.auth.reset_password(PASSWORD)
+    ctx = Ctx(app=app, db=db, device=device)
+    ctx.client = _client(app, case.who)
+    if case.setup:
+        case.setup(ctx)
+    body = case.json(ctx) if callable(case.json) else case.json
+    kwargs = {} if body is None else {'json': body}
+    resp = ctx.client.open(_url(case, ctx), method=case.method, **kwargs)
+    return ctx, resp
+
+
+@pytest.mark.parametrize('case', ALL_CASES, ids=lambda c: c.id)
+def test_case(case, request, make_app, db):
+    ctx, resp = run_case(case, request, make_app, db)
+    assert resp.status_code == case.status, resp.get_data(as_text=True)[:500]
+    assert resp.is_json, resp.content_type
+    body = resp.get_json()
+    validate(case.method.lower(), case.path, case.status, body)
+    if case.check:
+        assert case.check(ctx, body), 'check failed'
+
+
+def test_every_documented_status_has_a_case():
+    documented = {(o['operationId'], status) for _, _, o in operations()
+                  for status in o['responses'] if status != 'default'}
+    by_path = {(m.upper(), p): o['operationId'] for m, p, o in operations()}
+    covered = set()
+    for case in ALL_CASES:
+        key = (case.method, case.path)
+        assert key in by_path, f'case for an undocumented operation: {case.id}'
+        covered.add((by_path[key], str(case.status)))
+    missing = sorted(documented - covered - set(NOT_COVERED))
+    assert missing == [], f'documented statuses with no case: {missing}'
+    stale = sorted(set(NOT_COVERED) - documented)
+    assert stale == [], f'NOT_COVERED entries for undocumented statuses: {stale}'
+    assert not set(NOT_COVERED) & covered, 'a status is both covered and excused'

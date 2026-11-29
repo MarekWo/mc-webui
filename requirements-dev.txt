@@ -5,3 +5,5 @@
 pytest==9.2.0
 pytest-cov==7.0.0
 pip-audit==2.9.0
+# R16: validates /api/v1 answers against docs/v3/openapi-v1.json
+jsonschema==4.23.0

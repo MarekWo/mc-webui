@@ -1,0 +1,252 @@
+"""The /api/v1 contract as an OpenAPI 3.0.3 document (R16).
+
+A Python dict (the image has no YAML parser) served at
+``GET /api/v1/openapi.json`` and committed as docs/v3/openapi-v1.json.
+tests/test_api_v1_contract.py keeps it honest: every v1 route is documented
+and every documented route exists, every ``$ref`` resolves, the ``x-mc-role``
+of each operation matches app/auth/roles.py, and each documented
+(operation, status) has a case whose real response validates against it.
+
+Adding an endpoint: add its schemas to ``SCHEMAS`` and one ``op(...)`` call
+below. Non-public operations get 401 automatically, owner-only and write
+operations 403, and every operation a ``default`` error (an unexpected 500).
+Path templates are OpenAPI's (``{device_id}``), with the full /api/v1 prefix.
+"""
+
+import copy
+
+API_VERSION = '1.0.0'
+TOKEN_HEADER = 'X-MC-Token'
+
+ROLES = ('public', 'viewer', 'viewer_send', 'owner')
+SAFE = ('get', 'head', 'options')
+
+
+def ref(name: str) -> dict:
+    return {'$ref': f'#/components/schemas/{name}'}
+
+
+def nullable(schema: dict) -> dict:
+    """OpenAPI 3.0 ignores siblings of $ref, so a nullable ref is an allOf."""
+    if '$ref' in schema:
+        return {'nullable': True, 'allOf': [schema]}
+    return {**schema, 'nullable': True}
+
+
+def obj(props: dict, required=None, description: str = None) -> dict:
+    """An object; every property is required unless ``required`` says otherwise."""
+    schema = {'type': 'object', 'properties': props,
+              'required': sorted(props if required is None else required)}
+    if not schema['required']:
+        del schema['required']
+    if description:
+        schema['description'] = description
+    return schema
+
+
+S = {'type': 'string'}
+I = {'type': 'integer'}
+B = {'type': 'boolean'}
+NS = nullable(S)
+NI = nullable(I)
+ROLE = {'type': 'string', 'enum': ['owner', 'viewer']}
+
+
+def array(items: dict) -> dict:
+    return {'type': 'array', 'items': items}
+
+
+SCHEMAS = {
+    'Error': obj({'error': obj({
+        'code': {'type': 'string', 'description': 'Stable machine-readable code, snake_case'},
+        'message': {'type': 'string', 'description': 'Human-readable, may change'},
+        'required_role': {'type': 'string', 'enum': ['owner'],
+                          'description': 'On a 403 from the role check'},
+    }, required=['code', 'message'])}),
+    'ServerInfo': obj({
+        'name': S,
+        'version': {'type': 'string', 'description': 'Release (SemVer) of the server'},
+        'build': {'type': 'string', 'description': 'Build string the update checker compares'},
+        'api_version': {'type': 'integer', 'enum': [1]},
+        'instance': {'type': 'string', 'description': 'Public, stable id of this server'},
+        'features': {**array(S), 'description': 'What this server supports; '
+                     'clients test features, not versions, and ignore unknown ones'},
+        'auth': obj({
+            'enabled': B,
+            'setup_required': {'type': 'boolean', 'description': 'No owner password yet'},
+            'demo': B,
+            'methods': {**array({'type': 'string', 'enum': ['pairing_code', 'password']}),
+                        'description': 'How a native client obtains a token'},
+            'token_header': {'type': 'string', 'enum': [TOKEN_HEADER]},
+        }),
+    }),
+    'OpenApiDocument': {'type': 'object', 'additionalProperties': True,
+                        'required': ['openapi', 'info', 'paths']},
+    # -- auth (R13) --------------------------------------------------------------
+    'PairRequest': obj({'code': S, 'device_name': S}, required=['code']),
+    'TokenRequest': obj({'password': S, 'device_name': S, 'role': ROLE}, required=['password']),
+    'TokenIssued': obj({'token': {'type': 'string', 'description': f'Send as {TOKEN_HEADER}'},
+                        'device_id': I, 'role': ROLE, 'name': S}),
+    'Me': obj({
+        'role': ROLE,
+        'kind': {'type': 'string', 'enum': ['session', 'token', 'anonymous', 'auth_off']},
+        'device_id': NI, 'name': NS,
+        'auth': {'type': 'string', 'enum': ['on', 'off']},
+        'viewer_can_send': B,
+    }),
+    'Device': obj({
+        'id': I, 'name': S, 'role': ROLE,
+        'paired_via': {'type': 'string', 'enum': ['code', 'password']},
+        'created_at': {'type': 'integer', 'description': 'Unix seconds'},
+        'last_seen_at': NI, 'last_seen_ip': NS, 'user_agent': NS,
+    }),
+    'DeviceList': obj({'devices': array(ref('Device'))}),
+    'DeviceUpdate': obj({'name': S, 'role': ROLE}, required=[]),
+    'DeviceEnvelope': obj({'device': ref('Device')}),
+    'Revoked': obj({'revoked': I}),
+    'PairingCodeRequest': obj({'role': ROLE, 'device_name': S}, required=[]),
+    'PairingCodeIssued': obj({
+        'code': {'type': 'string', 'description': 'One-time, shown once'},
+        'role': ROLE, 'device_name': NS,
+        'expires_at': {'type': 'integer', 'description': 'Unix seconds'},
+        'server_url': S,
+        'qr_payload': {'type': 'string', 'description': 'mcwebui://pair?v=1&url=...&code=...'},
+        'qr_png': {'type': 'string', 'description': 'data: URL of the QR image'},
+    }),
+    'PairingState': obj({
+        'state': {'type': 'string', 'enum': ['pending', 'used', 'expired']},
+        'role': ROLE, 'device_name': NS, 'expires_at': I, 'device_id': NI,
+    }),
+    'PairingStatus': obj({'pairing': nullable(ref('PairingState'))}),
+    'Cancelled': obj({'cancelled': I}),
+    'PasswordChange': obj({'current': S, 'new': S}),
+    'PasswordChanged': obj({'changed': {'type': 'boolean', 'enum': [True]}, 'sessions_ended': I}),
+    'AuthSettings': obj({'viewer_can_send': B, 'password_managed_by_env': B, 'demo': B}),
+    'AuthSettingsUpdate': obj({'viewer_can_send': B}, required=[]),
+    'Ended': obj({'ended': I}),
+}
+
+ERROR_RESPONSE = {'$ref': '#/components/responses/Error'}
+
+PATHS: dict = {}
+
+
+def op(method: str, path: str, operation_id: str, summary: str, *, tag: str, role: str,
+       ok, errors=(), params=None, body: str = None, query=None, description: str = None):
+    """Document one operation. ``ok`` is (status, schema name) or a list of them."""
+    assert role in ROLES, role
+    method = method.lower()
+    responses = {}
+    for status, schema in ([ok] if isinstance(ok, tuple) else ok):
+        responses[str(status)] = {'description': 'OK' if status < 300 else 'Accepted',
+                                  'content': {'application/json': {'schema': ref(schema)}}}
+    statuses = set(errors)
+    if role != 'public':
+        statuses.add(401)
+    if role in ('owner', 'viewer_send') or (role != 'public' and method not in SAFE):
+        statuses.add(403)
+    for status in sorted(statuses):
+        responses[str(status)] = ERROR_RESPONSE
+    responses['default'] = ERROR_RESPONSE
+    operation = {'operationId': operation_id, 'summary': summary, 'tags': [tag],
+                 'x-mc-role': role, 'responses': responses}
+    if description:
+        operation['description'] = description
+    if role == 'public':
+        operation['security'] = []
+    parameters = []
+    for name, schema in (params or {}).items():
+        parameters.append({'name': name, 'in': 'path', 'required': True, 'schema': schema})
+    for name, (schema, text) in (query or {}).items():
+        parameters.append({'name': name, 'in': 'query', 'required': False, 'schema': schema,
+                           'description': text})
+    if parameters:
+        operation['parameters'] = parameters
+    if body:
+        operation['requestBody'] = {'required': True,
+                                    'content': {'application/json': {'schema': ref(body)}}}
+    PATHS.setdefault(path, {})[method] = operation
+    return operation
+
+
+V1 = '/api/v1'
+AUTH_OFF = 409     # every /auth route but /auth/me while MC_AUTH=off ('auth_disabled')
+
+# -- server -----------------------------------------------------------------------
+op('GET', f'{V1}/server', 'getServer', 'What this server is and supports', tag='server',
+   role='public', ok=(200, 'ServerInfo'),
+   description='The first call of a client: features and auth setup, no credentials needed.')
+op('GET', f'{V1}/openapi.json', 'getOpenApi', 'This document', tag='server', role='public',
+   ok=(200, 'OpenApiDocument'))
+
+# -- auth (R13) ---------------------------------------------------------------------
+op('POST', f'{V1}/auth/pair', 'pairWithCode', 'Exchange a one-time pairing code for a token',
+   tag='auth', role='public', ok=(201, 'TokenIssued'), errors=(401, AUTH_OFF, 429),
+   body='PairRequest')
+op('POST', f'{V1}/auth/token', 'issueToken', 'Exchange the owner password for a token',
+   tag='auth', role='public', ok=(201, 'TokenIssued'), errors=(400, 401, AUTH_OFF, 429),
+   body='TokenRequest')
+op('GET', f'{V1}/auth/me', 'getMe', 'Who the caller is', tag='auth', role='viewer',
+   ok=(200, 'Me'))
+op('GET', f'{V1}/auth/devices', 'listDevices', 'Paired app tokens', tag='auth', role='owner',
+   ok=(200, 'DeviceList'), errors=(AUTH_OFF,))
+DEVICE_ID = {'device_id': {'type': 'integer'}}
+op('PATCH', f'{V1}/auth/devices/{{device_id}}', 'updateDevice', 'Rename a device or change its role',
+   tag='auth', role='owner', ok=(200, 'DeviceEnvelope'), errors=(400, 404, AUTH_OFF),
+   params=DEVICE_ID, body='DeviceUpdate')
+op('DELETE', f'{V1}/auth/devices/{{device_id}}', 'revokeDevice', 'Revoke one device token',
+   tag='auth', role='owner', ok=(200, 'Revoked'), errors=(404, AUTH_OFF), params=DEVICE_ID)
+op('POST', f'{V1}/auth/devices/revoke-all', 'revokeAllDevices', 'Revoke every device token',
+   tag='auth', role='owner', ok=(200, 'Revoked'), errors=(AUTH_OFF,))
+op('POST', f'{V1}/auth/pairing-codes', 'createPairingCode', 'Issue a pairing code and its QR',
+   tag='auth', role='owner', ok=(201, 'PairingCodeIssued'), errors=(400, AUTH_OFF),
+   body='PairingCodeRequest')
+op('GET', f'{V1}/auth/pairing-codes/current', 'getPairingStatus', 'State of the latest code',
+   tag='auth', role='owner', ok=(200, 'PairingStatus'), errors=(AUTH_OFF,))
+op('DELETE', f'{V1}/auth/pairing-codes/current', 'cancelPairing', 'Cancel open codes',
+   tag='auth', role='owner', ok=(200, 'Cancelled'), errors=(AUTH_OFF,))
+op('PUT', f'{V1}/auth/password', 'changePassword', 'Change the owner password',
+   tag='auth', role='owner', ok=(200, 'PasswordChanged'), errors=(400, 401, AUTH_OFF, 429),
+   body='PasswordChange')
+op('GET', f'{V1}/auth/settings', 'getAuthSettings', 'Auth settings', tag='auth', role='owner',
+   ok=(200, 'AuthSettings'), errors=(AUTH_OFF,))
+op('PUT', f'{V1}/auth/settings', 'putAuthSettings', 'Change auth settings', tag='auth',
+   role='owner', ok=(200, 'AuthSettings'), errors=(400, AUTH_OFF), body='AuthSettingsUpdate')
+op('POST', f'{V1}/auth/sessions/logout-others', 'logoutOtherSessions',
+   'End every other browser session', tag='auth', role='owner', ok=(200, 'Ended'),
+   errors=(AUTH_OFF,))
+
+
+def build() -> dict:
+    """The document (a fresh copy: callers may not change the module's tables)."""
+    return copy.deepcopy({
+        'openapi': '3.0.3',
+        'info': {
+            'title': 'mc-webui API',
+            'version': API_VERSION,
+            'description': (
+                'The versioned API of mc-webui for native clients (docs/v3/adr-003). '
+                'Errors are {"error": {"code", "message"}}; clients branch on the code '
+                'and the status, ignore unknown fields, event types and features.'),
+        },
+        'tags': [{'name': t} for t in sorted({o['tags'][0] for ops in PATHS.values()
+                                              for o in ops.values()})],
+        'paths': {path: PATHS[path] for path in sorted(PATHS)},
+        'security': [{'deviceToken': []}, {'browserSession': []}],
+        'components': {
+            'securitySchemes': {
+                'deviceToken': {'type': 'apiKey', 'in': 'header', 'name': TOKEN_HEADER,
+                                'description': 'A device token from /auth/pair or /auth/token'},
+                'browserSession': {
+                    'type': 'apiKey', 'in': 'cookie', 'name': 'mc_session_<instance>',
+                    'description': 'The owner\'s browser session (the cookie name ends with '
+                                   'the first 8 characters of the instance id); unsafe '
+                                   'methods also need the X-CSRF-Token header'},
+            },
+            'responses': {
+                'Error': {'description': 'An error',
+                          'content': {'application/json': {'schema': ref('Error')}}},
+            },
+            'schemas': {name: SCHEMAS[name] for name in sorted(SCHEMAS)},
+        },
+    })

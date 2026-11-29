@@ -1,0 +1,1208 @@
+{
+  "components": {
+    "responses": {
+      "Error": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        },
+        "description": "An error"
+      }
+    },
+    "schemas": {
+      "AuthSettings": {
+        "properties": {
+          "demo": {
+            "type": "boolean"
+          },
+          "password_managed_by_env": {
+            "type": "boolean"
+          },
+          "viewer_can_send": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "demo",
+          "password_managed_by_env",
+          "viewer_can_send"
+        ],
+        "type": "object"
+      },
+      "AuthSettingsUpdate": {
+        "properties": {
+          "viewer_can_send": {
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "Cancelled": {
+        "properties": {
+          "cancelled": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "cancelled"
+        ],
+        "type": "object"
+      },
+      "Device": {
+        "properties": {
+          "created_at": {
+            "description": "Unix seconds",
+            "type": "integer"
+          },
+          "id": {
+            "type": "integer"
+          },
+          "last_seen_at": {
+            "nullable": true,
+            "type": "integer"
+          },
+          "last_seen_ip": {
+            "nullable": true,
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "paired_via": {
+            "enum": [
+              "code",
+              "password"
+            ],
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "owner",
+              "viewer"
+            ],
+            "type": "string"
+          },
+          "user_agent": {
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "created_at",
+          "id",
+          "last_seen_at",
+          "last_seen_ip",
+          "name",
+          "paired_via",
+          "role",
+          "user_agent"
+        ],
+        "type": "object"
+      },
+      "DeviceEnvelope": {
+        "properties": {
+          "device": {
+            "$ref": "#/components/schemas/Device"
+          }
+        },
+        "required": [
+          "device"
+        ],
+        "type": "object"
+      },
+      "DeviceList": {
+        "properties": {
+          "devices": {
+            "items": {
+              "$ref": "#/components/schemas/Device"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "devices"
+        ],
+        "type": "object"
+      },
+      "DeviceUpdate": {
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "owner",
+              "viewer"
+            ],
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "Ended": {
+        "properties": {
+          "ended": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ended"
+        ],
+        "type": "object"
+      },
+      "Error": {
+        "properties": {
+          "error": {
+            "properties": {
+              "code": {
+                "description": "Stable machine-readable code, snake_case",
+                "type": "string"
+              },
+              "message": {
+                "description": "Human-readable, may change",
+                "type": "string"
+              },
+              "required_role": {
+                "description": "On a 403 from the role check",
+                "enum": [
+                  "owner"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "type": "object"
+      },
+      "Me": {
+        "properties": {
+          "auth": {
+            "enum": [
+              "on",
+              "off"
+            ],
+            "type": "string"
+          },
+          "device_id": {
+            "nullable": true,
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "session",
+              "token",
+              "anonymous",
+              "auth_off"
+            ],
+            "type": "string"
+          },
+          "name": {
+            "nullable": true,
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "owner",
+              "viewer"
+            ],
+            "type": "string"
+          },
+          "viewer_can_send": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "auth",
+          "device_id",
+          "kind",
+          "name",
+          "role",
+          "viewer_can_send"
+        ],
+        "type": "object"
+      },
+      "OpenApiDocument": {
+        "additionalProperties": true,
+        "required": [
+          "openapi",
+          "info",
+          "paths"
+        ],
+        "type": "object"
+      },
+      "PairRequest": {
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "device_name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "type": "object"
+      },
+      "PairingCodeIssued": {
+        "properties": {
+          "code": {
+            "description": "One-time, shown once",
+            "type": "string"
+          },
+          "device_name": {
+            "nullable": true,
+            "type": "string"
+          },
+          "expires_at": {
+            "description": "Unix seconds",
+            "type": "integer"
+          },
+          "qr_payload": {
+            "description": "mcwebui://pair?v=1&url=...&code=...",
+            "type": "string"
+          },
+          "qr_png": {
+            "description": "data: URL of the QR image",
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "owner",
+              "viewer"
+            ],
+            "type": "string"
+          },
+          "server_url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "device_name",
+          "expires_at",
+          "qr_payload",
+          "qr_png",
+          "role",
+          "server_url"
+        ],
+        "type": "object"
+      },
+      "PairingCodeRequest": {
+        "properties": {
+          "device_name": {
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "owner",
+              "viewer"
+            ],
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "PairingState": {
+        "properties": {
+          "device_id": {
+            "nullable": true,
+            "type": "integer"
+          },
+          "device_name": {
+            "nullable": true,
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "integer"
+          },
+          "role": {
+            "enum": [
+              "owner",
+              "viewer"
+            ],
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "pending",
+              "used",
+              "expired"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "device_id",
+          "device_name",
+          "expires_at",
+          "role",
+          "state"
+        ],
+        "type": "object"
+      },
+      "PairingStatus": {
+        "properties": {
+          "pairing": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PairingState"
+              }
+            ],
+            "nullable": true
+          }
+        },
+        "required": [
+          "pairing"
+        ],
+        "type": "object"
+      },
+      "PasswordChange": {
+        "properties": {
+          "current": {
+            "type": "string"
+          },
+          "new": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "current",
+          "new"
+        ],
+        "type": "object"
+      },
+      "PasswordChanged": {
+        "properties": {
+          "changed": {
+            "enum": [
+              true
+            ],
+            "type": "boolean"
+          },
+          "sessions_ended": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "changed",
+          "sessions_ended"
+        ],
+        "type": "object"
+      },
+      "Revoked": {
+        "properties": {
+          "revoked": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revoked"
+        ],
+        "type": "object"
+      },
+      "ServerInfo": {
+        "properties": {
+          "api_version": {
+            "enum": [
+              1
+            ],
+            "type": "integer"
+          },
+          "auth": {
+            "properties": {
+              "demo": {
+                "type": "boolean"
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "methods": {
+                "description": "How a native client obtains a token",
+                "items": {
+                  "enum": [
+                    "pairing_code",
+                    "password"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "setup_required": {
+                "description": "No owner password yet",
+                "type": "boolean"
+              },
+              "token_header": {
+                "enum": [
+                  "X-MC-Token"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "demo",
+              "enabled",
+              "methods",
+              "setup_required",
+              "token_header"
+            ],
+            "type": "object"
+          },
+          "build": {
+            "description": "Build string the update checker compares",
+            "type": "string"
+          },
+          "features": {
+            "description": "What this server supports; clients test features, not versions, and ignore unknown ones",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "instance": {
+            "description": "Public, stable id of this server",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "version": {
+            "description": "Release (SemVer) of the server",
+            "type": "string"
+          }
+        },
+        "required": [
+          "api_version",
+          "auth",
+          "build",
+          "features",
+          "instance",
+          "name",
+          "version"
+        ],
+        "type": "object"
+      },
+      "TokenIssued": {
+        "properties": {
+          "device_id": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "owner",
+              "viewer"
+            ],
+            "type": "string"
+          },
+          "token": {
+            "description": "Send as X-MC-Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "device_id",
+          "name",
+          "role",
+          "token"
+        ],
+        "type": "object"
+      },
+      "TokenRequest": {
+        "properties": {
+          "device_name": {
+            "type": "string"
+          },
+          "password": {
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "owner",
+              "viewer"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "password"
+        ],
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "browserSession": {
+        "description": "The owner's browser session (the cookie name ends with the first 8 characters of the instance id); unsafe methods also need the X-CSRF-Token header",
+        "in": "cookie",
+        "name": "mc_session_<instance>",
+        "type": "apiKey"
+      },
+      "deviceToken": {
+        "description": "A device token from /auth/pair or /auth/token",
+        "in": "header",
+        "name": "X-MC-Token",
+        "type": "apiKey"
+      }
+    }
+  },
+  "info": {
+    "description": "The versioned API of mc-webui for native clients (docs/v3/adr-003). Errors are {\"error\": {\"code\", \"message\"}}; clients branch on the code and the status, ignore unknown fields, event types and features.",
+    "title": "mc-webui API",
+    "version": "1.0.0"
+  },
+  "openapi": "3.0.3",
+  "paths": {
+    "/api/v1/auth/devices": {
+      "get": {
+        "operationId": "listDevices",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Paired app tokens",
+        "tags": [
+          "auth"
+        ],
+        "x-mc-role": "owner"
+      }
+    },
+    "/api/v1/auth/devices/revoke-all": {
+      "post": {
+        "operationId": "revokeAllDevices",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Revoked"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Revoke every device token",
+        "tags": [
+          "auth"
+        ],
+        "x-mc-role": "owner"
+      }
+    },
+    "/api/v1/auth/devices/{device_id}": {
+      "delete": {
+        "operationId": "revokeDevice",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "device_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Revoked"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Revoke one device token",
+        "tags": [
+          "auth"
+        ],
+        "x-mc-role": "owner"
+      },
+      "patch": {
+        "operationId": "updateDevice",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "device_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeviceUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceEnvelope"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Rename a device or change its role",
+        "tags": [
+          "auth"
+        ],
+        "x-mc-role": "owner"
+      }
+    },
+    "/api/v1/auth/me": {
+      "get": {
+        "operationId": "getMe",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Me"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Who the caller is",
+        "tags": [
+          "auth"
+        ],
+        "x-mc-role": "viewer"
+      }
+    },
+    "/api/v1/auth/pair": {
+      "post": {
+        "operationId": "pairWithCode",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PairRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenIssued"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "summary": "Exchange a one-time pairing code for a token",
+        "tags": [
+          "auth"
+        ],
+        "x-mc-role": "public"
+      }
+    },
+    "/api/v1/auth/pairing-codes": {
+      "post": {
+        "operationId": "createPairingCode",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PairingCodeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PairingCodeIssued"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Issue a pairing code and its QR",
+        "tags": [
+          "auth"
+        ],
+        "x-mc-role": "owner"
+      }
+    },
+    "/api/v1/auth/pairing-codes/current": {
+      "delete": {
+        "operationId": "cancelPairing",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Cancelled"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Cancel open codes",
+        "tags": [
+          "auth"
+        ],
+        "x-mc-role": "owner"
+      },
+      "get": {
+        "operationId": "getPairingStatus",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PairingStatus"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "State of the latest code",
+        "tags": [
+          "auth"
+        ],
+        "x-mc-role": "owner"
+      }
+    },
+    "/api/v1/auth/password": {
+      "put": {
+        "operationId": "changePassword",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasswordChanged"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Change the owner password",
+        "tags": [
+          "auth"
+        ],
+        "x-mc-role": "owner"
+      }
+    },
+    "/api/v1/auth/sessions/logout-others": {
+      "post": {
+        "operationId": "logoutOtherSessions",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ended"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "End every other browser session",
+        "tags": [
+          "auth"
+        ],
+        "x-mc-role": "owner"
+      }
+    },
+    "/api/v1/auth/settings": {
+      "get": {
+        "operationId": "getAuthSettings",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthSettings"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Auth settings",
+        "tags": [
+          "auth"
+        ],
+        "x-mc-role": "owner"
+      },
+      "put": {
+        "operationId": "putAuthSettings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AuthSettingsUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthSettings"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Change auth settings",
+        "tags": [
+          "auth"
+        ],
+        "x-mc-role": "owner"
+      }
+    },
+    "/api/v1/auth/token": {
+      "post": {
+        "operationId": "issueToken",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TokenRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenIssued"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "summary": "Exchange the owner password for a token",
+        "tags": [
+          "auth"
+        ],
+        "x-mc-role": "public"
+      }
+    },
+    "/api/v1/openapi.json": {
+      "get": {
+        "operationId": "getOpenApi",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenApiDocument"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "summary": "This document",
+        "tags": [
+          "server"
+        ],
+        "x-mc-role": "public"
+      }
+    },
+    "/api/v1/server": {
+      "get": {
+        "description": "The first call of a client: features and auth setup, no credentials needed.",
+        "operationId": "getServer",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerInfo"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "summary": "What this server is and supports",
+        "tags": [
+          "server"
+        ],
+        "x-mc-role": "public"
+      }
+    }
+  },
+  "security": [
+    {
+      "deviceToken": []
+    },
+    {
+      "browserSession": []
+    }
+  ],
+  "tags": [
+    {
+      "name": "auth"
+    },
+    {
+      "name": "server"
+    }
+  ]
+}
