@@ -37,6 +37,8 @@ from app.services.clock import ClockService
 from app.services.device import DeviceService
 from app.services.regions import RegionsService
 from app.services.telemetry import TelemetryService
+from app.services.probes import ProbeService
+from app.services.probes import ProbeService
 from app.services.operations import OperationRegistry
 from app.services.repeaters import (
     BUSY_ERROR, RegionMoveRefused, RepeaterBusy, RepeaterRefused, RepeaterService,
@@ -109,6 +111,10 @@ class DeviceManager:
             self, lambda: self.db, run_db=lambda fn, *a, **k: self._db(fn, *a, **k))
         self.operations = OperationRegistry(publish=self._publish)
         self.repeaters = RepeaterService(self, find_contact=lambda key: self.find_contact(key))
+        self.probes = ProbeService(self, find_contact=lambda key: self.find_contact(key)[0],
+                                   hash_size=lambda: self.path_hash_size)
+        self.probes = ProbeService(self, find_contact=lambda key: self.find_contact(key)[0],
+                                   hash_size=lambda: self.path_hash_size)
 
 
     # -- state owned by the gateway, under the old names ---------------------
@@ -756,6 +762,10 @@ class DeviceManager:
         Blocks until the coroutine completes and returns the result.
         """
         return self._gateway.execute(coro, timeout)
+
+    def submit(self, coro):
+        """Schedule ``coro`` on the radio loop; returns a cancellable future (R15)."""
+        return self._gateway.submit(coro)
 
     def stop(self) -> bool:
         """Disconnect from device and stop the background thread (bounded, R3)."""
@@ -1662,35 +1672,27 @@ class DeviceManager:
             return {wrap: data}
         return data
 
+    def _op(self, kind: str, target, fn, ok, cancellable: bool = False) -> Dict:
+        """One operation (R15) behind a 2.x dict-returning facade method."""
+        try:
+            result = self.operations.run(kind, target, fn, cancellable=cancellable)
+        except Exception as e:
+            return failure(e)
+        return ok(result)
+
     def send_trace(self, path: str) -> Dict:
-        """Send a trace packet and wait for trace data response."""
+        """Send a trace packet and wait for its trace data (ProbeService, R15)."""
         if not self.is_connected:
             return {'success': False, 'error': 'Device not connected'}
+        return self._op('path.trace', path, lambda op: self.probes.trace(path, op),
+                        lambda data: {'success': True, 'data': data}, cancellable=True)
 
-        try:
-            async def _trace():
-                from meshcore.events import EventType
-                res = await self.mc.commands.send_trace(path=path)
-                if res is None or res.type == EventType.ERROR:
-                    return None
-                tag = int.from_bytes(res.payload['expected_ack'], byteorder="little")
-                timeout = res.payload["suggested_timeout"] / 1000 * 1.2
-                ev = await self.mc.wait_for_event(
-                    EventType.TRACE_DATA,
-                    attribute_filters={"tag": tag},
-                    timeout=timeout
-                )
-                if ev is None or ev.type == EventType.ERROR:
-                    return None
-                return ev.payload
-
-            result = self.execute(_trace(), timeout=120)
-            if result is not None:
-                return {'success': True, 'data': result}
-            return {'success': False, 'error': f'Timeout waiting trace for path {path}'}
-        except Exception as e:
-            logger.error(f"Trace failed: {e}")
-            return {'success': False, 'error': str(e)}
+    def ping(self, name_or_key: str) -> Dict:
+        """Zero-hop ping: a one-hop trace to a direct neighbour (R15)."""
+        if not self.is_connected:
+            return {'success': False, 'error': 'Device not connected'}
+        return self._op('node.ping', name_or_key, lambda op: self.probes.ping(name_or_key, op),
+                        lambda data: {'success': True, 'data': data}, cancellable=True)
 
     def find_contact(self, name_or_key: str):
         """Resolve a device contact by name, full public key or unique key prefix.
@@ -1922,36 +1924,10 @@ class DeviceManager:
         return self.device.set_param(param, value)
 
     def node_discover(self, type_filter: str = None) -> Dict:
-        """Discover nodes on the mesh."""
+        """Discover nodes on the mesh (ProbeService, R15: the type filter is a
+        bitmask, as the firmware reads it, and only replies to our tag count)."""
         if not self.is_connected:
             return {'success': False, 'error': 'Device not connected'}
-        try:
-            from meshcore.events import EventType
-            types = 0xFF  # all types
-            if type_filter:
-                type_map = {'com': 1, 'rep': 2, 'room': 3, 'sensor': 4, 'sens': 4}
-                t = type_map.get(type_filter.lower())
-                if t:
-                    types = t
-            res = self.execute(
-                self.mc.commands.send_node_discover_req(types),
-                timeout=10
-            )
-            # Collect responses with timeout
-            results = []
-            try:
-                while True:
-                    ev = self.execute(
-                        self.mc.wait_for_event(EventType.DISCOVER_RESPONSE, timeout=5),
-                        timeout=10
-                    )
-                    if ev and hasattr(ev, 'payload'):
-                        results.append(ev.payload)
-                    else:
-                        break
-            except Exception:
-                pass  # timeout = no more responses
-            return {'success': True, 'data': results}
-        except Exception as e:
-            logger.error(f"node_discover failed: {e}")
-            return {'success': False, 'error': str(e)}
+        return self._op('mesh.discover', type_filter,
+                        lambda op: self.probes.discover_nodes(type_filter, op),
+                        lambda data: {'success': True, 'data': data}, cancellable=True)

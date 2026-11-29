@@ -334,6 +334,9 @@ class FakeMeshCore:
     def subscribe(self, event_type, callback, attribute_filters=None):
         return self.dispatcher.subscribe(event_type, callback, attribute_filters)
 
+    def wait_for_event(self, event_type, attribute_filters=None, timeout=None):
+        return self.dispatcher.wait_for_event(event_type, attribute_filters, timeout)
+
     def get_contact_by_key_prefix(self, prefix: str):
         prefix = (prefix or '').lower()
         for key, value in self.contacts.items():

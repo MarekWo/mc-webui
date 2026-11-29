@@ -1011,6 +1011,21 @@ def _execute_console_command(args: list) -> str:
             lines.append(f"  {k}: {v}")
         return "\n".join(lines)
 
+    elif cmd == 'ping' and len(args) >= 2:
+        target = ' '.join(args[1:])
+        result = device_manager.ping(target)
+        if result.get('success'):
+            d = result['data']
+            there = '?' if d.get('snr_there') is None else f"{d['snr_there']:.2f}"
+            back = '?' if d.get('snr_back') is None else f"{d['snr_back']:.2f}"
+            return (f"Ping {d.get('name') or d['target'][:12]} [{d['hash']}]: "
+                    f"SNR there {there} dB, back {back} dB, {d['rtt_ms']} ms")
+        return f"Error: {result.get('error')}"
+
+    elif cmd == 'ping':
+        return ("Usage: ping <name|key>\n"
+                "  One-hop trace to a direct neighbour (repeaters, rooms, sensors)")
+
     elif cmd == 'trace' and len(args) >= 2:
         path = args[1]
         result = device_manager.send_trace(path)
@@ -1743,7 +1758,8 @@ def _execute_console_command(args: list) -> str:
             "  ver                  — Firmware version\n"
             "  scope <scope>        — Set flood scope\n"
             "  self_telemetry       — Own telemetry data\n"
-            "  node_discover [type] — Discover mesh nodes\n\n"
+            "  node_discover [type] — Discover mesh nodes (com, rep, room, sensor)\n"
+            "  ping <name>          — One-hop ping of a direct neighbour\n\n"
             " Channels\n"
             "  get_channel <n>            — Channel info\n"
             "  set_channel <n> <nm> [key] — Set channel\n"

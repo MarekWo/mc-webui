@@ -95,6 +95,19 @@ class RadioGateway:
         future = asyncio.run_coroutine_threadsafe(coro, self.loop)
         return future.result(timeout=timeout)
 
+    def submit(self, coro) -> 'concurrent.futures.Future':
+        """Schedule ``coro`` on the loop and return its future at once (R15).
+        The caller may wait with a timeout and cancel(): cancelling the
+        future cancels the task on the loop."""
+        from app.radio.commands import NotConnected, WrongThread
+        if self.stopping or not self.loop or not self.loop.is_running():
+            coro.close()
+            raise NotConnected("DeviceManager event loop not running")
+        if threading.current_thread() is self.thread:
+            coro.close()
+            raise WrongThread("submit() called on the radio loop thread")
+        return asyncio.run_coroutine_threadsafe(coro, self.loop)
+
     def stop(self, timeout: float = 6.0, extra_tasks=()) -> bool:
         """Shut the radio down within ``timeout`` seconds. Idempotent.
 

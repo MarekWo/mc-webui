@@ -1,7 +1,11 @@
 """Shared plumbing for services that talk to the radio (stage 3, R7)."""
+import concurrent.futures
 import logging
+import threading
+import time
 
-from app.radio.commands import NotConnected
+from app.radio.commands import NotConnected, RadioError, RadioTimeout
+from app.services.operations import OperationCancelled
 
 logger = logging.getLogger(__name__)
 
@@ -38,3 +42,54 @@ class RadioService:
         except Exception as e:
             self._log.error(f"{label} failed: {e}")
             raise
+
+    def _call(self, label: str, command, timeout: float, op=None):
+        """Like _run, for a coroutine that only waits on the mesh (trace,
+        discovery, telemetry...), never for a send with side effects: the
+        wait can be cancelled through ``op`` and a timeout cancels the task
+        on the loop instead of leaving it running (R15)."""
+        submit = getattr(self._radio, 'submit', None)
+        if submit is None:
+            return self._run(label, command, timeout)
+        if op is not None:
+            op.check_cancelled()
+        future = submit(command())
+        if op is not None:
+            op.on_cancel(future.cancel)
+        try:
+            return future.result(timeout=timeout)
+        except concurrent.futures.CancelledError:
+            raise OperationCancelled(f'{label} cancelled') from None
+        except concurrent.futures.TimeoutError:
+            future.cancel()
+            self._log.error(f"{label} failed: no answer within {timeout:g}s")
+            raise RadioTimeout(f'{label}: no answer within {timeout:g}s', timeout=timeout) from None
+        except Exception as e:
+            self._log.error(f"{label} failed: {e}")
+            raise
+
+
+class RadioBusy(RadioError):
+    """The radio's one pending-request slot is held by another request."""
+
+
+class RequestSlot:
+    """The companion keeps ONE pending request (clearPendingReqs() on login,
+    status, path discovery, telemetry and binary requests), so every request
+    that waits for a reply from another node shares this lock (R15)."""
+
+    def __init__(self, lock=None):
+        self.lock = lock or threading.Lock()
+
+    def acquire(self, wait: float, op=None, what: str = 'request') -> None:
+        deadline = time.monotonic() + wait
+        while True:
+            if op is not None:
+                op.check_cancelled()
+            if self.lock.acquire(timeout=min(1.0, max(0.0, deadline - time.monotonic()))):
+                return
+            if time.monotonic() >= deadline:
+                raise RadioBusy(f'Radio busy with another {what}; try again')
+
+    def release(self) -> None:
+        self.lock.release()
