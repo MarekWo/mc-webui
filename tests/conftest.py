@@ -112,6 +112,8 @@ def config_dir(tmp_path, monkeypatch):
 
 def _reset_route_state():
     from app.routes import api
+    from app.web.connections import limiter
+    limiter._open.clear()
     api.invalidate_channels_cache()
     api.invalidate_contacts_cache()
     api._vacuum_state.update(

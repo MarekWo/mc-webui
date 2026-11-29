@@ -36,6 +36,15 @@ upgrade needs manual steps.
    encrypting the saved passwords it compacts the file once (VACUUM) so no old plaintext
    page remains (68 s for a 120 MB database on a Synology bind mount).
 
+## Release gate: not yet checked live
+
+- **Android wrapper** (`it.wojtaszek.mc.wrapper`, WebView + background connection for
+  notifications) against a server with auth on: login works in the WebView, the session
+  cookie survives app restarts, background notifications still arrive.
+- The updater v3 on a real host (source and Docker Hub installs, `install.sh` re-run,
+  a 2.x updater refused with the reinstall hint).
+- The arm/v7 image build (argon2-cffi compiles there), and the NPM HTTPS profile.
+
 ## New
 
 - Built-in login: owner password, 30-day browser sessions, **Menu → Devices** (paired
@@ -45,6 +54,12 @@ upgrade needs manual steps.
 - `python -m app.auth reset-password | status | logout-browsers | revoke-tokens`.
 
 ## Changed
+
+- The container runs **gunicorn** (gthread, one worker, 128 threads) instead of the
+  Werkzeug development server (ADR-006). `docker stop` still takes about a second; the
+  log no longer has Werkzeug's per-request lines. More than 112 open WebSockets are
+  refused (`busy`) so plain HTTP always keeps threads. `python -m app.main` remains for
+  development.
 
 - Saved repeater and MQTT passwords and the upload token are encrypted at rest (R14);
   the first 3.0 start encrypts the existing ones (log: "Encrypted N stored password(s)").

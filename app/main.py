@@ -656,6 +656,10 @@ def _socket_auth(namespace: str, auth) -> None:
     if guard is None:
         return
     ok, reason = guard.socket_connect(namespace, auth, flask_request.sid)
+    if ok:
+        from app.web.connections import limiter
+        if not limiter.acquire(('sio', flask_request.sid, namespace)):
+            ok, reason = False, 'busy'
     if not ok:
         if reason == 'bad_origin':
             logger.warning("Refused %s socket connection from Origin %s (Host %s): set "
@@ -669,6 +673,8 @@ def _socket_auth(namespace: str, auth) -> None:
 
 def _socket_gone() -> None:
     from flask import current_app
+    from app.web.connections import limiter
+    limiter.release(('sio', flask_request.sid, flask_request.namespace))
     guard = current_app.extensions.get('mc_auth')
     if guard is not None:
         guard.socket_disconnect(flask_request.sid)

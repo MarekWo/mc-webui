@@ -4,8 +4,10 @@
 Flask==3.0.0
 Werkzeug==3.0.1
 
-# WSGI Server for production
-gunicorn==21.2.0
+# WSGI server for production (ADR-006: gthread, 1 worker, 128 threads; gunicorn.conf.py)
+gunicorn==23.0.0
+# Plain WebSocket for /api/v1/ws (ADR-006), on simple-websocket like Socket.IO
+flask-sock==0.7.0
 
 # Configuration
 python-dotenv==1.0.0

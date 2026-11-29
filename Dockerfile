@@ -37,6 +37,7 @@ RUN pip install --no-cache-dir -r requirements.txt \
 # version file is present (e.g. a plain 'docker compose build' during dev).
 COPY VERSION ./
 COPY app/ ./app/
+COPY gunicorn.conf.py ./
 
 # Expose Flask port
 EXPOSE 5000
@@ -53,4 +54,5 @@ COPY scripts/docker-entrypoint.sh /docker-entrypoint.sh
 RUN chmod +x /docker-entrypoint.sh
 
 ENTRYPOINT ["/docker-entrypoint.sh"]
-CMD ["python", "-m", "app.main"]
+# gunicorn gthread (ADR-006); `python -m app.main` is the development server
+CMD ["gunicorn", "-c", "gunicorn.conf.py", "app.wsgi:app"]
