@@ -55,6 +55,12 @@ upgrade needs manual steps.
 
 ## Changed
 
+- Operations (R15, [operations.md](operations.md)): `node_discover rep|room|sensor` gets
+  replies now (bitmask filter); a refused trace or path discovery says why; `advert_path`
+  with no advert heard says so clearly; console telemetry/neighbours wait for a running
+  repeater request instead of corrupting it; contact flag changes are stored; new console
+  command `ping <name>`.
+
 - The container runs **gunicorn** (gthread, one worker, 128 threads) instead of the
   Werkzeug development server (ADR-006). `docker stop` still takes about a second; the
   log no longer has Werkzeug's per-request lines. More than 112 open WebSockets are
