@@ -129,6 +129,25 @@ def _no_params(p):
     return {}
 
 
+def _room_login_params(p):
+    """public_key (64 hex), password (None = the saved one, '' = blank, a
+    string as given: never stripped, never echoed in an error), save."""
+    from app.storage.radio_db.rooms import room_key
+    key = p.get('public_key')
+    if not isinstance(key, str):
+        raise ValueError('public_key is required')
+    key = room_key(key)
+    password = p.get('password')
+    if password is not None and (not isinstance(password, str) or len(password) > 64):
+        raise ValueError('password must be a string of at most 64 characters, or null')
+    save = p.get('save', False)
+    if not isinstance(save, bool):
+        raise ValueError('save must be true or false')
+    if save and not password:
+        raise ValueError('save needs a password')
+    return {'public_key': key, 'password': password, 'save': save}
+
+
 CAPABILITIES: Dict[str, Capability] = {c.kind: c for c in (
     Capability('path.trace', lambda dm, p, op: dm.probes.trace(p['path'], op), _trace_params,
                lambda p: p['path'], cancellable=True),
@@ -159,6 +178,11 @@ CAPABILITIES: Dict[str, Capability] = {c.kind: c for c in (
     Capability('repeater.acl', _repeater('acl'), _contact_params, lambda p: p['contact']),
     Capability('repeater.owner', _repeater('owner'), _contact_params, lambda p: p['contact']),
     Capability('dm.cancel_retry', _dm_cancel, _dm_params, lambda p: str(p['dm_id']), quick=True),
+    # R18: the password lives only in this closure's params; sensitive keeps
+    # the error text (and result) out of the stored record and the WebSocket
+    Capability('room.login',
+               lambda dm, p, op: dm.rooms.login(p['public_key'], p['password'], p['save']),
+               _room_login_params, lambda p: p['public_key'], sensitive=True),
 )}
 
 

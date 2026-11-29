@@ -28,6 +28,7 @@ from app.services.operations import NotCancellable, OperationCancelled, TooManyO
 from app.services.paths import NoAdvertPath
 from app.services.regions import RegionExists, RegionNotFound
 from app.services.repeaters import ContactNotFound, RegionMoveRefused, RepeaterBusy
+from app.services.rooms import LoginRequired, NotARoom, ReadOnly, RoomPasswordUnreadable
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +52,10 @@ EXCEPTIONS = {
     OperationCancelled: (409, 'cancelled', 'the operation was cancelled', 0),
     RegionExists: (409, 'conflict', None, 0),
     RegionMoveRefused: (409, 'conflict', None, 0),
+    LoginRequired: (409, 'login_required', None, 0),
+    ReadOnly: (409, 'read_only', None, 0),
+    RoomPasswordUnreadable: (409, 'password_unreadable', None, 0),
+    NotARoom: (404, 'not_found', None, 0),
     RepeaterBusy: (429, 'radio_busy', None, BUSY_RETRY_AFTER),
     RadioBusy: (429, 'radio_busy', None, BUSY_RETRY_AFTER),
     TooManyOperations: (429, 'too_many_operations', None, BUSY_RETRY_AFTER),

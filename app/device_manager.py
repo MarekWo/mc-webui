@@ -54,6 +54,7 @@ from app.services.contacts import ContactsService
 from app.services.paths import PathsService
 from app.services.messaging import ChannelMessagingService
 from app.services.direct import DirectMessagingService
+from app.services.rooms import RoomService
 
 # Forced to DEBUG by app.main.configure_logging() at startup, not here at import.
 logger = logging.getLogger(__name__)
@@ -126,6 +127,8 @@ class DeviceManager:
         self.capabilities = CapabilityCatalogue(self)
         self.paths._slot = self.request_slot
         self.telemetry._slot = self.request_slot
+        # Room servers (R18): logins share the repeater sessions and lock
+        self.rooms = RoomService(self, self.repeaters, lambda: self.db)
 
 
     # -- state owned by the gateway, under the old names ---------------------
@@ -615,6 +618,13 @@ class DeviceManager:
             # hourly. Restarted on every reconnect, same as the watcher above.
             self.clock.start()
 
+            # Room servers (R18): earlier sessions are stale; auto-login rooms
+            # are logged in again on a worker thread
+            try:
+                self.rooms.on_connected()
+            except Exception as e:
+                logger.warning(f"Room re-login not started: {e}")
+
         except Exception as e:
             logger.error(f"Device connection failed: {e}")
             self._connected = False
@@ -833,6 +843,7 @@ class DeviceManager:
     def stop(self) -> bool:
         """Disconnect from device and stop the background thread (bounded, R3)."""
         logger.info("Stopping DeviceManager...")
+        self.rooms.stop()
         clean = self._gateway.stop(extra_tasks=[self._clock_sync_task])
         self._clock_sync_task = None
         self._subscriptions.clear()
@@ -982,6 +993,10 @@ class DeviceManager:
                 logger.warning(f"DM #{dm_id} from unknown sender {raw_sender or '(no key)'}: "
                                f"stored without a contact until its key is known")
                 return
+
+            if sender_type == 3:
+                # The room still pushes to us (session last heard, R18)
+                self.rooms.heard(sender_key)
 
             if txt_type == TXT_TYPE_CLI_COMMAND:
                 # The companion hands these over only when it refused to run
@@ -1457,6 +1472,7 @@ class DeviceManager:
 
     async def _on_disconnected(self, event):
         """DISCONNECTED handler; the reconnect policy lives in the gateway (R3)."""
+        self.rooms.mark_stale()
         return await self._gateway.on_disconnected(event)
 
     def force_reconnect(self, timeout: float = 20.0) -> bool:
@@ -1526,8 +1542,10 @@ class DeviceManager:
     def _resolve_dm_recipient(self, key: str):
         return self.direct._resolve_dm_recipient(key)
 
-    def send_dm(self, recipient_pubkey: str, text: str):
-        return self.direct.send_dm(recipient_pubkey, text)
+    def send_dm(self, recipient_pubkey: str, text: str, timestamp: Optional[int] = None):
+        if timestamp is None:
+            return self.direct.send_dm(recipient_pubkey, text)
+        return self.direct.send_dm(recipient_pubkey, text, timestamp=timestamp)
 
     def cancel_dm_retry(self, dm_id: int) -> Dict:
         """Cancel a DM's running retries (DirectMessagingService, R11)."""

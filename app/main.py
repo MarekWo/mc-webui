@@ -531,6 +531,10 @@ def create_app(testing=False, database=None, manager=None, server_database=None,
 
     # Start device connection in background (non-blocking)
     device_manager.start()
+    # Room servers (R18): periodic re-login of auto-login rooms
+    rooms = getattr(device_manager, 'rooms', None)
+    if rooms is not None:
+        rooms.start_periodic(config.MC_ROOM_RELOGIN_HOURS)
 
     _start_device_name_watch()
 

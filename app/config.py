@@ -10,6 +10,14 @@ from typing import Optional
 logger = logging.getLogger(__name__)
 
 
+def _float(value, default: float) -> float:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return default
+    return number if number >= 0 else default
+
+
 class Config:
     """Application configuration from environment variables.
 
@@ -91,6 +99,11 @@ class Config:
         # "host" or "host:port" entries, comma-separated (R14). The built-in
         # share.marwoj.net is always allowed.
         self.MC_DIAG_UPLOAD_HOSTS = env.get('MC_DIAG_UPLOAD_HOSTS', '')
+
+        # Room servers (R18): log in again to rooms with auto-login on and a
+        # saved password every this many hours (they also are after every
+        # radio connect). 0 = only after a connect. A bad value = the default.
+        self.MC_ROOM_RELOGIN_HOURS = _float(env.get('MC_ROOM_RELOGIN_HOURS', '3'), 3.0)
 
         # Flask server configuration
         self.FLASK_HOST = env.get('FLASK_HOST', '0.0.0.0')

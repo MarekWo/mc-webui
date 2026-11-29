@@ -75,8 +75,12 @@ class DirectMessagingService(RadioService):
                                 f'Re-add {(key or "").strip().lower()[:12]}... '
                                 f'via Contacts page.')}
 
-    def send_dm(self, recipient_pubkey: str, text: str) -> Dict:
+    def send_dm(self, recipient_pubkey: str, text: str,
+                timestamp: Optional[int] = None) -> Dict:
         """Send a direct message with background retry. Returns result dict.
+
+        ``timestamp`` (unix seconds) overrides the send time: a room post
+        must not repeat the previous one's (R18, the room's replay guard).
 
         A failure carries error_kind, so a route can answer with the right
         status without parsing the text: 'not_connected', 'not_found' and
@@ -97,7 +101,8 @@ class DirectMessagingService(RadioService):
             recipient_pubkey = contact.get('public_key', '').lower()
 
             # Generate timestamp once — same for all retries (enables receiver dedup)
-            timestamp = int(time.time())
+            if timestamp is None:
+                timestamp = int(time.time())
 
             event = self._radio.execute(
                 self.mc.commands.send_msg(contact, text,
