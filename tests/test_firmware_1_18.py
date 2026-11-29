@@ -134,7 +134,7 @@ class FakeSocketIO:
     def __init__(self):
         self.emitted = []
 
-    def emit(self, event, data, namespace=None):
+    def emit(self, event, data, namespace=None, **kwargs):
         self.emitted.append((event, data))
 
 

@@ -20,6 +20,20 @@ CONTACT_FLAG_BITS = (
 # CONTACT_FLAG_REMOTE_CLI; for anyone else it hands the text to us instead.
 TXT_TYPE_CLI_COMMAND = 3
 
+# Node type of a chat (COM) contact. A repeater, room server or sensor runs a
+# plain-text DM from a client that is admin on it as a CLI command
+# (simple_repeater MyMesh.cpp: PAYLOAD_TYPE_TXT_MSG && isAdmin ->
+# handleCommand), so non-owners DM, and see DM threads with, chat contacts only.
+CHAT_CONTACT_TYPE = 1
+
+
+def is_chat_type(contact_type) -> bool:
+    """True when a contact's type is chat. None and unknown are not."""
+    try:
+        return int(contact_type) == CHAT_CONTACT_TYPE
+    except (TypeError, ValueError):
+        return False
+
 # Companion CLI over the app link (CMD_RUN_CLI_COMMAND) needs firmware 1.18.
 
 

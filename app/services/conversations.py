@@ -64,7 +64,10 @@ def recipient_type(db, manager, key) -> Optional[int]:
         except Exception:
             found = []
         if len(found) == 1:
-            return int(found[0].get('type') or 0)
+            if found[0].get('type') is not None:
+                return int(found[0].get('type') or 0)
+            # A radio contact without a type: the stored one fills in
+            key = (found[0].get('public_key') or key).lower()
     row = None
     if key:
         row = db.get_contact(key) if len(key) == 64 else db.get_contact_by_prefix(key)

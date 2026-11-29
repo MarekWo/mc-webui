@@ -48,6 +48,8 @@ from app.domain.contacts import (  # noqa: F401  (re-exported: app.main, tests)
     CONTACT_FLAG_BITS, CONTACT_FLAG_REMOTE_CLI, TXT_TYPE_CLI_COMMAND, _to_str,
     _device_contact_name, _device_contact_record, describe_contact_flags, parse_meshcore_uri,
 )
+from app.domain.contacts import is_chat_type
+from app.events.bus import OWNER_ONLY
 from app.services.contacts import ContactsService
 from app.services.paths import PathsService
 from app.services.messaging import ChannelMessagingService
@@ -903,12 +905,16 @@ class DeviceManager:
                     pkt_payload=data.get('pkt_payload'),
                     raw_json=json.dumps(data, default=str),
                 )
-                return dm_id, is_blocked
+                # The sender's type: the device's, else the stored one
+                sender_type = on_device.get('type')
+                if sender_type is None and not orphan:
+                    sender_type = (self.db.get_contact(sender_key) or {}).get('type')
+                return dm_id, is_blocked, sender_type
 
             stored = await self._db(_store)
             if stored is None:
                 return
-            dm_id, is_blocked = stored
+            dm_id, is_blocked, sender_type = stored
 
             if orphan:
                 logger.warning(f"DM #{dm_id} from unknown sender {raw_sender or '(no key)'}: "
@@ -937,6 +943,10 @@ class DeviceManager:
                     'timestamp': ts,
                     'id': dm_id,
                     'txt_type': txt_type,
+                    # A DM from a repeater, room server or sensor (a CLI reply,
+                    # say) reaches owners only: viewers DM chat contacts only
+                    # and do not see the other DM threads (socketio_bridge)
+                    OWNER_ONLY: not is_chat_type(sender_type),
                 })
 
         except Exception as e:

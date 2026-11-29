@@ -379,7 +379,7 @@ def receiver(loop):
     """A manager whose radio holds no contacts yet, recording emits and refreshes."""
     dm = make_manager(loop)
     dm.emitted = []
-    dm.events = bus_for(SimpleNamespace(emit=lambda event, data, namespace=None:
+    dm.events = bus_for(SimpleNamespace(emit=lambda event, data, namespace=None, **kw:
                                         dm.emitted.append((event, data))))
     dm.refreshes = []
     dm.on_refresh = None        # callable run by the contacts refresh, or an exception

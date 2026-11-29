@@ -20,6 +20,10 @@ from typing import Any, Callable, Iterable, Optional
 
 Callback = Callable[[str, Any], None]
 
+# Payload key (bool) of an event for owners only, e.g. a DM from a repeater:
+# the Socket.IO bridge sends it to the owners' room and strips the key.
+OWNER_ONLY = 'owner_only'
+
 
 class Subscription:
     def __init__(self, bus: 'EventBus', callback: Callback, topics: Optional[frozenset]):

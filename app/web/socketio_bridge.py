@@ -9,6 +9,14 @@ The event names are today's, so app.js needs no change.
 CHAT = '/chat'
 LOGS = '/logs'
 
+from app.events.bus import OWNER_ONLY
+
+# A payload carrying OWNER_ONLY (true) goes to OWNER_ROOM only, which /chat
+# sockets of owners join at connect (app.main); the key itself is not sent.
+# Used for a DM from a repeater, room server or sensor: viewers (demo
+# visitors) never see those threads (R16, dev 0969b2e).
+OWNER_ROOM = 'owners'
+
 ROUTES = {
     'device_name': ('device_name', CHAT),
     'device_status': ('device_status', CHAT),
@@ -31,6 +39,12 @@ class SocketIOBridge:
 
     def __call__(self, topic, payload):
         event, namespace = ROUTES[topic]
+        if isinstance(payload, dict) and OWNER_ONLY in payload:
+            owner_only = payload[OWNER_ONLY]
+            payload = {k: v for k, v in payload.items() if k != OWNER_ONLY}
+            if owner_only:
+                self.socketio.emit(event, payload, namespace=namespace, to=OWNER_ROOM)
+                return
         self.socketio.emit(event, payload, namespace=namespace)
 
 

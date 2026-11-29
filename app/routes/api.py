@@ -40,6 +40,7 @@ from app.archiver import manager as archive_manager
 from app.contacts_cache import get_all_names, get_all_contacts
 from app.geo import sanitize_latlon, scrub_geo
 from app.auth.guard import current_principal
+from app.domain.contacts import is_chat_type
 from app.redact import command_for_history, redact_command, redact_reply
 from app.services.channels import ChannelsService
 from app.services.regions import RegionExists, RegionNotFound, RegionsService
@@ -60,6 +61,45 @@ def _regions_service():
 def _get_dm():
     """Get DeviceManager instance from app context."""
     return getattr(current_app, 'device_manager', None)
+
+
+def _visitor_dm_filter():
+    """
+    None for an owner (or with auth off); otherwise a predicate telling whether
+    a DM thread (by contact key or key prefix) must be hidden from the caller.
+
+    A viewer (a demo visitor included) sees only DM threads with chat contacts:
+    a repeater, room server or sensor runs DMs from its admin as CLI commands,
+    so those threads hold commands and their replies (dev 0969b2e; the v1 read
+    model does the same since R16). The type comes from the device contact,
+    else the stored one; unknown means hidden, and so does a prefix that
+    matches anything but exactly one chat contact.
+    """
+    principal = current_principal()
+    if principal is None or principal.is_owner:
+        return None
+
+    types = {}
+    db = _get_db()
+    if db:
+        for c in db.get_contacts():
+            types[(c.get('public_key') or '').lower()] = c.get('type')
+    dm = _get_dm()
+    mc = getattr(dm, 'mc', None) if dm else None
+    for key, c in list(((getattr(mc, 'contacts', None) or {}) if mc else {}).items()):
+        if c.get('type') is not None:
+            types[(key or '').lower()] = c.get('type')
+
+    def hidden(key) -> bool:
+        key = (key or '').lower()
+        if not key:
+            return True
+        if key in types:
+            return not is_chat_type(types[key])
+        matches = [k for k in types if k.startswith(key)]
+        return len(matches) != 1 or not is_chat_type(types[matches[0]])
+
+    return hidden
 
 api_bp = Blueprint('api', __name__, url_prefix='/api')
 
@@ -2541,6 +2581,10 @@ def search_messages():
         # and add * for prefix matching
         fts_query = query
         results = db.search_messages(fts_query, limit=limit)
+        hidden = _visitor_dm_filter()
+        if hidden:
+            results = [r for r in results
+                       if r.get('msg_source') == 'channel' or not hidden(r.get('contact_pubkey'))]
 
         # Enrich results with channel names and contact info
         success, channels_list = get_channels_cached()
@@ -2619,6 +2663,9 @@ def get_dm_conversations():
             # Filter out blocked contacts
             blocked_keys = db.get_blocked_keys()
             convos = [c for c in convos if c.get('contact_pubkey', '').lower() not in blocked_keys]
+            hidden = _visitor_dm_filter()
+            if hidden:
+                convos = [c for c in convos if not hidden(c.get('contact_pubkey'))]
             # Convert to frontend-compatible format
             conversations = []
             for c in convos:
@@ -2632,6 +2679,8 @@ def get_dm_conversations():
                     'unread_count': 0,
                     'message_count': c.get('message_count', 0),
                 })
+        elif _visitor_dm_filter() is not None:
+            conversations = []      # no contact types without the DB
         else:
             conversations = parser.get_dm_conversations(days=days)
 
@@ -2697,6 +2746,16 @@ def get_dm_messages():
                     if c.get('name', '').strip() == contact_name:
                         contact_pubkey = c['public_key']
                         break
+
+        hidden = _visitor_dm_filter()
+        if hidden and (not db or hidden(contact_pubkey)):
+            return jsonify({
+                'success': False,
+                'error': 'forbidden',
+                'error_kind': 'forbidden',
+                'message': 'DM conversations with repeaters, rooms and sensors are owner-only',
+                'required_role': 'owner',
+            }), 403
 
         if db and contact_pubkey:
             db_msgs = db.get_dm_messages(contact_pubkey, limit=limit)
@@ -2889,7 +2948,8 @@ def send_dm_message():
                 ctype = None
             if not may_dm(principal.role, ctype):
                 return jsonify({'success': False, 'error': 'forbidden',
-                                'message': DM_OWNER_ONLY, 'required_role': 'owner'}), 403
+                                'error_kind': 'forbidden', 'message': DM_OWNER_ONLY,
+                                'required_role': 'owner'}), 403
 
         # Send via CLI
         success, result = _send_dm(recipient, text)
@@ -3400,10 +3460,13 @@ def get_dm_updates():
             convos = db.get_dm_conversations()
             blocked_names = db.get_blocked_contact_names()
             blocked_keys = db.get_blocked_keys()
+            hidden = _visitor_dm_filter()
             for c in convos:
                 pk = c.get('contact_pubkey', '')
                 # Skip blocked contacts
                 if pk in blocked_keys:
+                    continue
+                if hidden and hidden(pk):
                     continue
                 conv_id = f"pk_{pk}" if pk else 'unknown'
                 display_name = c.get('display_name', pk[:8] + '...' if pk else 'Unknown')
@@ -3427,6 +3490,8 @@ def get_dm_updates():
                         'unread_count': unread_count,
                         'latest_timestamp': last_msg_ts
                     })
+        elif _visitor_dm_filter() is not None:
+            pass                    # no contact types without the DB
         else:
             # Fallback to parser
             conversations = parser.get_dm_conversations(days=7)
