@@ -79,6 +79,7 @@ db = None
 device_manager = None
 server_db = None      # app.storage.server_db.ServerDatabase (R5)
 auth_guard = None     # app.auth.guard.AuthGuard of the last app built (R13)
+ws_hub = None         # app.web.ws_hub.WsHub of the last app built (R16)
 
 
 def _pubkey_db_name(public_key: str) -> str:
@@ -342,7 +343,7 @@ def create_app(testing=False, database=None, manager=None, server_database=None,
     `auth` ('on' | 'off') overrides MC_AUTH; test mode defaults to 'off', so
     the 2.x route tests run as the owner, and auth tests opt in.
     """
-    global db, device_manager, server_db, auth_guard
+    global db, device_manager, server_db, auth_guard, ws_hub
 
     if testing and database is None:
         raise ValueError("create_app(testing=True) needs an injected database")
@@ -489,6 +490,17 @@ def create_app(testing=False, database=None, manager=None, server_database=None,
     app.device_manager = device_manager
     observer_manager.device_manager = device_manager
     diagnostics.device_manager = device_manager
+
+    # R16: /api/v1/ws fan-out. The event log reaches app.events; operations
+    # and device status the manager's bus (another one in tests).
+    from app.services import sync as sync_feed
+    from app.web.ws_hub import WsHub
+    ws_hub = WsHub(render=sync_feed.render, visible_to=sync_feed.visible_to,
+                   operations=getattr(device_manager, 'operations', None))
+    ws_hub.attach(events, getattr(device_manager, 'events', None))
+    app.ws_hub = ws_hub
+    from app.api.v1.ws import SERVER_OPTIONS
+    app.config['SOCK_SERVER_OPTIONS'] = dict(SERVER_OPTIONS)
 
     if testing:
         return app
@@ -1792,6 +1804,8 @@ def shutdown():
     logger.info("Shutting down")
     if auth_guard is not None:
         auth_guard.stop()
+    if ws_hub is not None:
+        ws_hub.shutdown()          # /api/v1/ws clients close with 1001
     if device_manager is not None:
         try:
             device_manager.stop()

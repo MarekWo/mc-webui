@@ -505,6 +505,7 @@ NOT_COVERED = {
     ('issueToken', '429'): 'rate limit, tests/test_auth_web.py',
     ('changePassword', '429'): 'rate limit, tests/test_auth.py',
     ('startOperation', '429'): 'operation caps, tests/test_operations.py',
+    ('openEventStream', '101'): 'a WebSocket, tests/test_ws_live.py',
 }
 
 

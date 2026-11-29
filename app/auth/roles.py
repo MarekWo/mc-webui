@@ -32,6 +32,8 @@ PUBLIC = frozenset({
     'POST /api/v1/auth/token',
     'GET /api/v1/server',
     'GET /api/v1/openapi.json',
+    # The live stream authenticates in its first message (app/api/v1/ws.py)
+    'GET /api/v1/ws',
 })
 
 VIEWER_PAGES = frozenset({

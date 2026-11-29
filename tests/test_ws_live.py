@@ -1,0 +1,272 @@
+"""R16: /api/v1/ws over a real socket (werkzeug server in a thread,
+simple_websocket client): auth, resume without gaps or repeats, revocation,
+the connection limit, a lagging client, owner-only operation frames."""
+
+import json
+import threading
+import time
+
+import pytest
+
+pytest.importorskip('meshcore', reason='app.main needs the meshcore lib')
+simple_websocket = pytest.importorskip('simple_websocket')
+
+from werkzeug.serving import make_server  # noqa: E402
+
+from app.web import connections  # noqa: E402
+from app.web.ws_hub import WsClient  # noqa: E402
+
+PASSWORD = 'owner password 1'
+
+
+@pytest.fixture
+def live(make_app):
+    servers = []
+
+    def start(auth='on'):
+        app = make_app(auth=auth)
+        if auth == 'on':
+            app.auth.reset_password(PASSWORD)
+        server = make_server('127.0.0.1', 0, app, threaded=True)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        servers.append(server)
+        app.ws_url = f'ws://127.0.0.1:{server.server_port}/api/v1/ws'
+        return app
+    yield start
+    for server in servers:
+        server.app.ws_hub.shutdown()
+        server.shutdown()
+
+
+def token(app, role='owner'):
+    return app.auth.pair_with_password(PASSWORD, f'{role} phone', role=role)
+
+
+def connect(app, headers=None):
+    return simple_websocket.Client.connect(app.ws_url, headers=headers)
+
+
+def send(ws, **frame):
+    ws.send(json.dumps(frame))
+
+
+def recv(ws, timeout=5):
+    raw = ws.receive(timeout)
+    assert raw is not None, 'no frame in time'
+    return json.loads(raw)
+
+
+def recv_until(ws, type_, timeout=5):
+    frames = []
+    while True:
+        frame = recv(ws, timeout)
+        frames.append(frame)
+        if frame['type'] == type_:
+            return frames
+
+
+def close_code(ws, timeout=5):
+    deadline = time.monotonic() + timeout
+    try:
+        while time.monotonic() < deadline:
+            ws.receive(0.2)
+    except simple_websocket.ConnectionClosed as e:
+        return int(e.reason)
+    raise AssertionError('the server did not close')
+
+
+def ready(app, role='owner', cursor=None, paired=None):
+    paired = paired or token(app, role)
+    ws = connect(app)
+    send(ws, type='auth', token=paired['token'])
+    hello = recv(ws)
+    assert hello == {'type': 'ready', 'role': role, 'auth': 'on', 'ping_interval': 25}
+    send(ws, type='resume', cursor=cursor)
+    return ws, paired
+
+
+def events(frames):
+    return [f['event'] for f in frames if f['type'] == 'event']
+
+
+def test_resume_replays_then_streams_live(live):
+    app = live()
+    start = app.db.event_cursor()
+    app.db.upsert_channel(1, '#test', 'aa' * 16)
+    app.db.mark_read('chan_1', 100)
+    ws, _ = ready(app, cursor=start)
+    frames = recv_until(ws, 'caught_up')
+    replayed = events(frames)
+    assert [e['type'] for e in replayed] == ['channel.added', 'read_marker.moved']
+    assert frames[-1]['cursor'] == replayed[-1]['cursor'] == app.db.event_cursor()
+    app.db.mark_read('chan_1', 200)
+    live_event = recv(ws)['event']
+    assert live_event['type'] == 'read_marker.moved' and live_event['data'] == {'ts': 200}
+    assert live_event['cursor'] == app.db.event_cursor()
+    send(ws, type='ping')
+    assert recv(ws) == {'type': 'pong'}
+    ws.close()
+
+
+def test_no_cursor_asks_for_a_resync(live):
+    app = live()
+    ws, _ = ready(app)
+    frames = recv_until(ws, 'caught_up')
+    assert [f['type'] for f in frames] == ['resync_required', 'caught_up']
+    assert frames[0]['cursor'] == frames[1]['cursor'] == app.db.event_cursor()
+    ws.close()
+
+
+def test_replay_and_live_have_no_gap_and_no_repeat(live):
+    app = live()
+    start = app.db.event_cursor()
+    for i in range(30):
+        app.db.mark_read(f'chan_{i}', 1)
+
+    def writer():
+        for i in range(30, 90):
+            app.db.mark_read(f'chan_{i}', 1)
+    ws, _ = ready(app, cursor=start)
+    t = threading.Thread(target=writer)
+    t.start()
+    seen = []
+    deadline = time.monotonic() + 15
+    while len(seen) < 90 and time.monotonic() < deadline:
+        frame = recv(ws)
+        if frame['type'] == 'event':
+            seen.append(frame['event']['id'])
+    t.join()
+    assert seen == [f'chan_{i}' for i in range(90)]
+    ws.close()
+
+
+def test_bad_token_and_junk_are_4001(live):
+    app = live()
+    ws = connect(app)
+    send(ws, type='auth', token='junk')
+    assert close_code(ws) == 4001
+    ws = connect(app)
+    ws.send('not json')
+    assert close_code(ws) == 4001
+    ws = connect(app)
+    send(ws, type='resume', cursor=None)
+    assert close_code(ws) == 4001
+
+
+def test_auth_timeout_is_4001(live, monkeypatch):
+    from app.api.v1 import ws as ws_module
+    monkeypatch.setattr(ws_module, 'AUTH_TIMEOUT', 0.3)
+    app = live()
+    ws = connect(app)
+    assert close_code(ws) == 4001
+
+
+def test_browser_session_needs_csrf_and_foreign_origin_is_1008(live):
+    app = live()
+    sid = app.auth.create_session('127.0.0.1', 'pytest')
+    cookie = {'Cookie': f'{app.auth_guard.cookie_name}={sid}'}
+    ws = connect(app, headers=cookie)
+    send(ws, type='auth')
+    assert close_code(ws) == 4001
+    ws = connect(app, headers=cookie)
+    send(ws, type='auth', csrf=app.auth.csrf_token(sid))
+    assert recv(ws)['role'] == 'owner'
+    ws.close()
+    ws = connect(app, headers={'Origin': 'https://evil.example'})
+    assert close_code(ws) == 1008
+
+
+def test_auth_off_needs_no_auth_frame(live):
+    app = live(auth='off')
+    ws = connect(app)
+    assert recv(ws) == {'type': 'ready', 'role': 'owner', 'auth': 'off', 'ping_interval': 25}
+    send(ws, type='auth', token='ignored')
+    send(ws, type='resume')
+    assert recv_until(ws, 'caught_up')[0]['type'] == 'resync_required'
+    ws.close()
+
+
+def test_revoking_the_token_closes_4001(live):
+    app = live()
+    ws, paired = ready(app)
+    recv_until(ws, 'caught_up')
+    app.auth.revoke_device(paired['device_id'])
+    assert close_code(ws) == 4001
+
+
+def test_revoking_before_resume_closes_4001(live):
+    app = live()
+    paired = token(app)
+    ws = connect(app)
+    send(ws, type='auth', token=paired['token'])
+    assert recv(ws)['type'] == 'ready'
+    app.auth.revoke_device(paired['device_id'])           # no resume sent yet
+    assert close_code(ws) == 4001
+
+
+def test_shutdown_closes_1001(live):
+    app = live()
+    ws, _ = ready(app)
+    recv_until(ws, 'caught_up')
+    app.ws_hub.shutdown()
+    assert close_code(ws) == 1001
+
+
+def test_connection_limit_is_1013(live, monkeypatch):
+    app = live()
+    monkeypatch.setattr(connections.limiter, 'limit', 0)
+    ws = connect(app)
+    assert close_code(ws) == 1013
+
+
+def test_a_lagging_client_is_closed_4008(live, monkeypatch):
+    app = live()
+    app.ws_hub.queue_size = 3
+    gate, armed = threading.Event(), threading.Event()
+    real_get = WsClient.get
+
+    def gated_get(self, timeout=1.0):
+        if armed.is_set():
+            gate.wait(5)
+        return real_get(self, timeout)
+    monkeypatch.setattr(WsClient, 'get', gated_get)
+    ws, _ = ready(app)
+    recv_until(ws, 'caught_up')
+    armed.set()
+    time.sleep(1.2)                 # the handler is now parked in the gate
+    for i in range(10):
+        app.db.mark_read(f'chan_{i}', 1)
+    gate.set()
+    assert close_code(ws) == 4008
+
+
+def test_operation_frames_reach_owners_and_the_result_its_starter(live):
+    app = live()
+    owner_a, paired_a = ready(app)
+    owner_b, _ = ready(app)
+    viewer, _ = ready(app, role='viewer')
+    for ws in (owner_a, owner_b, viewer):
+        recv_until(ws, 'caught_up')
+    ops = app.device_manager.operations
+    op = ops.submit('path.trace', '01', lambda o: {'hops': 2},
+                    started_by=f"device:{paired_a['device_id']}")
+    ops.wait(op.id, 5)
+    a = recv_until(owner_a, 'operation.result')
+    assert [f.get('event') for f in a if f['type'] == 'operation'][:1] == ['operation.started']
+    assert a[-1]['operation']['result'] == {'hops': 2}
+    b = recv_until(owner_b, 'event')               # operation.finished from the log
+    assert 'operation.result' not in [f['type'] for f in b]
+    app.db.mark_read('chan_1', 5)
+    frames = recv_until(viewer, 'event')
+    assert [f['type'] for f in frames] == ['event']
+    assert frames[0]['event']['type'] == 'read_marker.moved'
+    for ws in (owner_a, owner_b, viewer):
+        ws.close()
+
+
+def test_plain_http_get_is_a_v1_error(live):
+    app = live()
+    c = app.test_client()
+    paired = token(app)
+    resp = c.get('/api/v1/ws', headers={'X-MC-Token': paired['token']})
+    assert resp.status_code == 400 and resp.get_json()['error']['code'] == 'bad_request'

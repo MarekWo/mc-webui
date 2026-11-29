@@ -2797,6 +2797,27 @@
         ],
         "x-mc-role": "viewer"
       }
+    },
+    "/api/v1/ws": {
+      "get": {
+        "description": "A WebSocket (JSON text frames). Not callable as plain HTTP (400).\n\n1. Connect to ws(s)://<server>/api/v1/ws. Past the server's long-lived\n   connection limit it closes 1013 (retry later); a browser page of another\n   origin is closed 1008.\n2. With auth on, send within 10 s {\"type\": \"auth\", \"token\": \"<device token>\"}\n   (apps) or {\"type\": \"auth\", \"csrf\": \"<CSRF value>\"} (a browser page; the\n   session cookie travels with the handshake). Anything else, a bad\n   credential or nothing in time: close 4001. With auth off nothing is\n   needed (an auth frame is ignored). The server answers\n   {\"type\": \"ready\", \"role\": \"owner|viewer\", \"auth\": \"on|off\", \"ping_interval\": 25}.\n3. Send {\"type\": \"resume\", \"cursor\": \"<cursor>\"} with the cursor of /sync or\n   of the last event received. The server replays the events after it as\n   {\"type\": \"event\", \"event\": <SyncEvent>} and then sends\n   {\"type\": \"caught_up\", \"cursor\": \"<cursor>\"}. Without a usable cursor it\n   sends {\"type\": \"resync_required\", \"cursor\": \"<head>\"} first: keep that\n   cursor, re-read the resources. Nothing is lost or repeated between the\n   replay and the live events.\n4. Live frames: event (as above; viewers do not get owner-only types, see\n   /sync), and for owners {\"type\": \"operation\", \"event\":\n   \"operation.started|operation.progress|operation.finished\", \"operation\":\n   <Operation>}; the client that started an operation also gets\n   {\"type\": \"operation.result\", \"operation\": <OperationWithResult>} (never for\n   sensitive kinds: read those with GET /operations/{id});\n   {\"type\": \"device_status\", \"status\": {\"connected\": <bool>}}.\n   {\"type\": \"ping\"} is answered {\"type\": \"pong\"}; unexpected frames get\n   {\"type\": \"error\", \"code\", \"message\"}. The server pings at protocol level\n   every 25 s and closes 1008 without a pong. Client frames are at most 4096\n   bytes (1009).\n\nClose codes: 1001 server shutting down; 1008 origin or missing pong; 1009\nframe too big; 1011 internal error; 1013 busy; 4001 authentication failed\nor the credential was revoked (do not retry with it); 4008 lagging (the\nclient did not keep up: reconnect and resume from the last cursor); 4009 the\nevent log changed (radio swapped or restored: resync).",
+        "operationId": "openEventStream",
+        "responses": {
+          "101": {
+            "description": "Switching Protocols: the WebSocket is open; authenticate in the first frame"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "summary": "Live events over a WebSocket",
+        "tags": [
+          "sync"
+        ],
+        "x-mc-role": "public",
+        "x-websocket": true
+      }
     }
   },
   "security": [

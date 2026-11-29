@@ -132,6 +132,7 @@ def clean_globals(monkeypatch):
     monkeypatch.setattr(main, 'device_manager', None)
     monkeypatch.setattr(main, 'server_db', None)
     monkeypatch.setattr(main, 'auth_guard', None)
+    monkeypatch.setattr(main, 'ws_hub', None)
     monkeypatch.setattr(archiver, '_app', None)
     _reset_route_state()
     root_handlers = list(logging.getLogger().handlers)

@@ -429,6 +429,52 @@ op('POST', f'{V1}/operations/{{op_id}}/cancel', 'cancelOperation', 'Ask an opera
    params=OP_ID, description='A finished operation answers its state as is; 409 when the '
    'kind cannot be cancelled.')
 
+# -- live stream (R16) -----------------------------------------------------------------------
+WS_PROTOCOL = '''A WebSocket (JSON text frames). Not callable as plain HTTP (400).
+
+1. Connect to ws(s)://<server>/api/v1/ws. Past the server's long-lived
+   connection limit it closes 1013 (retry later); a browser page of another
+   origin is closed 1008.
+2. With auth on, send within 10 s {"type": "auth", "token": "<device token>"}
+   (apps) or {"type": "auth", "csrf": "<CSRF value>"} (a browser page; the
+   session cookie travels with the handshake). Anything else, a bad
+   credential or nothing in time: close 4001. With auth off nothing is
+   needed (an auth frame is ignored). The server answers
+   {"type": "ready", "role": "owner|viewer", "auth": "on|off", "ping_interval": 25}.
+3. Send {"type": "resume", "cursor": "<cursor>"} with the cursor of /sync or
+   of the last event received. The server replays the events after it as
+   {"type": "event", "event": <SyncEvent>} and then sends
+   {"type": "caught_up", "cursor": "<cursor>"}. Without a usable cursor it
+   sends {"type": "resync_required", "cursor": "<head>"} first: keep that
+   cursor, re-read the resources. Nothing is lost or repeated between the
+   replay and the live events.
+4. Live frames: event (as above; viewers do not get owner-only types, see
+   /sync), and for owners {"type": "operation", "event":
+   "operation.started|operation.progress|operation.finished", "operation":
+   <Operation>}; the client that started an operation also gets
+   {"type": "operation.result", "operation": <OperationWithResult>} (never for
+   sensitive kinds: read those with GET /operations/{id});
+   {"type": "device_status", "status": {"connected": <bool>}}.
+   {"type": "ping"} is answered {"type": "pong"}; unexpected frames get
+   {"type": "error", "code", "message"}. The server pings at protocol level
+   every 25 s and closes 1008 without a pong. Client frames are at most 4096
+   bytes (1009).
+
+Close codes: 1001 server shutting down; 1008 origin or missing pong; 1009
+frame too big; 1011 internal error; 1013 busy; 4001 authentication failed
+or the credential was revoked (do not retry with it); 4008 lagging (the
+client did not keep up: reconnect and resume from the last cursor); 4009 the
+event log changed (radio swapped or restored: resync).'''
+
+PATHS[f'{V1}/ws'] = {'get': {
+    'operationId': 'openEventStream', 'summary': 'Live events over a WebSocket',
+    'tags': ['sync'], 'x-mc-role': 'public', 'security': [], 'x-websocket': True,
+    'description': WS_PROTOCOL,
+    'responses': {'101': {'description': 'Switching Protocols: the WebSocket is open; '
+                                         'authenticate in the first frame'},
+                  'default': ERROR_RESPONSE},
+}}
+
 
 def build() -> dict:
     """The document (a fresh copy: callers may not change the module's tables)."""

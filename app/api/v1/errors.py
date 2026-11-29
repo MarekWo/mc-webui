@@ -127,14 +127,16 @@ def install_blueprint(blueprint) -> None:
 
 
 def install_app(app) -> None:
-    """App-level 404/405 for URLs under /api/v1/ that matched no route (a
-    blueprint handler never sees those); other paths keep Flask's answer."""
+    """App-level 400/404/405 for URLs under /api/v1/ that matched no route
+    (a blueprint handler never sees those: a 400 is a WebSocket rule asked
+    for without the upgrade); other paths keep Flask's answer."""
 
     def _app_http_error(exc: HTTPException):
         if is_v1_path(request.path):
             return error_for(exc)
         return exc
 
+    app.register_error_handler(400, _app_http_error)     # e.g. plain HTTP on /api/v1/ws
     app.register_error_handler(404, _app_http_error)
     app.register_error_handler(405, _app_http_error)
 

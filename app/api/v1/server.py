@@ -15,7 +15,7 @@ API_VERSION = 1
 
 # Appended to by the commits that add a capability (sync, ws, ...).
 FEATURES = ['auth', 'pairing', 'openapi', 'sync', 'conversations', 'contacts', 'channels',
-            'device', 'send', 'read_markers', 'operations']
+            'device', 'send', 'read_markers', 'operations', 'ws']
 
 
 @api_v1_bp.route('/server', methods=['GET'])
