@@ -60,7 +60,6 @@ PUBLIC_METHODS = {
     'get_observer_broker',
     'get_primary_contact_path',
     'get_protected_keys',
-    'get_public_key',
     'get_read_status',
     'get_recent_delivered_dm_with_empty_path',
     'get_region',

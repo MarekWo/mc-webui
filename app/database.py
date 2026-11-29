@@ -199,9 +199,6 @@ class Database:
     def get_device_info(self, *args, **kwargs):
         return self.device_repo.get_device_info(*args, **kwargs)
 
-    def get_public_key(self, *args, **kwargs):
-        return self.device_repo.get_public_key(*args, **kwargs)
-
     # ================================================================
     # Contacts
     # ================================================================

@@ -2,8 +2,8 @@
  * mc-webui Console - Chat-style meshcli interface
  *
  * Provides interactive command console for meshcli via WebSocket.
- * Commands are sent to meshcore-bridge and responses are displayed
- * in a chat-like format.
+ * Commands go to the server's console router (app/main.py) and the
+ * responses are displayed in a chat-like format.
  */
 
 let socket = null;
@@ -77,13 +77,6 @@ function connectWebSocket() {
         });
 
         // Console events from server
-        socket.on('console_status', (data) => {
-            console.log('Console status:', data);
-            if (data.message) {
-                addMessage(data.message, 'system');
-            }
-        });
-
         socket.on('command_response', (data) => {
             console.log('Command response:', data);
 

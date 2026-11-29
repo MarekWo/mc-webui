@@ -9,20 +9,14 @@ gunicorn==23.0.0
 # Plain WebSocket for /api/v1/ws (ADR-006), on simple-websocket like Socket.IO
 flask-sock==0.7.0
 
-# Configuration
-python-dotenv==1.0.0
-
 # Scheduled Tasks
 APScheduler==3.10.4
-
-# Date/Time Utilities
-python-dateutil==2.8.2
 
 # QR Code Generation
 qrcode==7.4.2
 Pillow==10.1.0
 
-# HTTP Client for MeshCore Bridge communication
+# HTTP client (update check, diagnostics upload)
 requests==2.31.0
 
 # Owner password hashing (v3 R13, ADR-003: Argon2id). No armv7 wheels for

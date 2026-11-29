@@ -310,7 +310,6 @@ class TestDataSurvives:
         assert info['public_key'] == SELF_KEY
         assert info['name'] == 'MarWoj Test'
         assert json.loads(info['self_info'])['tx_power'] == 22
-        assert db.get_public_key() == SELF_KEY
 
     def test_contacts(self, upgraded):
         _, db, _ = upgraded

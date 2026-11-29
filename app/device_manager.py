@@ -1651,9 +1651,6 @@ class DeviceManager:
     def send_advert(self, flood: bool = False):
         return self.contacts.send_advert(flood)
 
-    def check_connection(self):
-        return self.contacts.check_connection()
-
     def set_manual_add_contacts(self, enabled: bool):
         return self.contacts.set_manual_add_contacts(enabled)
 

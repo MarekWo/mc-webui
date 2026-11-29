@@ -140,16 +140,6 @@ class ContactsService(RadioService):
             logger.error(f"Failed to send advert: {e}")
             return {'success': False, 'error': str(e)}
 
-    def check_connection(self) -> bool:
-        """Check if device is connected and responsive."""
-        if not self._radio.is_connected:
-            return False
-        try:
-            self._radio.execute(self.mc.commands.send_appstart(), timeout=5)
-            return True
-        except Exception:
-            return False
-
     def set_manual_add_contacts(self, enabled: bool) -> Dict:
         """Enable/disable manual contact approval mode."""
         if not self._radio.is_connected:
