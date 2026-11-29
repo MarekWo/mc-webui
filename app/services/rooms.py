@@ -16,14 +16,33 @@ this service adds what a room needs on top:
 - ``post(pk, text)``: refused before anything is sent when there is no
   session (LoginRequired) or the role cannot post (ReadOnly: the firmware
   drops a guest's post without an ACK, so the retry engine would burn its
-  attempts). The timestamp is max(now, previous + 1) per room: the room
-  drops (but ACKs) a post whose timestamp repeats the previous one.
+  attempts).
+- Post timestamps (``next_timestamp``). simple_room_server keeps one
+  ``last_timestamp`` per client, by OUR clock: a login sets it to the
+  companion's RTC at that moment (BaseChatMesh::sendLogin,
+  getCurrentTimeUnique); a post below it is dropped without an ACK, one
+  equal to it is ACKed but not stored (taken for a retry), and a stored
+  post moves it on (MyMesh.cpp onPeerDataRecv). A plain message carries
+  the timestamp we give it, so a post is stamped max(radio clock estimate,
+  login + 1, previous post + 1). The radio clock is read (CMD_GET_DEVICE_TIME)
+  right after each login: its offset from the host clock gives the
+  estimate, and the reading + 1 bounds the login's own timestamp from
+  above. Without a reading the host clock stands in (ClockService keeps
+  the RTC from falling behind it). The room's server_timestamp is on the
+  room's clock and says nothing about ours, so it is not used. The 2.x DM
+  route stamps sends to a room the same way (DeviceManager.send_dm); it
+  does not require a login (2.x always let the owner post).
 - Session state beyond the login (last heard, stale after a radio
   disconnect) lives here, not in RepeaterService.sessions, which the 2.x
   session route serves as is.
 - Auto re-login of rooms with ``auto_login`` on and a saved password: after
   every connect and every ``MC_ROOM_RELOGIN_HOURS`` hours, on a worker
   thread (a login blocks for up to 75 s), one room at a time, spaced apart.
+  At most one pass per MIN_PASS_GAP_SEC (a flapping connection), rooms
+  logged in less than RECENT_LOGIN_SEC ago are left alone, and auto_login
+  is read again right before each login (a logout in between wins).
+- ``login(save=True)`` does not keep a password that only granted guest
+  (a wrong password on a room with allow.read.only): the result says so.
 
 The password is a call argument only: never logged, never in an operation's
 target, result or error (the ``room.login`` capability is ``sensitive``).
@@ -43,6 +62,10 @@ ROOM_TYPE = 3
 BACKLOG_SLACK_SEC = 60
 RELOGIN_SPACING_SEC = 5.0
 CONNECT_DELAY_SEC = 5.0
+RECENT_LOGIN_SEC = 600
+MIN_PASS_GAP_SEC = 600
+NOT_SAVED_GUEST = ('password_not_saved: the room granted only the guest role '
+                   '(a wrong password on a room that allows read-only access)')
 
 
 class NotARoom(LookupError):
@@ -71,6 +94,9 @@ class RoomService:
         self._lock = threading.Lock()    # guards _state and _last_post_ts
         self._state: Dict[str, dict] = {}        # pk -> {last_heard, stale}
         self._last_post_ts: Dict[str, int] = {}
+        self._login_ts: Dict[str, int] = {}      # pk -> upper bound of the login's timestamp
+        self._clock_offset: Optional[float] = None   # radio RTC - host clock, seconds
+        self._last_pass_at: Optional[float] = None
         self._gen = 0                    # bumped per re-login pass: a newer pass stops an older one
         self._stop = threading.Event()
         self._timer: Optional[threading.Thread] = None
@@ -111,18 +137,39 @@ class RoomService:
             password = saved or ''
         result = self._repeaters.login(key, password)
         role = role_from_login(result)
+        radio_now = self._radio_time()
         now = self._now()
         with self._lock:
             self._state[key] = {'last_heard': now, 'stale': False}
+            if radio_now is not None:
+                self._clock_offset = radio_now - now
+                self._login_ts[key] = radio_now + 1
+            else:
+                self._login_ts[key] = int(now) + 1
         db = self._db()
         db.update_room_login(key, int(now), role, result.get('server_timestamp'))
+        out = {}
         if save and given:
-            db.set_room_password(key, given)
+            if role == 'guest':
+                out['warning'] = NOT_SAVED_GUEST
+            else:
+                db.set_room_password(key, given)
         logger.info(f"Room {key[:12]}: logged in as {role}")
         session = self._repeaters.session(key) or {}
-        return {'role': role, 'can_post': can_post(role),
-                'server_timestamp': result.get('server_timestamp'),
-                'logged_in_at': session.get('logged_in_at')}
+        out.update({'role': role, 'can_post': can_post(role),
+                    'server_timestamp': result.get('server_timestamp'),
+                    'logged_in_at': session.get('logged_in_at')})
+        return out
+
+    def _radio_time(self) -> Optional[int]:
+        """The companion's RTC (a local command), or None."""
+        clock = getattr(self._radio, 'clock', None)
+        try:
+            value = (clock.get() or {}).get('time') if clock is not None else None
+        except Exception as e:
+            logger.debug(f"Radio clock not read after a room login: {e}")
+            return None
+        return int(value) if isinstance(value, (int, float)) and value > 0 else None
 
     def logout(self, public_key: str) -> None:
         """Local logout (when connected), drop the session, auto-login off."""
@@ -135,11 +182,19 @@ class RoomService:
                     pass
         finally:
             # Even when the radio refused or timed out: logout means no
-            # session and no auto re-login here
-            self._repeaters.sessions.pop(key, None)
+            # session and no auto re-login here. Auto-login first, then the
+            # session under the repeater lock, so a re-login running now
+            # finishes before the pop and the pass sees auto_login off.
+            self._db().save_room_settings(key, auto_login=False)
+            locked = self._repeaters.lock.acquire(timeout=getattr(self._repeaters, 'LOCK_WAIT', 180))
+            try:
+                self._repeaters.sessions.pop(key, None)
+            finally:
+                if locked:
+                    self._repeaters.lock.release()
             with self._lock:
                 self._state.pop(key, None)
-            self._db().save_room_settings(key, auto_login=False)
+                self._login_ts.pop(key, None)
 
     # -- posting --------------------------------------------------------------
 
@@ -153,10 +208,35 @@ class RoomService:
         role = role_from_login(session)
         if not can_post(role):
             raise ReadOnly(f'The room granted the {role} role, which cannot post')
+        return self._radio.send_dm(key, text, timestamp=self.next_timestamp(key))
+
+    def next_timestamp(self, public_key: str) -> int:
+        """The timestamp of the next post to this room (see the module text):
+        max(radio clock estimate, login + 1, previous post + 1)."""
+        key = (public_key or '').lower()
+        session = self._repeaters.session(key) or {}
         with self._lock:
-            ts = max(int(self._now()), self._last_post_ts.get(key, 0) + 1)
+            offset = self._clock_offset or 0.0
+            floor = self._login_ts.get(key, 0)
+            if not floor and session.get('logged_in_at'):
+                # A login made elsewhere (the 2.x console): its host time, moved
+                # onto the radio clock, plus the same margin
+                floor = int(session['logged_in_at'] + offset) + 1
+            ts = max(int(self._now() + offset), floor + 1, self._last_post_ts.get(key, 0) + 1)
             self._last_post_ts[key] = ts
-        return self._radio.send_dm(key, text, timestamp=ts)
+        return ts
+
+    def timestamp_for_recipient(self, recipient: str) -> Optional[int]:
+        """For the 2.x DM path: the post timestamp when ``recipient`` (a key
+        or unique prefix) is a room server on the radio, else None."""
+        match = getattr(self._radio, '_match_contact_key', None)
+        try:
+            found = match(recipient) if match else []
+        except Exception:
+            found = []
+        if len(found) != 1 or found[0].get('type') != ROOM_TYPE:
+            return None
+        return self.next_timestamp((found[0].get('public_key') or '').lower())
 
     # -- session state ----------------------------------------------------------
 
@@ -224,20 +304,48 @@ class RoomService:
             return []
         return [r['public_key'] for r in rooms if r.get('auto_login') and r.get('has_password')]
 
+    def _pass_stopped(self, gen) -> bool:
+        return ((gen is not None and gen != self._gen) or self._stop.is_set()
+                or not getattr(self._radio, 'is_connected', False))
+
+    def _still_wanted(self, key: str) -> bool:
+        """Right before a login: auto_login still on, a password still saved,
+        and no recent session (a logout in between wins)."""
+        try:
+            room = self._db().get_room(key) or {}
+        except Exception:
+            return False
+        if not (room.get('auto_login') and room.get('has_password')):
+            return False
+        session = self._repeaters.session(key) or {}
+        at = session.get('logged_in_at')
+        return not (at and self._now() - at < RECENT_LOGIN_SEC)
+
     def relogin_pass(self, gen: Optional[int] = None, delay: float = 0.0) -> int:
         """Log in again to every auto-login room with a saved password, one at
-        a time. Stops when a newer pass starts or the radio goes away.
-        Returns the number of successful logins."""
+        a time. Stops when a newer pass starts or the radio goes away; at most
+        one pass per MIN_PASS_GAP_SEC. Returns the number of successful logins."""
         if delay and self._stop.wait(delay):
             return 0
+        if self._pass_stopped(gen):
+            return 0
+        with self._lock:
+            now = self._now()
+            if self._last_pass_at is not None and now - self._last_pass_at < MIN_PASS_GAP_SEC:
+                logger.info("Room re-login skipped: the last pass was less than "
+                            f"{MIN_PASS_GAP_SEC // 60} min ago")
+                return 0
+            self._last_pass_at = now
         done = 0
         for i, key in enumerate(self._candidates()):
-            if gen is not None and gen != self._gen:
-                return done
-            if self._stop.is_set() or not getattr(self._radio, 'is_connected', False):
+            if self._pass_stopped(gen):
                 return done
             if i and self.spacing and self._stop.wait(self.spacing):
                 return done
+            if self._pass_stopped(gen):        # the wait may have outlived the pass
+                return done
+            if not self._still_wanted(key):
+                continue
             try:
                 self.login(key)
                 done += 1

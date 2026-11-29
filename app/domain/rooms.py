@@ -8,7 +8,11 @@ Firmware references (MeshCore simple_room_server/MyMesh.cpp, ClientACL.h):
   password with allow.read.only on -> guest (role 0). Blank password resumes
   an existing ACL entry with whatever role it had.
 - A plain post from a role-0 client is dropped with no ACK; every other role
-  (read-only included: the room server checks only for role 0) is stored.
+  (read-only included: the room server checks only for role 0) is stored,
+  if its timestamp passes the replay check: the room keeps the client's
+  last timestamp (by the client's clock, first set by the login), drops a
+  lower one without an ACK and ACKs an equal one without storing it
+  (app/services/rooms.py next_timestamp).
 - LOGIN_SUCCESS legacy byte (meshcore `permissions`): 1 admin, 2 role 0,
   0 anything else. `acl_permissions` (the full ACL byte) and
   `server_timestamp` exist only on newer firmware (companion v1.10+).

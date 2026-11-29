@@ -17,7 +17,7 @@ from app.radio.commands import NotConnected, RadioTimeout  # noqa: E402
 from app.services.rooms import (  # noqa: E402
     LoginRequired, NotARoom, ReadOnly, RoomPasswordUnreadable,
 )
-from tests.fakes import FakeClock, contact, login_success, msg_sent  # noqa: E402
+from tests.fakes import FakeClock, contact, login_success, msg_sent, ok  # noqa: E402
 
 START = FakeClock.START
 
@@ -64,8 +64,14 @@ class TestLogin:
 
     def test_save_keeps_the_password(self, room, db):
         grant(room)
-        room.dm.rooms.login(ROOM, 'secret', save=True)
-        assert db.get_room_password(ROOM) == 'secret'
+        out = room.dm.rooms.login(ROOM, 'secret', save=True)
+        assert db.get_room_password(ROOM) == 'secret' and 'warning' not in out
+
+    def test_a_guest_only_password_is_not_saved(self, room, db):
+        grant(room, acl=0)
+        out = room.dm.rooms.login(ROOM, 'wrong', save=True)
+        assert db.get_room_password(ROOM) is None
+        assert out['warning'].startswith('password_not_saved')
 
     def test_none_uses_the_saved_password(self, room, db):
         db.set_room_password(ROOM, 'stored')
@@ -177,9 +183,46 @@ class TestPost:
             room.commands.reply('send_msg', msg_sent(f'0000000{i + 1}'))
             room.dm.rooms.post(ROOM, f'post {i}')
         stamps = [c.kwargs['timestamp'] for c in room.commands.called('send_msg')]
-        assert stamps == [int(START), int(START) + 1, int(START) + 2]
-        rows = db.get_dm_messages(ROOM) if hasattr(db, 'get_dm_messages') else None
-        assert rows is None or len(rows) == 3
+        # No radio clock reading: the host clock; the login took START (+1 margin)
+        assert stamps == [int(START) + 2, int(START) + 3, int(START) + 4]
+
+    def test_radio_clock_ahead(self, room):
+        # The room compares against OUR radio's clock: a radio 500 s ahead of
+        # the host must post above the login it stamped, not at host time
+        grant(room)
+        room.commands.reply('get_time', ok({'time': int(START) + 500}))
+        room.dm.rooms.login(ROOM, 'x')
+        room.commands.reply('send_msg', msg_sent('00000001'))
+        room.dm.rooms.post(ROOM, 'p')
+        assert room.commands.called('send_msg')[0].kwargs['timestamp'] == int(START) + 502
+        room.clock.advance(100)
+        room.commands.reply('send_msg', msg_sent('00000002'))
+        room.dm.rooms.post(ROOM, 'q')
+        assert room.commands.called('send_msg')[1].kwargs['timestamp'] == int(START) + 600
+
+    def test_radio_clock_behind(self, room):
+        grant(room)
+        room.commands.reply('get_time', ok({'time': int(START) - 50}))
+        room.dm.rooms.login(ROOM, 'x')
+        assert room.dm.rooms.next_timestamp(ROOM) == int(START) - 48
+        room.clock.advance(60)
+        assert room.dm.rooms.next_timestamp(ROOM) == int(START) + 10
+
+    def test_console_login_floor(self, room):
+        room.dm.repeaters.sessions[ROOM] = {'acl_permissions': 2,
+                                             'logged_in_at': room.clock.now + 30}
+        assert room.dm.rooms.next_timestamp(ROOM) == int(START) + 32
+
+    def test_2x_dm_route_to_a_room_is_stamped(self, room):
+        grant(room)
+        room.commands.reply('get_time', ok({'time': int(START) + 500}))
+        room.dm.rooms.login(ROOM, 'x')
+        room.commands.reply('send_msg', msg_sent('00000001'), msg_sent('00000002'))
+        assert room.dm.send_dm(ROOM[:12], 'via 2.x')['success'] is True
+        assert room.commands.called('send_msg')[0].kwargs['timestamp'] == int(START) + 502
+        room.mc.add(contact('c1' * 32, 'Kosu', type=1))
+        room.dm.send_dm('c1' * 32, 'plain')
+        assert room.commands.called('send_msg')[1].kwargs['timestamp'] == int(START)
 
 
 class TestSessionState:
@@ -230,6 +273,27 @@ class TestRelogin:
         room.dm.rooms.spacing = 0
         assert room.dm.rooms.relogin_pass() == 0            # no answer
         assert db.get_room(ROOM)['auto_login'] is True
+
+    def test_one_pass_per_gap_and_recent_sessions_skipped(self, room, db):
+        db.save_room_settings(ROOM, auto_login=True)
+        db.set_room_password(ROOM, 'stored')
+        grant(room)
+        room.dm.rooms.spacing = 0
+        assert room.dm.rooms.relogin_pass() == 1
+        room.clock.advance(60)
+        assert room.dm.rooms.relogin_pass() == 0              # flapping: too soon
+        room.clock.advance(600)
+        room.dm.repeaters.sessions[ROOM]['logged_in_at'] = room.clock.now - 30
+        assert room.dm.rooms.relogin_pass() == 0              # a recent session
+        assert len(room.commands.called('send_login')) == 1
+
+    def test_logout_during_a_pass_wins(self, room, db):
+        db.save_room_settings(ROOM, auto_login=True)
+        db.set_room_password(ROOM, 'stored')
+        db.save_room_settings(ROOM, auto_login=False)       # what a logout writes first
+        room.dm.rooms.spacing = 0
+        assert room.dm.rooms.relogin_pass() == 0
+        assert room.commands.called('send_login') == []
 
     def test_a_newer_pass_stops_an_older_one(self, room, db):
         db.save_room_settings(ROOM, auto_login=True)

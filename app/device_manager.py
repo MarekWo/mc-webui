@@ -1567,6 +1567,14 @@ class DeviceManager:
 
     def send_dm(self, recipient_pubkey: str, text: str, timestamp: Optional[int] = None):
         if timestamp is None:
+            # A room server (R18 review M2): its replay guard wants the post
+            # timestamp RoomService computes, also from the 2.x DM route
+            try:
+                timestamp = self.rooms.timestamp_for_recipient(recipient_pubkey)
+            except Exception as e:
+                logger.debug(f"Room timestamp not computed: {e}")
+                timestamp = None
+        if timestamp is None:
             return self.direct.send_dm(recipient_pubkey, text)
         return self.direct.send_dm(recipient_pubkey, text, timestamp=timestamp)
 
