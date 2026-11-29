@@ -375,3 +375,32 @@ def test_send_times_out_on_a_peer_that_stops_reading(ws_module):
     finally:
         a.close()
         b.close()
+
+
+def test_notify_frames_follow_role_and_device_switch(live):
+    """R17 end to end: a received message on the bus becomes a live notify
+    frame for whoever may see it; a device that switched off gets none."""
+    from app.events.bus import OWNER_ONLY
+    app = live()
+    owner, _ = ready(app)
+    viewer, _ = ready(app, role='viewer')
+    quiet, quiet_paired = ready(app)
+    for ws in (owner, viewer, quiet):
+        recv_until(ws, 'caught_up')
+    c = app.test_client()
+    c.environ_base['HTTP_X_MC_TOKEN'] = quiet_paired['token']
+    r = c.patch('/api/v1/notifications/settings', json={'enabled': False})
+    assert r.status_code == 200 and r.get_json()['settings']['enabled'] is False
+    bus = app.device_manager.events
+    bus.publish('new_message', {'type': 'dm', 'contact_pubkey': 'ab' * 32, 'sender': 'Rep',
+                                'content': 'reply', 'id': 1, 'txt_type': 1, OWNER_ONLY: True})
+    bus.publish('new_message', {'type': 'channel', 'channel_idx': 0, 'sender': 'Bob',
+                                'content': 'hello', 'id': 2, 'timestamp': 1})
+    o = [f for f in recv_until(owner, 'notify') + recv_until(owner, 'notify') if f['type'] == 'notify']
+    assert [f['notify']['message'] for f in o] == ['dm:1', 'cm:2']
+    v = [f for f in recv_until(viewer, 'notify') if f['type'] == 'notify']
+    assert [f['notify']['message'] for f in v] == ['cm:2']
+    with pytest.raises(AssertionError):
+        recv_until(quiet, 'notify', timeout=0.5)
+    for ws in (owner, viewer, quiet):
+        ws.close()

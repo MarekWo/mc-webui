@@ -161,6 +161,21 @@ class AuthRepository:
                 (name, role, device_id))
             return cur.rowcount == 1
 
+    def set_device_notify(self, device_id: int, enabled: Optional[bool] = None,
+                          sound: Optional[bool] = None) -> bool:
+        """Per-device notification settings (m0003); None keeps a value."""
+        return self._write(self._set_device_notify, device_id,
+                           None if enabled is None else int(bool(enabled)),
+                           None if sound is None else int(bool(sound)))
+
+    def _set_device_notify(self, device_id, enabled, sound):
+        with self._provider.transaction() as conn:
+            cur = conn.execute(
+                "UPDATE devices SET notify_enabled = COALESCE(?, notify_enabled), "
+                "notify_sound = COALESCE(?, notify_sound) WHERE id = ?",
+                (enabled, sound, device_id))
+            return cur.rowcount == 1
+
     def touch_device(self, device_id: int, at: int, ip: Optional[str]) -> None:
         self._write_async(self._touch_device, device_id, at, ip)
 

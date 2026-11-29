@@ -417,9 +417,35 @@ class AuthService:
         return {'token': token, 'device_id': device_id, 'role': role, 'name': name}
 
     def list_devices(self) -> List[Dict]:
-        return [{k: row[k] for k in ('id', 'name', 'role', 'paired_via', 'created_at',
-                                     'last_seen_at', 'last_seen_ip', 'user_agent')}
-                for row in self.repo.list_devices()]
+        return [self._device_dict(row) for row in self.repo.list_devices()]
+
+    @staticmethod
+    def _device_dict(row) -> Dict:
+        d = {k: row[k] for k in ('id', 'name', 'role', 'paired_via', 'created_at',
+                                 'last_seen_at', 'last_seen_ip', 'user_agent')}
+        d['notify_enabled'] = bool(row.get('notify_enabled', 1))
+        d['notify_sound'] = bool(row.get('notify_sound', 1))
+        return d
+
+    # -- per-device notification settings (R17, server DB m0003) ------------
+
+    def device_notify(self, device_id: Optional[int]) -> Optional[Dict]:
+        """{'enabled', 'sound'} of a paired device, None for no such device."""
+        if device_id is None:
+            return None
+        row = self.repo.get_device(device_id)
+        if row is None:
+            return None
+        return {'enabled': bool(row.get('notify_enabled', 1)),
+                'sound': bool(row.get('notify_sound', 1))}
+
+    def set_device_notify(self, device_id: int, enabled: Optional[bool] = None,
+                          sound: Optional[bool] = None) -> Optional[Dict]:
+        """Change them; returns the new settings, None for no such device."""
+        if enabled is not None or sound is not None:
+            if not self.repo.set_device_notify(device_id, enabled, sound):
+                return None
+        return self.device_notify(device_id)
 
     def update_device(self, device_id: int, name=None, role=None) -> bool:
         if role is not None and role not in ROLES:

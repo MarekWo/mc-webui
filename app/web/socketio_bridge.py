@@ -34,11 +34,22 @@ ROUTES = {
 
 
 class SocketIOBridge:
-    def __init__(self, socketio):
+    def __init__(self, socketio, notifications=None):
         self.socketio = socketio
+        # app.services.notifications.NotificationDispatcher, or None. Set
+        # after construction too (create_app builds the bus first).
+        self.notifications = notifications
 
     def __call__(self, topic, payload):
         event, namespace = ROUTES[topic]
+        if topic == 'new_message' and isinstance(payload, dict) and self.notifications is not None:
+            # R17: the server's decision rides along; the web UI alerts on it
+            # instead of evaluating profiles itself. A copy: the bus payload
+            # is shared with the other subscribers.
+            try:
+                payload = dict(payload, notify=self.notifications.annotate(payload))
+            except Exception:
+                pass            # the message still goes out; the UI fails open
         if isinstance(payload, dict) and OWNER_ONLY in payload:
             owner_only = payload[OWNER_ONLY]
             payload = {k: v for k, v in payload.items() if k != OWNER_ONLY}
@@ -48,5 +59,7 @@ class SocketIOBridge:
         self.socketio.emit(event, payload, namespace=namespace)
 
 
-def attach(bus, socketio):
-    return bus.subscribe(SocketIOBridge(socketio), topics=ROUTES.keys())
+def attach(bus, socketio, notifications=None):
+    bridge = SocketIOBridge(socketio, notifications)
+    bridge.subscription = bus.subscribe(bridge, topics=ROUTES.keys())
+    return bridge

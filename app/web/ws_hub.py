@@ -23,7 +23,11 @@ CLOSE_REVOKED = 4001
 CLOSE_SHUTDOWN = 1001
 
 OPERATION_TOPICS = ('operation.started', 'operation.progress', 'operation.finished')
-TOPICS = ('sync.event', 'device_status') + OPERATION_TOPICS
+NOTIFY_TOPIC = 'notify'
+TOPICS = ('sync.event', 'device_status', NOTIFY_TOPIC) + OPERATION_TOPICS
+
+# Payload key (bool) of a notify for owners only; mirrors app.events.bus.
+_OWNER_ONLY = 'owner_only'
 
 
 class WsClient:
@@ -39,6 +43,11 @@ class WsClient:
         self._items: deque = deque()
         self._cond = threading.Condition()
         self.closing: Optional[Tuple[int, str]] = None
+        # R17: a paired device's own switches (server DB devices row); a
+        # browser session or anonymous client has none and gets every
+        # notify it may see (its master switch is local).
+        self.notify_enabled = True
+        self.notify_sound = True
 
     def offer(self, item) -> bool:
         """Queue ``item`` (log_id, seq, frame); False when closing or full."""
@@ -77,10 +86,13 @@ def _default_render(event: dict) -> Tuple[Optional[str], Optional[int], dict]:
 class WsHub:
     def __init__(self, render: Callable[[dict], Tuple[Optional[str], Optional[int], dict]] = None,
                  visible_to: Callable[[str, str], bool] = None, operations=None,
-                 queue_size: int = 1000):
+                 queue_size: int = 1000,
+                 notify_prefs: Callable[[Any], Optional[dict]] = None):
         self._render = render or _default_render
         self._visible = visible_to or (lambda role, type_: True)
         self._operations = operations
+        # R17: client -> {'enabled', 'sound'} of its device row, or None
+        self._notify_prefs = notify_prefs
         self.queue_size = queue_size
         self._clients: Dict[int, WsClient] = {}
         self._lock = threading.Lock()
@@ -106,6 +118,15 @@ class WsHub:
     def register(self, client: WsClient) -> None:
         with self._lock:
             self._clients[id(client)] = client
+        # Read the device's switches after registering: a change committed
+        # meanwhile is either read here or applied by set_notify_prefs.
+        if self._notify_prefs is not None:
+            try:
+                prefs = self._notify_prefs(client)
+            except Exception:
+                prefs = None
+            if prefs:
+                client.notify_enabled, client.notify_sound = prefs['enabled'], prefs['sound']
 
     def unregister(self, client: WsClient) -> None:
         with self._lock:
@@ -122,6 +143,8 @@ class WsHub:
             self._fan_event(payload)
         elif topic in OPERATION_TOPICS:
             self._fan_operation(topic, payload)
+        elif topic == NOTIFY_TOPIC:
+            self._fan_notify(payload)
         elif topic == 'device_status':
             frame = json.dumps({'type': 'device_status', 'status': payload}, default=str)
             for c in self.clients():
@@ -137,6 +160,45 @@ class WsHub:
             else:
                 # Still tell the client how far it got, so its cursor advances.
                 c.offer((log_id, seq, None))
+
+    def _fan_notify(self, payload: dict) -> None:
+        """A live-only ``notify`` frame (R17): no log position, no cursor.
+
+        Reaches a client only when it may see the message: an owner-only
+        notify (a DM from a non-chat contact, a CLI text) goes to owners,
+        and so does any DM with a txt_type (belt and braces: the read model
+        hides those from viewers). A device with notifications off gets none.
+        """
+        if not isinstance(payload, dict):
+            return
+        owner_only = bool(payload.get(_OWNER_ONLY)) or (
+            payload.get('reason') == 'dm' and bool(payload.get('txt_type')))
+        body = {k: v for k, v in payload.items() if k != _OWNER_ONLY}
+        frames = {}
+        for c in self.clients():
+            if owner_only and c.role != 'owner':
+                continue
+            if not c.notify_enabled:
+                continue
+            sound = bool(c.notify_sound)
+            if sound not in frames:
+                frames[sound] = json.dumps({'type': 'notify', 'notify': dict(body, sound=sound)},
+                                           default=str)
+            c.offer((None, None, frames[sound]))
+
+    def set_notify_prefs(self, key: str, enabled: Optional[bool] = None,
+                         sound: Optional[bool] = None) -> int:
+        """Apply a device's changed switches to its live sockets."""
+        n = 0
+        for c in self.clients():
+            if c.key != key:
+                continue
+            if enabled is not None:
+                c.notify_enabled = bool(enabled)
+            if sound is not None:
+                c.notify_sound = bool(sound)
+            n += 1
+        return n
 
     def _fan_operation(self, topic: str, payload: dict) -> None:
         frame = json.dumps({'type': 'operation', 'event': topic, 'operation': payload}, default=str)

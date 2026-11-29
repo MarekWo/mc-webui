@@ -16,6 +16,8 @@ import re
 import time
 from typing import Callable, Dict, List, Optional, Tuple
 
+from app.domain.notify_rules import channel_attention
+
 DEFAULT_PAGE = 50
 MAX_PAGE = 200
 MAX_IDS = 200
@@ -85,9 +87,12 @@ DM_OWNER_ONLY = 'DMs to repeaters, rooms and sensors are owner-only'
 
 
 class ConversationService:
-    def __init__(self, db: Callable, chat_only: bool = False):
+    def __init__(self, db: Callable, chat_only: bool = False,
+                 notify_context: Optional[Callable] = None):
         self._db = db          # callable -> Database
         self._chat_only = chat_only     # viewers: chat DMs only
+        # R17: callable -> (NotifyContext, own_name), for attention_count
+        self._notify_context = notify_context
 
     # -- conversations -------------------------------------------------------
 
@@ -98,11 +103,33 @@ class ConversationService:
         dms_rows = db.direct_messages_by_ids([d['last_id'] for d in dms if d['last_id']],
                                              chat_only=self._chat_only)
         out = []
+        ctx = own = None
+        if self._notify_context is not None and channels:
+            ctx, own = self._notify_context()
         for c in channels:
-            out.append({'kind': 'c', **c, 'last': cms.get(c['last_id'])})
+            out.append({'kind': 'c', **c, 'last': cms.get(c['last_id']),
+                        'attention_count': self._channel_attention(db, c, ctx, own)})
         for d in dms:
-            out.append({'kind': 'd', **d, 'last': dms_rows.get(d['last_id'])})
+            out.append({'kind': 'd', **d, 'last': dms_rows.get(d['last_id']),
+                        'attention_count': d.get('unread_count') or 0})
         return out
+
+    @staticmethod
+    def _channel_attention(db, c: Dict, ctx, own) -> int:
+        """Unread messages that call for attention (R17): none on a muted
+        channel, only those passing the profile on a profile channel."""
+        unread = c.get('unread_count') or 0
+        if ctx is None or not unread:
+            return 0 if c.get('muted') else unread
+        if c.get('muted'):
+            return 0
+        if not c.get('notify_profile') or c['notify_profile'] not in ctx.profiles:
+            return unread
+        n = 0
+        for m in db.unread_channel_texts(c['channel_id'], c.get('read_ts') or 0):
+            if channel_attention(ctx, c.get('idx'), m.get('sender'), m.get('content'), own).alerts:
+                n += 1
+        return n
 
     def list(self) -> List[Dict]:
         db = self._db()

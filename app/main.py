@@ -405,7 +405,13 @@ def create_app(testing=False, database=None, manager=None, server_database=None,
     # One bus per app: create_app() runs many times in tests, while `socketio`
     # is module-global, so a shared bus would collect duplicate subscribers.
     events = EventBus()
-    wire_event_subscribers(events, socketio)
+    # R17: one notification decision per message, on the server. Built
+    # before the database and the radio exist, so both are looked up late.
+    from app.services.notifications import NotificationDispatcher
+    notifications = NotificationDispatcher(get_db=lambda: getattr(app, 'db', None),
+                                           own_name=runtime_config.get_device_name)
+    app.notifications = notifications
+    wire_event_subscribers(events, socketio, notifications)
     app.events = events
 
     # Initialize in-memory log handler (ring buffer + WebSocket broadcast)
@@ -495,9 +501,19 @@ def create_app(testing=False, database=None, manager=None, server_database=None,
     # and device status the manager's bus (another one in tests).
     from app.services import sync as sync_feed
     from app.web.ws_hub import WsHub
+    def _device_notify_prefs(client):
+        p = client.principal
+        if getattr(p, 'kind', None) != 'token' or app.auth_guard.service is None:
+            return None
+        return app.auth_guard.service.device_notify(p.device_id)
+
     ws_hub = WsHub(render=sync_feed.render, visible_to=sync_feed.visible_to,
-                   operations=getattr(device_manager, 'operations', None))
+                   operations=getattr(device_manager, 'operations', None),
+                   notify_prefs=_device_notify_prefs)
     ws_hub.attach(events, getattr(device_manager, 'events', None))
+    # After the bridge (wired above) and the hub: delivery is in subscription
+    # order, so the Socket.IO new_message goes out before its notify frame.
+    notifications.attach(events, getattr(device_manager, 'events', None))
     app.ws_hub = ws_hub
     from app.api.v1.ws import SERVER_OPTIONS
     app.config['SOCK_SERVER_OPTIONS'] = dict(SERVER_OPTIONS)

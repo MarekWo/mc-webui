@@ -103,6 +103,8 @@ def expected_role(method: str, flask_rule: str) -> str:
         return 'public'
     if method == 'get':
         return 'viewer' if key in roles.VIEWER_READ else 'owner'
+    if key in roles.SELF_WRITE:
+        return 'viewer'
     return 'viewer_send' if key in roles.VIEWER_SEND else 'owner'
 
 
@@ -282,6 +284,15 @@ def _conversations(ctx):
                     cm=f'cm:{first}', cm2=f'cm:{second}', dm=f'dm:{dm_in}')
 
 
+def _profiles(ctx):
+    """_conversations plus a profile on 'ping': of the channel's two unread
+    messages from others one passes it."""
+    _conversations(ctx)
+    ctx.db.insert_channel_message(1, 'Kosu', 'ping all', 1004)
+    ctx.db.set_setting_json('notification_profiles', [
+        {'id': 'p1', 'name': 'Pings', 'match': 'any', 'rules': [{'type': 'text', 'value': 'ping'}]}])
+
+
 def _radio_replies(reply):
     def setup(ctx):
         _conversations(ctx)
@@ -431,6 +442,48 @@ CASES = [
          check=lambda ctx, b: (b['device']['lat'], b['device']['lon']) == (52.0, 21.0)),
     Case('GET', f'{V1}/device', 200, 'auth_off', name='empty',
          check=lambda ctx, b: b['device']['public_key'] is None),
+    # -- notifications (R17) ------------------------------------------------------
+    Case('PATCH', f'{V1}/channels/{{channel_id}}', 200, 'owner', setup=_profiles,
+         url=f'{V1}/channels/{{cid}}', json={'notify_profile': 'p1'},
+         check=lambda ctx, b: b['conversation']['notify_profile'] == 'p1'
+         and b['conversation']['muted'] is False and b['conversation']['attention_count'] == 1
+         and b['conversation']['unread_count'] == 2),
+    Case('PATCH', f'{V1}/channels/{{channel_id}}', 200, 'owner', setup=_profiles, name='mute',
+         url=f'{V1}/channels/{{cid}}', json={'muted': True, 'favorite': True},
+         check=lambda ctx, b: b['conversation']['muted'] and b['conversation']['favorite']
+         and b['conversation']['notify_profile'] is None
+         and b['conversation']['attention_count'] == 0),
+    Case('PATCH', f'{V1}/channels/{{channel_id}}', 400, 'owner', setup=_profiles,
+         url=f'{V1}/channels/{{cid}}', json={'notify_profile': 'nope'}),
+    Case('PATCH', f'{V1}/channels/{{channel_id}}', 400, 'owner', setup=_profiles, name='bool',
+         url=f'{V1}/channels/{{cid}}', json={'muted': 'yes'}),
+    Case('PATCH', f'{V1}/channels/{{channel_id}}', 404, 'owner', url=f'{V1}/channels/nope',
+         json={'muted': True}),
+    Case('PATCH', f'{V1}/channels/{{channel_id}}', 403, 'viewer', setup=_profiles,
+         url=f'{V1}/channels/{{cid}}', json={'muted': True}),
+    Case('GET', f'{V1}/notification-profiles', 200, 'viewer', setup=_profiles,
+         check=lambda ctx, b: [p['id'] for p in b['profiles']] == ['p1']),
+    Case('GET', f'{V1}/notifications/settings', 200, 'viewer',
+         check=lambda ctx, b: b['settings'] == {'enabled': True, 'sound': True, 'stored': True}),
+    Case('GET', f'{V1}/notifications/settings', 200, 'owner', name='session',
+         check=lambda ctx, b: b['settings']['stored'] is False),
+    Case('PATCH', f'{V1}/notifications/settings', 200, 'viewer', json={'sound': False},
+         check=lambda ctx, b: b['settings'] == {'enabled': True, 'sound': False, 'stored': True}),
+    Case('PATCH', f'{V1}/notifications/settings', 200, 'owner_token', name='owner token',
+         json={'enabled': False, 'device_id': 999},
+         check=lambda ctx, b: b['settings']['enabled'] is False),
+    Case('PATCH', f'{V1}/notifications/settings', 400, 'viewer', json={'enabled': 1}),
+    Case('PATCH', f'{V1}/notifications/settings', 400, 'viewer', name='empty', json={}),
+    Case('PATCH', f'{V1}/notifications/settings', 409, 'owner', json={'enabled': False}),
+    Case('PATCH', f'{V1}/notifications/settings', 403, 'owner', name='no csrf',
+         setup=lambda ctx: ctx.client.environ_base.pop('HTTP_X_CSRF_TOKEN'),
+         json={'enabled': False}),
+    Case('PATCH', f'{V1}/notifications/settings', 409, 'auth_off', name='auth off',
+         json={'enabled': False}),
+    Case('PATCH', f'{V1}/auth/devices/{{device_id}}', 200, 'owner', setup=_pair_device,
+         name='notify', json={'notify_sound': False},
+         check=lambda ctx, b: b['device']['notify_sound'] is False
+         and b['device']['notify_enabled'] is True),
     # -- sending ----------------------------------------------------------------
     Case('POST', f'{V1}/conversations/{{conversation_id}}/messages', 201, 'owner', radio=True,
          setup=_conversations, url=f'{V1}/conversations/{{conv}}/messages',

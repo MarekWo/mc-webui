@@ -732,6 +732,9 @@ class Database:
     def channel_summaries(self, *args, **kwargs):
         return self.read_model.channel_summaries(*args, **kwargs)
 
+    def unread_channel_texts(self, *args, **kwargs):
+        return self.read_model.unread_channel_texts(*args, **kwargs)
+
     def dm_summaries(self, *args, **kwargs):
         return self.read_model.dm_summaries(*args, **kwargs)
 

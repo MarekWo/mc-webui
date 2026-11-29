@@ -12,8 +12,12 @@ def _invalidate_contacts_cache(topic, payload):
     api.invalidate_contacts_cache()
 
 
-def wire_event_subscribers(bus, socketio):
-    """Attach the Socket.IO bridge and the contacts-cache hook to ``bus``."""
-    socketio_bridge.attach(bus, socketio)
+def wire_event_subscribers(bus, socketio, notifications=None):
+    """Attach the Socket.IO bridge and the contacts-cache hook to ``bus``.
+
+    ``notifications`` (R17): the dispatcher whose decision the bridge adds to
+    ``new_message``; also reachable later as ``bus.socketio_bridge``.
+    """
+    bus.socketio_bridge = socketio_bridge.attach(bus, socketio, notifications)
     bus.subscribe(_invalidate_contacts_cache, topics=[CONTACTS_CHANGED])
     return bus

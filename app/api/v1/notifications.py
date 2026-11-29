@@ -1,0 +1,130 @@
+"""Notifications in /api/v1 (R17).
+
+- ``GET|PATCH /notifications/settings``: the caller's own per-device switches
+  (master switch and sound), stored with its device token row. Only a paired
+  device has a row; a browser session keeps its switch locally (Marek,
+  2026-11-29), so GET answers ``stored: false`` and PATCH 409 ``not_a_device``.
+  The device id comes from the authenticated principal only.
+- ``GET /notification-profiles``: the shared profile definitions.
+- ``PATCH /channels/<channel_id>``: owner: mute, favourite, profile.
+
+``notify`` frames themselves go over /api/v1/ws (app/web/ws_hub.py).
+"""
+from flask import current_app, g, jsonify, request
+
+from app.api.v1 import api_v1_bp
+from app.api.v1.errors import error
+from app.services.conversations import is_channel_id
+
+DEFAULTS = {'enabled': True, 'sound': True}
+
+
+def _body() -> dict:
+    data = request.get_json(silent=True)
+    return data if isinstance(data, dict) else {}
+
+
+def _bool_field(body, name):
+    """(present, value); raises ValueError for a non-boolean."""
+    if name not in body:
+        return False, None
+    v = body[name]
+    if not isinstance(v, bool):
+        raise ValueError(f'{name} must be a boolean')
+    return True, v
+
+
+def _service():
+    guard = getattr(current_app, 'auth_guard', None)
+    return getattr(guard, 'service', None)
+
+
+def _settings(prefs, stored):
+    return jsonify({'settings': {'enabled': prefs['enabled'], 'sound': prefs['sound'],
+                                 'stored': stored}})
+
+
+@api_v1_bp.route('/notifications/settings', methods=['GET'])
+def get_notification_settings():
+    p = getattr(g, 'mc_principal', None)
+    svc = _service()
+    if p is not None and p.kind == 'token' and svc is not None:
+        prefs = svc.device_notify(p.device_id)
+        if prefs is not None:
+            return _settings(prefs, True)
+    return _settings(DEFAULTS, False)
+
+
+@api_v1_bp.route('/notifications/settings', methods=['PATCH'])
+def update_notification_settings():
+    p = getattr(g, 'mc_principal', None)
+    svc = _service()
+    if p is None or p.kind != 'token' or p.device_id is None or svc is None:
+        return error('not_a_device', 409,
+                     'only a paired device stores notification settings; '
+                     'a browser keeps its switch locally')
+    body = _body()
+    has_e, enabled = _bool_field(body, 'enabled')
+    has_s, sound = _bool_field(body, 'sound')
+    if not (has_e or has_s):
+        raise ValueError('nothing to change: send enabled and/or sound')
+    prefs = svc.set_device_notify(p.device_id, enabled, sound)
+    if prefs is None:
+        return error('not_found')
+    _refresh_hub(p.device_id, prefs)
+    return _settings(prefs, True)
+
+
+def _refresh_hub(device_id, prefs):
+    hub = getattr(current_app, 'ws_hub', None)
+    if hub is not None:
+        hub.set_notify_prefs(f'device:{device_id}', prefs['enabled'], prefs['sound'])
+
+
+@api_v1_bp.route('/notification-profiles', methods=['GET'])
+def list_notification_profiles():
+    notifications = getattr(current_app, 'notifications', None)
+    profiles = notifications.profiles() if notifications else []
+    return jsonify({'profiles': [{
+        'id': p['id'], 'name': p.get('name') or '', 'match': p.get('match') or 'any',
+        'rules': [dict(r) for r in (p.get('rules') or [])],
+    } for p in profiles]})
+
+
+@api_v1_bp.route('/channels/<channel_id>', methods=['PATCH'])
+def update_channel(channel_id):
+    """Owner: the shared per-channel state (audit section 13 answer 3)."""
+    db = current_app.db
+    rows = db.channel_summaries(channel_id) if is_channel_id(channel_id) else []
+    if not rows:
+        raise LookupError(f'No channel {channel_id[:80]}')
+    row = rows[0]
+    body = _body()
+    has_m, muted = _bool_field(body, 'muted')
+    has_f, favorite = _bool_field(body, 'favorite')
+    has_p = 'notify_profile' in body
+    profile = body.get('notify_profile') if has_p else None
+    if has_p and profile is not None:
+        notifications = getattr(current_app, 'notifications', None)
+        known = {p['id'] for p in (notifications.profiles() if notifications else [])}
+        if not isinstance(profile, str) or profile not in known:
+            raise ValueError('notify_profile must be the id of an existing profile, or null')
+    if not (has_m or has_f or has_p):
+        raise ValueError('nothing to change: send muted, favorite and/or notify_profile')
+    idx = int(row['idx'])
+    if has_m or has_p:
+        new_muted = muted if has_m else bool(row.get('muted'))
+        new_profile = profile if has_p else row.get('notify_profile')
+        if has_p and profile is not None and not has_m:
+            new_muted = False          # choosing a profile unmutes, as in the web UI
+        db.set_channel_notify(idx, new_muted, None if new_muted else new_profile)
+    if has_f:
+        db.set_channel_favorite(idx, favorite)
+    from app.api.v1 import dto
+    from app.services.conversations import ConversationService
+    notifications = getattr(current_app, 'notifications', None)
+    if notifications is not None:
+        notifications.invalidate()
+    item = ConversationService(lambda: db, notify_context=notifications.context_and_name
+                               if notifications else None).get(f'c:{channel_id}')
+    return jsonify({'conversation': dto.conversation(item)})

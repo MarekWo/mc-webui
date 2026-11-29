@@ -151,6 +151,22 @@
         ],
         "type": "object"
       },
+      "ChannelUpdate": {
+        "properties": {
+          "favorite": {
+            "type": "boolean"
+          },
+          "muted": {
+            "type": "boolean"
+          },
+          "notify_profile": {
+            "description": "A profile id, or null for every message. Choosing a profile unmutes the channel",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "Contact": {
         "properties": {
           "blocked": {
@@ -258,6 +274,10 @@
       },
       "Conversation": {
         "properties": {
+          "attention_count": {
+            "description": "Unread messages that call for attention: none on a muted channel, on a profile channel only those passing the profile (R17). unread_count stays the plain count",
+            "type": "integer"
+          },
           "channel": {
             "description": "Channel id (channel conversations)",
             "nullable": true,
@@ -296,6 +316,11 @@
           "name": {
             "type": "string"
           },
+          "notify_profile": {
+            "description": "The channel's notification profile id",
+            "nullable": true,
+            "type": "string"
+          },
           "read_ts": {
             "description": "Read up to (unix seconds), 0 = never",
             "type": "integer"
@@ -305,6 +330,7 @@
           }
         },
         "required": [
+          "attention_count",
           "channel",
           "contact",
           "favorite",
@@ -313,6 +339,7 @@
           "last_message",
           "muted",
           "name",
+          "notify_profile",
           "read_ts",
           "unread_count"
         ],
@@ -393,6 +420,14 @@
           "name": {
             "type": "string"
           },
+          "notify_enabled": {
+            "description": "Notifications for this device (R17)",
+            "type": "boolean"
+          },
+          "notify_sound": {
+            "description": "Play a sound with them",
+            "type": "boolean"
+          },
           "paired_via": {
             "enum": [
               "code",
@@ -418,6 +453,8 @@
           "last_seen_at",
           "last_seen_ip",
           "name",
+          "notify_enabled",
+          "notify_sound",
           "paired_via",
           "role",
           "user_agent"
@@ -453,6 +490,12 @@
         "properties": {
           "name": {
             "type": "string"
+          },
+          "notify_enabled": {
+            "type": "boolean"
+          },
+          "notify_sound": {
+            "type": "boolean"
           },
           "role": {
             "enum": [
@@ -678,6 +721,176 @@
           "has_more",
           "messages"
         ],
+        "type": "object"
+      },
+      "NotificationProfile": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "match": {
+            "enum": [
+              "any",
+              "all"
+            ],
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "rules": {
+            "items": {
+              "properties": {
+                "type": {
+                  "enum": [
+                    "mention",
+                    "text",
+                    "sender"
+                  ],
+                  "type": "string"
+                },
+                "value": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "match",
+          "name",
+          "rules"
+        ],
+        "type": "object"
+      },
+      "NotificationProfileList": {
+        "properties": {
+          "profiles": {
+            "items": {
+              "$ref": "#/components/schemas/NotificationProfile"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "profiles"
+        ],
+        "type": "object"
+      },
+      "NotifyFrame": {
+        "description": "Body of a live-only {\"type\": \"notify\", \"notify\": ...} frame on /api/v1/ws",
+        "properties": {
+          "conversation": {
+            "nullable": true,
+            "type": "string"
+          },
+          "message": {
+            "description": "cm:<id> | dm:<id>",
+            "type": "string"
+          },
+          "preview": {
+            "description": "At most 120 characters",
+            "type": "string"
+          },
+          "profile": {
+            "nullable": true,
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "nullable": true,
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "type": "object"
+          },
+          "reason": {
+            "enum": [
+              "channel",
+              "profile",
+              "dm"
+            ],
+            "type": "string"
+          },
+          "sender": {
+            "type": "string"
+          },
+          "sound": {
+            "type": "boolean"
+          },
+          "title": {
+            "type": "string"
+          },
+          "ts": {
+            "nullable": true,
+            "type": "integer"
+          },
+          "txt_type": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "conversation",
+          "message",
+          "preview",
+          "profile",
+          "reason",
+          "sender",
+          "sound",
+          "title",
+          "ts",
+          "txt_type"
+        ],
+        "type": "object"
+      },
+      "NotifySettings": {
+        "properties": {
+          "settings": {
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "sound": {
+                "type": "boolean"
+              },
+              "stored": {
+                "description": "False for a browser session or anonymous caller: nothing is stored, the defaults are shown and the switch is the client's own",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "enabled",
+              "sound",
+              "stored"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "settings"
+        ],
+        "type": "object"
+      },
+      "NotifySettingsUpdate": {
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "sound": {
+            "type": "boolean"
+          }
+        },
         "type": "object"
       },
       "OpenApiDocument": {
@@ -1524,7 +1737,7 @@
             "$ref": "#/components/responses/Error"
           }
         },
-        "summary": "Rename a device or change its role",
+        "summary": "Rename a device, change its role or its notification switches",
         "tags": [
           "auth"
         ],
@@ -2026,6 +2239,61 @@
           "channels"
         ],
         "x-mc-role": "viewer"
+      },
+      "patch": {
+        "operationId": "updateChannel",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "channel_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChannelUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationEnvelope"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Mute, favourite or choose the notification profile of a channel",
+        "tags": [
+          "channels"
+        ],
+        "x-mc-role": "owner"
       }
     },
     "/api/v1/contacts": {
@@ -2480,6 +2748,108 @@
         "x-mc-role": "viewer"
       }
     },
+    "/api/v1/notification-profiles": {
+      "get": {
+        "operationId": "listNotificationProfiles",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationProfileList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "The shared notification profiles",
+        "tags": [
+          "notifications"
+        ],
+        "x-mc-role": "viewer"
+      }
+    },
+    "/api/v1/notifications/settings": {
+      "get": {
+        "operationId": "getNotifySettings",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotifySettings"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "The caller's own notification switches",
+        "tags": [
+          "notifications"
+        ],
+        "x-mc-role": "viewer"
+      },
+      "patch": {
+        "description": "Any signed-in device, viewers too. A browser session gets 409 not_a_device: its switch is kept by the browser.",
+        "operationId": "updateNotifySettings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NotifySettingsUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotifySettings"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Change the caller's own notification switches (paired devices only)",
+        "tags": [
+          "notifications"
+        ],
+        "x-mc-role": "viewer"
+      }
+    },
     "/api/v1/openapi.json": {
       "get": {
         "operationId": "getOpenApi",
@@ -2801,7 +3171,7 @@
     },
     "/api/v1/ws": {
       "get": {
-        "description": "A WebSocket (JSON text frames). Not callable as plain HTTP (400).\n\n1. Connect to ws(s)://<server>/api/v1/ws. Past a connection limit it closes\n   1013 (retry later): unauthenticated sockets 8 in all and 4 per address,\n   8 per address in all, and the long-lived limit of the server, of which\n   viewers get half. A browser page of another origin is closed 1008.\n2. With auth on, send within 3 s {\"type\": \"auth\", \"token\": \"<device token>\"}\n   (apps) or {\"type\": \"auth\", \"csrf\": \"<CSRF value>\"} (a browser page; the\n   session cookie travels with the handshake). Anything else, a bad\n   credential or nothing in time: close 4001. With auth off nothing is\n   needed (an auth frame is ignored). The server answers\n   {\"type\": \"ready\", \"role\": \"owner|viewer\", \"auth\": \"on|off\", \"ping_interval\": 25}.\n3. Within 10 s (else 1008) send {\"type\": \"resume\", \"cursor\": \"<cursor>\"} with the cursor of /sync or\n   of the last event received. The server replays the events after it as\n   {\"type\": \"event\", \"event\": <SyncEvent>} and then sends\n   {\"type\": \"caught_up\", \"cursor\": \"<cursor>\"}. Without a usable cursor it\n   sends {\"type\": \"resync_required\", \"cursor\": \"<head>\"} first: keep that\n   cursor, re-read the resources. Nothing is lost or repeated between the\n   replay and the live events. A replay longer than 20 pages of /sync is\n   cut with 4008: catch up with /sync, then resume.\n4. Live frames: event (as above; viewers do not get owner-only types, see\n   /sync), and for owners {\"type\": \"operation\", \"event\":\n   \"operation.started|operation.progress|operation.finished\", \"operation\":\n   <Operation>}; the client that started an operation also gets\n   {\"type\": \"operation.result\", \"operation\": <OperationWithResult>} (never for\n   sensitive kinds: read those with GET /operations/{id});\n   {\"type\": \"device_status\", \"status\": {\"connected\": <bool>}}.\n   {\"type\": \"ping\"} is answered {\"type\": \"pong\"}; unexpected frames get\n   {\"type\": \"error\", \"code\", \"message\"}. The server pings at protocol level\n   every 25 s and closes 1008 without a pong. Client frames are at most 4096\n   bytes (1009).\n\nClose codes: 1001 server shutting down; 1008 origin or missing pong; 1009\nframe too big; 1011 internal error; 1013 busy; 4001 authentication failed\nor the credential was revoked (do not retry with it); 4008 lagging (the\nclient did not keep up or stopped reading for 10 s: catch up with /sync from\nthe last cursor and resume); 4009 the\nevent log changed (radio swapped or restored: resync).",
+        "description": "A WebSocket (JSON text frames). Not callable as plain HTTP (400).\n\n1. Connect to ws(s)://<server>/api/v1/ws. Past a connection limit it closes\n   1013 (retry later): unauthenticated sockets 8 in all and 4 per address,\n   8 per address in all, and the long-lived limit of the server, of which\n   viewers get half. A browser page of another origin is closed 1008.\n2. With auth on, send within 3 s {\"type\": \"auth\", \"token\": \"<device token>\"}\n   (apps) or {\"type\": \"auth\", \"csrf\": \"<CSRF value>\"} (a browser page; the\n   session cookie travels with the handshake). Anything else, a bad\n   credential or nothing in time: close 4001. With auth off nothing is\n   needed (an auth frame is ignored). The server answers\n   {\"type\": \"ready\", \"role\": \"owner|viewer\", \"auth\": \"on|off\", \"ping_interval\": 25}.\n3. Within 10 s (else 1008) send {\"type\": \"resume\", \"cursor\": \"<cursor>\"} with the cursor of /sync or\n   of the last event received. The server replays the events after it as\n   {\"type\": \"event\", \"event\": <SyncEvent>} and then sends\n   {\"type\": \"caught_up\", \"cursor\": \"<cursor>\"}. Without a usable cursor it\n   sends {\"type\": \"resync_required\", \"cursor\": \"<head>\"} first: keep that\n   cursor, re-read the resources. Nothing is lost or repeated between the\n   replay and the live events. A replay longer than 20 pages of /sync is\n   cut with 4008: catch up with /sync, then resume.\n4. Live frames: event (as above; viewers do not get owner-only types, see\n   /sync), and for owners {\"type\": \"operation\", \"event\":\n   \"operation.started|operation.progress|operation.finished\", \"operation\":\n   <Operation>}; the client that started an operation also gets\n   {\"type\": \"operation.result\", \"operation\": <OperationWithResult>} (never for\n   sensitive kinds: read those with GET /operations/{id});\n   {\"type\": \"device_status\", \"status\": {\"connected\": <bool>}};\n   {\"type\": \"notify\", \"notify\": <NotifyFrame>} for an incoming message that\n   calls for attention (R17: decided on the server from the channel's mute\n   and notification profile; every DM). Live only: not in /sync, no cursor,\n   nothing replayed after a reconnect (use attention_count). Viewers get only\n   what they may read; a paired device with notifications off gets none.\n   {\"type\": \"ping\"} is answered {\"type\": \"pong\"}; unexpected frames get\n   {\"type\": \"error\", \"code\", \"message\"}. The server pings at protocol level\n   every 25 s and closes 1008 without a pong. Client frames are at most 4096\n   bytes (1009).\n\nClose codes: 1001 server shutting down; 1008 origin or missing pong; 1009\nframe too big; 1011 internal error; 1013 busy; 4001 authentication failed\nor the credential was revoked (do not retry with it); 4008 lagging (the\nclient did not keep up or stopped reading for 10 s: catch up with /sync from\nthe last cursor and resume); 4009 the\nevent log changed (radio swapped or restored: resync).",
         "operationId": "openEventStream",
         "responses": {
           "101": {
@@ -2844,6 +3214,9 @@
     },
     {
       "name": "device"
+    },
+    {
+      "name": "notifications"
     },
     {
       "name": "operations"

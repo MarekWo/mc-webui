@@ -111,9 +111,37 @@ SCHEMAS = {
         'paired_via': {'type': 'string', 'enum': ['code', 'password']},
         'created_at': {'type': 'integer', 'description': 'Unix seconds'},
         'last_seen_at': NI, 'last_seen_ip': NS, 'user_agent': NS,
+        'notify_enabled': {**B, 'description': 'Notifications for this device (R17)'},
+        'notify_sound': {**B, 'description': 'Play a sound with them'},
     }),
     'DeviceList': obj({'devices': array(ref('Device'))}),
-    'DeviceUpdate': obj({'name': S, 'role': ROLE}, required=[]),
+    'DeviceUpdate': obj({'name': S, 'role': ROLE, 'notify_enabled': B, 'notify_sound': B},
+                        required=[]),
+    'NotifySettings': obj({'settings': obj({
+        'enabled': B, 'sound': B,
+        'stored': {**B, 'description': 'False for a browser session or anonymous caller: '
+                   'nothing is stored, the defaults are shown and the switch is the '
+                   "client's own"},
+    })}),
+    'NotifySettingsUpdate': obj({'enabled': B, 'sound': B}, required=[]),
+    'NotificationProfile': obj({
+        'id': S, 'name': S, 'match': {'type': 'string', 'enum': ['any', 'all']},
+        'rules': array(obj({'type': {'type': 'string', 'enum': ['mention', 'text', 'sender']},
+                            'value': S}, required=['type'])),
+    }),
+    'NotificationProfileList': obj({'profiles': array(ref('NotificationProfile'))}),
+    'ChannelUpdate': obj({
+        'muted': B, 'favorite': B,
+        'notify_profile': {**NS, 'description': 'A profile id, or null for every message. '
+                           'Choosing a profile unmutes the channel'},
+    }, required=[]),
+    'NotifyFrame': obj({
+        'reason': {'type': 'string', 'enum': ['channel', 'profile', 'dm']},
+        'profile': nullable(obj({'id': S, 'name': NS})),
+        'conversation': NS, 'message': {**S, 'description': 'cm:<id> | dm:<id>'},
+        'title': S, 'sender': S, 'preview': {**S, 'description': 'At most 120 characters'},
+        'txt_type': I, 'ts': NI, 'sound': B,
+    }, description='Body of a live-only {"type": "notify", "notify": ...} frame on /api/v1/ws'),
     'DeviceEnvelope': obj({'device': ref('Device')}),
     'Revoked': obj({'revoked': I}),
     'PairingCodeRequest': obj({'role': ROLE, 'device_name': S}, required=[]),
@@ -192,7 +220,11 @@ SCHEMAS = {
         'contact': {**NS, 'description': 'Public key (direct conversations)'},
         'read_ts': {'type': 'integer', 'description': 'Read up to (unix seconds), 0 = never'},
         'unread_count': I,
+        'attention_count': {**I, 'description': 'Unread messages that call for attention: '
+                            'none on a muted channel, on a profile channel only those passing '
+                            'the profile (R17). unread_count stays the plain count'},
         'muted': B, 'favorite': B,
+        'notify_profile': {**NS, 'description': "The channel's notification profile id"},
         'last_message': nullable(ref('Message')),
     }),
     'ConversationEnvelope': obj({'conversation': ref('Conversation')}),
@@ -322,7 +354,8 @@ op('GET', f'{V1}/auth/me', 'getMe', 'Who the caller is', tag='auth', role='viewe
 op('GET', f'{V1}/auth/devices', 'listDevices', 'Paired app tokens', tag='auth', role='owner',
    ok=(200, 'DeviceList'), errors=(AUTH_OFF,))
 DEVICE_ID = {'device_id': {'type': 'integer'}}
-op('PATCH', f'{V1}/auth/devices/{{device_id}}', 'updateDevice', 'Rename a device or change its role',
+op('PATCH', f'{V1}/auth/devices/{{device_id}}', 'updateDevice',
+   'Rename a device, change its role or its notification switches',
    tag='auth', role='owner', ok=(200, 'DeviceEnvelope'), errors=(400, 404, AUTH_OFF),
    params=DEVICE_ID, body='DeviceUpdate')
 op('DELETE', f'{V1}/auth/devices/{{device_id}}', 'revokeDevice', 'Revoke one device token',
@@ -394,6 +427,24 @@ op('GET', f'{V1}/channels/{{channel_id}}', 'getChannel', 'One channel', tag='cha
 op('GET', f'{V1}/device', 'getDevice', 'The radio', tag='device', role='viewer',
    ok=(200, 'RadioEnvelope'))
 
+# -- notifications (R17) -----------------------------------------------------------------
+op('PATCH', f'{V1}/channels/{{channel_id}}', 'updateChannel',
+   'Mute, favourite or choose the notification profile of a channel', tag='channels',
+   role='owner', ok=(200, 'ConversationEnvelope'), errors=(400, 404),
+   params={'channel_id': {'type': 'string'}}, body='ChannelUpdate')
+op('GET', f'{V1}/notifications/settings', 'getNotifySettings',
+   "The caller's own notification switches", tag='notifications', role='viewer',
+   ok=(200, 'NotifySettings'))
+op('PATCH', f'{V1}/notifications/settings', 'updateNotifySettings',
+   "Change the caller's own notification switches (paired devices only)",
+   tag='notifications', role='viewer', ok=(200, 'NotifySettings'), errors=(400, 409),
+   body='NotifySettingsUpdate',
+   description='Any signed-in device, viewers too. A browser session gets 409 not_a_device: '
+               'its switch is kept by the browser.')
+op('GET', f'{V1}/notification-profiles', 'listNotificationProfiles',
+   'The shared notification profiles', tag='notifications', role='viewer',
+   ok=(200, 'NotificationProfileList'))
+
 # -- sending (R16) -------------------------------------------------------------------------
 op('POST', f'{V1}/conversations/{{conversation_id}}/messages', 'sendMessage',
    'Send a message', tag='conversations', role='viewer_send', ok=(201, 'MessageEnvelope'),
@@ -457,7 +508,12 @@ WS_PROTOCOL = '''A WebSocket (JSON text frames). Not callable as plain HTTP (400
    <Operation>}; the client that started an operation also gets
    {"type": "operation.result", "operation": <OperationWithResult>} (never for
    sensitive kinds: read those with GET /operations/{id});
-   {"type": "device_status", "status": {"connected": <bool>}}.
+   {"type": "device_status", "status": {"connected": <bool>}};
+   {"type": "notify", "notify": <NotifyFrame>} for an incoming message that
+   calls for attention (R17: decided on the server from the channel's mute
+   and notification profile; every DM). Live only: not in /sync, no cursor,
+   nothing replayed after a reconnect (use attention_count). Viewers get only
+   what they may read; a paired device with notifications off gets none.
    {"type": "ping"} is answered {"type": "pong"}; unexpected frames get
    {"type": "error", "code", "message"}. The server pings at protocol level
    every 25 s and closes 1008 without a pong. Client frames are at most 4096

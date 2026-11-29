@@ -116,10 +116,23 @@ def list_devices():
 @api_v1_bp.route('/auth/devices/<int:device_id>', methods=['PATCH'])
 def update_device(device_id):
     body = _body()
+    notify = {}
+    for field, key in (('notify_enabled', 'enabled'), ('notify_sound', 'sound')):
+        if field in body:
+            if not isinstance(body[field], bool):
+                raise ValueError(f'{field} must be a boolean')
+            notify[key] = body[field]
     try:
-        ok = _svc().update_device(device_id, name=body.get('name'), role=body.get('role'))
+        ok = True
+        if body.get('name') is not None or body.get('role') is not None or not notify:
+            ok = _svc().update_device(device_id, name=body.get('name'), role=body.get('role'))
     except AuthError as e:
         return _auth_error(e)
+    if ok and notify:
+        prefs = _svc().set_device_notify(device_id, notify.get('enabled'), notify.get('sound'))
+        ok = prefs is not None
+        if ok and getattr(current_app, 'ws_hub', None) is not None:
+            current_app.ws_hub.set_notify_prefs(f'device:{device_id}', prefs['enabled'], prefs['sound'])
     if not ok:
         return error('not_found')
     device = next((d for d in _svc().list_devices() if d['id'] == device_id), None)

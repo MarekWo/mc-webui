@@ -116,3 +116,85 @@ def test_get_wakes_on_offer():
     c.offer(('L1', 1, 'f'))
     t.join(2)
     assert got and got[0][0] == [('L1', 1, 'f')]
+
+
+# -- notify frames (R17) -------------------------------------------------------
+
+def note(**kw):
+    base = {'reason': 'channel', 'profile': None, 'conversation': 'c:k1', 'message': 'cm:1',
+            'title': 'Public', 'sender': 'Bob', 'preview': 'hi', 'txt_type': 0, 'ts': 1,
+            'owner_only': False}
+    base.update(kw)
+    return base
+
+
+def frames(c):
+    items, _ = c.get(0)
+    return [json.loads(i[2]) for i in items]
+
+
+def test_notify_is_live_only_and_strips_owner_only():
+    hub = WsHub()
+    c = client()
+    hub.register(c)
+    hub.on_bus('notify', note())
+    items, _ = c.get(0)
+    assert items[0][0] is None and items[0][1] is None       # no log position, no cursor
+    body = json.loads(items[0][2])
+    assert body['type'] == 'notify' and 'owner_only' not in body['notify']
+    assert body['notify']['sound'] is True
+
+
+def test_viewer_gets_no_owner_only_notify():
+    """A DM from a repeater / room / sensor, or a CLI text: owners only."""
+    hub = WsHub()
+    owner, viewer = client(), client(role='viewer', key='device:2')
+    hub.register(owner)
+    hub.register(viewer)
+    hub.on_bus('notify', note(reason='dm', owner_only=True, message='dm:1'))
+    assert len(frames(owner)) == 1 and frames(viewer) == []
+
+
+def test_viewer_gets_no_cli_text_dm_even_without_the_flag():
+    """1596e00: txt_type 1-3 from a chat contact is hidden from viewers."""
+    hub = WsHub()
+    viewer = client(role='viewer', key='device:2')
+    hub.register(viewer)
+    hub.on_bus('notify', note(reason='dm', txt_type=1, owner_only=False))
+    assert frames(viewer) == []
+    hub.on_bus('notify', note(reason='dm', txt_type=0))
+    assert len(frames(viewer)) == 1
+
+
+def test_viewer_gets_channel_notify():
+    hub = WsHub()
+    viewer = client(role='viewer', key='anonymous')
+    hub.register(viewer)
+    hub.on_bus('notify', note())
+    assert frames(viewer)[0]['notify']['preview'] == 'hi'
+
+
+def test_device_switches_apply_live():
+    hub = WsHub()
+    a, b = client(key='device:1'), client(key='device:2')
+    hub.register(a)
+    hub.register(b)
+    assert hub.set_notify_prefs('device:1', enabled=False) == 1
+    hub.set_notify_prefs('device:2', sound=False)
+    hub.on_bus('notify', note())
+    assert frames(a) == []
+    assert frames(b)[0]['notify']['sound'] is False
+    hub.set_notify_prefs('device:1', enabled=True)
+    hub.on_bus('notify', note())
+    assert frames(a)[0]['notify']['sound'] is True
+
+
+def test_register_reads_the_device_switches():
+    """Review L2: read after registering, so a change meanwhile is not lost."""
+    hub = WsHub(notify_prefs=lambda c: {'enabled': False, 'sound': True}
+                if c.key == 'device:1' else None)
+    off, other = client(key='device:1'), client(key='session:x')
+    hub.register(off)
+    hub.register(other)
+    hub.on_bus('notify', note())
+    assert frames(off) == [] and len(frames(other)) == 1

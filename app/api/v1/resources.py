@@ -16,7 +16,9 @@ from app.services.conversations import ConversationService, is_channel_id, is_pu
 
 def _service() -> ConversationService:
     # Viewers see chat DMs only (no repeater/room/sensor admin traffic)
-    return ConversationService(lambda: current_app.db, chat_only=current_role() != 'owner')
+    notifications = getattr(current_app, 'notifications', None)
+    return ConversationService(lambda: current_app.db, chat_only=current_role() != 'owner',
+                               notify_context=notifications.context_and_name if notifications else None)
 
 
 # -- conversations and messages -------------------------------------------------------

@@ -112,6 +112,9 @@ VIEWER_READ = frozenset({
     'GET /api/v1/channels',
     'GET /api/v1/channels/<channel_id>',
     'GET /api/v1/device',
+    # R17: the caller's own notification switches; the shared profiles
+    'GET /api/v1/notifications/settings',
+    'GET /api/v1/notification-profiles',
 }) | VIEWER_PAGES
 
 OWNER_READ = frozenset({
@@ -156,6 +159,13 @@ VIEWER_SEND = frozenset({
     'POST /api/v1/conversations/<conversation_id>/read',
 })
 
+# Writes any signed-in caller may make to its own state, whatever
+# viewer_can_send says (R17). The handler takes the target from the
+# principal, never from the request.
+SELF_WRITE = frozenset({
+    'PATCH /api/v1/notifications/settings',
+})
+
 # GETs that transmit on the radio. SameSite=Lax still sends the cookie on a
 # cross-site top-level navigation, so these need the CSRF header like writes.
 TRANSMITTING_GETS = frozenset({
@@ -198,6 +208,8 @@ def decide(role: Optional[str], key: Optional[str], viewer_can_send: bool) -> Op
         return 'forbidden'
     if key.startswith('GET '):
         return None if key in VIEWER_READ else 'forbidden'
+    if key in SELF_WRITE:
+        return None
     if key in VIEWER_SEND and viewer_can_send:
         return None
     return 'forbidden'

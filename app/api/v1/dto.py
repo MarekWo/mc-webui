@@ -113,8 +113,10 @@ def conversation(item: Dict) -> Dict:
             'contact': None,
             'read_ts': _int(item.get('read_ts')) or 0,
             'unread_count': _int(item.get('unread_count')) or 0,
+            'attention_count': _int(item.get('attention_count', item.get('unread_count'))) or 0,
             'muted': bool(item.get('muted')),
             'favorite': bool(item.get('favorite')),
+            'notify_profile': item.get('notify_profile') or None,
             'last_message': channel_message(last) if last else None,
         }
     last = item.get('last')
@@ -126,8 +128,10 @@ def conversation(item: Dict) -> Dict:
         'contact': item['pk'],
         'read_ts': _int(item.get('read_ts')) or 0,
         'unread_count': _int(item.get('unread_count')) or 0,
+        'attention_count': _int(item.get('attention_count', item.get('unread_count'))) or 0,
         'muted': False,
         'favorite': False,
+        'notify_profile': None,
         'last_message': direct_message(last) if last else None,
     }
 

@@ -32,6 +32,9 @@ DM_COLUMNS = """d.id, d.contact_pubkey, d.direction, d.content, d.timestamp, d.s
     d.txt_type, d.snr, d.path_len, d.delivery_status, d.delivery_attempt,
     d.delivery_max_attempts, d.delivery_path"""
 
+# attention_count looks at no more than this many unread messages per channel
+UNREAD_TEXTS_CAP = 500
+
 CM_VISIBLE = f"m.sender NOT IN {BLOCKED_NAMES}"
 DM_VISIBLE = "d.contact_pubkey NOT IN (SELECT public_key FROM blocked_contacts)"
 # Viewers see chats only: a DM with a repeater, room or sensor is an admin
@@ -75,6 +78,7 @@ class ReadModelRepository:
                              COALESCE(rs.last_seen_ts, 0) AS read_ts,
                              COALESCE(rs.is_muted, 0) AS muted,
                              COALESCE(rs.is_favorite, 0) AS favorite,
+                             rs.notify_profile AS notify_profile,
                              r.name AS region
                       FROM channels ch
                       LEFT JOIN read_status rs ON rs.key = 'chan_' || ch.idx
@@ -82,6 +86,19 @@ class ReadModelRepository:
                       LEFT JOIN regions r ON r.id = cs.region_id
                       WHERE {where}) q
                 ORDER BY q.idx""", args).fetchall()
+            return [dict(r) for r in rows]
+
+    def unread_channel_texts(self, channel_id: str, after_ts: int) -> List[Dict]:
+        """(sender, content) of a channel's unread messages from others, for
+        the profile-aware attention count (R17); the newest UNREAD_TEXTS_CAP only,
+        so the work per request is bounded (review L1)."""
+        with self._connect() as conn:
+            rows = conn.execute(f"""
+                SELECT m.sender, m.content FROM channel_messages m
+                 WHERE m.channel_id = ? AND m.timestamp > ? AND m.is_own = 0
+                   AND {CM_VISIBLE}
+                 ORDER BY m.timestamp DESC LIMIT ?""",
+                (channel_id, after_ts or 0, UNREAD_TEXTS_CAP)).fetchall()
             return [dict(r) for r in rows]
 
     def dm_summaries(self, public_key: Optional[str] = None,
