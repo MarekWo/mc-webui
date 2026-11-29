@@ -7,6 +7,7 @@ All data is stored in the read_status table of the SQLite database.
 """
 
 import logging
+import time
 from flask import current_app
 
 logger = logging.getLogger(__name__)
@@ -69,6 +70,12 @@ def load_read_status():
                 'channel_notify_profiles': {}}
 
 
+def _clamped(timestamp) -> int:
+    """A marker never moves back, so one in the future would hide every later
+    message for good: at most a minute ahead of this clock (R16 review M2)."""
+    return min(int(timestamp), int(time.time()) + 60)
+
+
 def save_read_status(status):
     """No-op — data is written per-operation via mark_* functions."""
     return True
@@ -78,7 +85,7 @@ def mark_channel_read(channel_idx, timestamp):
     """Mark a channel as read up to a specific timestamp."""
     try:
         db = _get_db()
-        db.mark_read(f"chan_{channel_idx}", int(timestamp))
+        db.mark_read(f"chan_{channel_idx}", _clamped(timestamp))
         logger.debug(f"Marked channel {channel_idx} as read at timestamp {timestamp}")
         return True
     except Exception as e:
@@ -90,7 +97,7 @@ def mark_dm_read(conversation_id, timestamp):
     """Mark a DM conversation as read up to a specific timestamp."""
     try:
         db = _get_db()
-        db.mark_read(f"dm_{conversation_id}", int(timestamp))
+        db.mark_read(f"dm_{conversation_id}", _clamped(timestamp))
         logger.debug(f"Marked DM conversation {conversation_id} as read at timestamp {timestamp}")
         return True
     except Exception as e:
@@ -197,7 +204,7 @@ def mark_all_channels_read(channel_timestamps):
     try:
         db = _get_db()
         for channel_key, timestamp in channel_timestamps.items():
-            db.mark_read(f"chan_{channel_key}", int(timestamp))
+            db.mark_read(f"chan_{channel_key}", _clamped(timestamp))
         logger.info(f"Marked {len(channel_timestamps)} channels as read")
         return True
     except Exception as e:

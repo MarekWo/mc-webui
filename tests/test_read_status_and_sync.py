@@ -278,21 +278,38 @@ class TestReadStatusRoutes:
         assert resp.get_json() == {'success': False, 'error': 'Failed to save read status'}
         assert db.get_read_status() == {}
 
-    @pytest.mark.pinned_bug('new-mark-read-ids-unvalidated')
-    def test_channel_idx_is_not_validated(self, client, db):
-        """A string index is stored as is and comes back from GET /api/read_status."""
-        resp = post(client, '/api/read_status/mark_read',
-                    {'type': 'channel', 'channel_idx': 'abc', 'timestamp': 9})
-        assert resp.status_code == 200
-        assert markers(db) == {'chan_abc': 9}
-        assert client.get('/api/read_status').get_json()['channels'] == {'abc': 9}
+    def test_channel_idx_is_validated(self, client, db):
+        """Was pinned_bug new-mark-read-ids-unvalidated (a string index was
+        stored as is); flipped in R16 (security review M2)."""
+        for bad in ('abc', -1, 256, True, 1.5):
+            resp = post(client, '/api/read_status/mark_read',
+                        {'type': 'channel', 'channel_idx': bad, 'timestamp': 9})
+            assert resp.status_code == 400, bad
+            assert resp.get_json() == {'success': False, 'error': 'Invalid channel_idx'}
+        assert markers(db) == {}
+        assert post(client, '/api/read_status/mark_read',
+                    {'type': 'channel', 'channel_idx': '3', 'timestamp': 9}).status_code == 200
+        assert markers(db) == {'chan_3': 9}
 
-    @pytest.mark.pinned_bug('new-mark-read-ids-unvalidated')
-    def test_dm_conversation_id_is_not_validated(self, client, db):
-        """Any id is accepted; only pk_<pubkey> ids are ever looked up again."""
+    def test_dm_conversation_id_is_validated(self, client, db):
+        """Was pinned_bug new-mark-read-ids-unvalidated (any id was stored;
+        'pk_0' .. 'pk_f' marked every conversation read); flipped in R16."""
+        for bad in (KOSU, 'pk_0', 'pk_' + KOSU[:13], 'x', 5):
+            resp = post(client, '/api/read_status/mark_read',
+                        {'type': 'dm', 'conversation_id': bad, 'timestamp': 9})
+            assert resp.status_code == 400, bad
+        assert markers(db) == {}
+        for good in (f'pk_{KOSU.upper()}', f'pk_{ANNA[:12]}', 'name_Kosu'):
+            assert post(client, '/api/read_status/mark_read',
+                        {'type': 'dm', 'conversation_id': good, 'timestamp': 9}).status_code == 200
+        assert markers(db) == {f'dm_pk_{KOSU}': 9, f'dm_pk_{ANNA[:12]}': 9, 'dm_name_Kosu': 9}
+
+    def test_timestamps_are_clamped_to_now(self, client, db):
+        import time
         post(client, '/api/read_status/mark_read',
-             {'type': 'dm', 'conversation_id': KOSU, 'timestamp': 9})
-        assert markers(db) == {f'dm_{KOSU}': 9}
+             {'type': 'dm', 'conversation_id': f'pk_{KOSU}', 'timestamp': 9999999999})
+        post(client, '/api/read_status/mark_all_read', {'channels': {'0': 9999999999}})
+        assert all(v <= time.time() + 61 for v in markers(db).values())
 
     def test_mark_all_read(self, client, db):
         db.mark_read('chan_0', 5000)

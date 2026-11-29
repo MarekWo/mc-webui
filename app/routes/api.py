@@ -5819,6 +5819,27 @@ def updater_trigger():
         }), 500
 
 
+_DM_READ_ID = re.compile(r'^pk_([0-9a-fA-F]{12}|[0-9a-fA-F]{64})$|^name_.{1,100}$', re.S)
+
+
+def _read_marker_slot(value):
+    """A channel slot (int 0..255, or its digits), else None."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, str) and value.isdigit():
+        value = int(value)
+    return value if isinstance(value, int) and 0 <= value <= 255 else None
+
+
+def _read_marker_dm_id(value):
+    """The DM conversation id the page sends (pk_<12 or 64 hex> or
+    name_<name>), key lowercased; None for anything else (R16 review M2:
+    'pk_0' .. 'pk_f' used to mark every conversation read)."""
+    if not isinstance(value, str) or not _DM_READ_ID.match(value):
+        return None
+    return value.lower() if value.startswith('pk_') else value
+
+
 @api_bp.route('/read_status/mark_read', methods=['POST'])
 def mark_read_api():
     """
@@ -5862,6 +5883,9 @@ def mark_read_api():
                     'success': False,
                     'error': 'Missing required field: channel_idx'
                 }), 400
+            channel_idx = _read_marker_slot(channel_idx)
+            if channel_idx is None:
+                return jsonify({'success': False, 'error': 'Invalid channel_idx'}), 400
 
             success = read_status.mark_channel_read(channel_idx, timestamp)
 
@@ -5883,6 +5907,9 @@ def mark_read_api():
                     'success': False,
                     'error': 'Missing required field: conversation_id'
                 }), 400
+            conversation_id = _read_marker_dm_id(conversation_id)
+            if conversation_id is None:
+                return jsonify({'success': False, 'error': 'Invalid conversation_id'}), 400
 
             success = read_status.mark_dm_read(conversation_id, timestamp)
 

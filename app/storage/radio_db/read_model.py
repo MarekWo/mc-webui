@@ -10,8 +10,8 @@ shapes the rows.
   of unread counts and last messages too (2.x hides them the same way): a
   channel message by sender name (a blocked contact's name or a blocked name),
   a DM by its contact's key.
-- A DM read marker is the newest of ``dm_pk_<key>`` and any ``dm_pk_<prefix>``
-  the key starts with (2.x wrote prefixes).
+- A DM read marker is the newest of ``dm_pk_<key>`` and ``dm_pk_<12-hex
+  prefix>`` (2.x wrote those).
 """
 
 from typing import Dict, List, Optional, Tuple
@@ -39,10 +39,11 @@ DM_VISIBLE = "d.contact_pubkey NOT IN (SELECT public_key FROM blocked_contacts)"
 CHAT_CONTACT = "EXISTS (SELECT 1 FROM contacts cc WHERE cc.public_key = {pk} AND cc.type = 1)"
 DM_CHAT_ONLY = " AND COALESCE(d.txt_type, 0) = 0 AND " + CHAT_CONTACT.format(pk='d.contact_pubkey')
 
-# The newest DM read marker of the key q.pk: its own and any prefix of it
+# The newest DM read marker of the key q.pk: the full key, or the 12-hex
+# prefix 2.x wrote. No other prefix length: a short one would cover many
+# contacts (pk_0 .. pk_f would mark every conversation read).
 DM_READ_TS = """COALESCE((SELECT MAX(rs.last_seen_ts) FROM read_status rs
-    WHERE rs.key LIKE 'dm_pk_%' AND length(rs.key) > 6 AND length(rs.key) <= 70
-      AND lower(substr(rs.key, 7)) = substr(q.pk, 1, length(rs.key) - 6)), 0)"""
+    WHERE lower(rs.key) IN ('dm_pk_' || q.pk, 'dm_pk_' || substr(q.pk, 1, 12))), 0)"""
 
 Key = Tuple[int, int]          # (timestamp, id)
 
