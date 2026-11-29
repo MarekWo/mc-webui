@@ -54,6 +54,16 @@ upgrade needs manual steps.
 - `python -m app.auth reset-password | status | logout-browsers | revoke-tokens`.
 
 ## Changed
+- **`/api/v1`** (R16): versioned API for native clients, described by
+  `GET /api/v1/openapi.json` (snapshot `docs/v3/openapi-v1.json`): `/server`, `/sync`,
+  conversations, messages, contacts, channels, device, sending, read markers, operations,
+  and the live stream `/api/v1/ws`. The 2.x `/api/*` stays for the web UI.
+- Viewers and demo visitors may DM only chat contacts (a DM to a repeater is run there as
+  an admin CLI command), on `/api/dm/messages` too.
+- `POST /api/read_status/mark_read` validates `channel_idx` / `conversation_id` and clamps
+  timestamps to now + 60 s.
+- Behind a proxy without `MC_TRUST_PROXY`, all clients share one address: at most 8
+  `/api/v1/ws` connections in total then.
 
 - Operations (R15, [operations.md](operations.md)): `node_discover rep|room|sensor` gets
   replies now (bitmask filter); a refused trace or path discovery says why; `advert_path`
