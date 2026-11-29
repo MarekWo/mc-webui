@@ -34,8 +34,9 @@ class DirectMessageRepository:
             cursor = conn.execute(
                 """INSERT INTO direct_messages
                    (contact_pubkey, direction, content, timestamp, sender_timestamp,
-                    txt_type, snr, path_len, expected_ack, pkt_payload, signature, raw_json)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    txt_type, snr, path_len, expected_ack, pkt_payload, signature, raw_json,
+                    author_prefix)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (contact_pubkey, direction, content, timestamp,
                  kwargs.get('sender_timestamp'),
                  kwargs.get('txt_type', 0),
@@ -44,7 +45,8 @@ class DirectMessageRepository:
                  kwargs.get('expected_ack'),
                  kwargs.get('pkt_payload'),
                  kwargs.get('signature'),
-                 kwargs.get('raw_json'))
+                 kwargs.get('raw_json'),
+                 kwargs.get('author_prefix'))
             )
             return cursor.lastrowid
 

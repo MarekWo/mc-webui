@@ -911,6 +911,11 @@ class DeviceManager:
                 on_device = ((self.mc.contacts or {}).get(sender_key) if self.mc else None) or {}
             sender_ts = data.get('sender_timestamp')
             txt_type = data.get('txt_type') or 0
+            # A room server's stored post (R18): txt_type 2, the author's
+            # 4-byte key prefix in 'signature'
+            author_prefix = None
+            if txt_type == 2 and isinstance(data.get('signature'), str):
+                author_prefix = data['signature'].lower() or None
 
             def _store():
                 # One writer job from the duplicate check to the insert (R6):
@@ -956,17 +961,22 @@ class DeviceManager:
                     path_len=pack_path_len(data),
                     pkt_payload=data.get('pkt_payload'),
                     raw_json=json.dumps(data, default=str),
+                    author_prefix=author_prefix,
                 )
                 # The sender's type: the device's, else the stored one
                 sender_type = on_device.get('type')
                 if sender_type is None and not orphan:
                     sender_type = (self.db.get_contact(sender_key) or {}).get('type')
-                return dm_id, is_blocked, sender_type
+                # What viewers may do with a room (R18); no row = hidden
+                room_viewers = None
+                if sender_type == 3 and not orphan:
+                    room_viewers = (self.db.get_room(sender_key) or {}).get('viewers', 'hidden')
+                return dm_id, is_blocked, sender_type, room_viewers
 
             stored = await self._db(_store)
             if stored is None:
                 return
-            dm_id, is_blocked, sender_type = stored
+            dm_id, is_blocked, sender_type, room_viewers = stored
 
             if orphan:
                 logger.warning(f"DM #{dm_id} from unknown sender {raw_sender or '(no key)'}: "
@@ -987,7 +997,7 @@ class DeviceManager:
                 return
 
             if self.events:
-                self._publish('new_message', {
+                payload = {
                     'type': 'dm',
                     'contact_pubkey': sender_key,
                     'sender': sender_name or sender_key[:12],
@@ -1000,7 +1010,15 @@ class DeviceManager:
                     # and do not see the other DM threads (socketio_bridge)
                     # ... and so does a CLI command or reply from anyone.
                     OWNER_ONLY: not is_chat_type(sender_type) or bool(txt_type),
-                })
+                }
+                if sender_type == 3:
+                    # A room the owner shares with viewers ('read'/'post')
+                    # reaches them too, for posts and plain texts only (R18)
+                    payload['room'] = True
+                    payload['author_prefix'] = author_prefix
+                    payload[OWNER_ONLY] = not (room_viewers in ('read', 'post')
+                                               and txt_type in (0, 2))
+                self._publish('new_message', payload)
 
         except Exception as e:
             logger.error(f"Error handling DM: {e}")
