@@ -3,6 +3,8 @@ queues that never block the publisher, owner-only operation frames, results
 only to the starting device (R16)."""
 
 import json
+
+import pytest
 import threading
 import time
 from types import SimpleNamespace
@@ -198,3 +200,40 @@ def test_register_reads_the_device_switches():
     hub.register(other)
     hub.on_bus('notify', note())
     assert frames(off) == [] and len(frames(other)) == 1
+
+
+# -- room servers (R18) -----------------------------------------------------------
+
+def test_shared_room_post_reaches_viewers():
+    hub = WsHub()
+    owner, viewer = client(), client(role='viewer', key='device:2')
+    hub.register(owner)
+    hub.register(viewer)
+    hub.on_bus('notify', note(reason='room', txt_type=2, owner_only=False, message='dm:3'))
+    assert len(frames(owner)) == 1 and len(frames(viewer)) == 1
+
+
+def test_hidden_room_post_never_reaches_viewers():
+    hub = WsHub()
+    viewer = client(role='viewer', key='device:2')
+    hub.register(viewer)
+    hub.on_bus('notify', note(reason='room', txt_type=2, owner_only=True))
+    assert frames(viewer) == []
+
+
+@pytest.mark.parametrize('reason', ['room', 'dm'])
+@pytest.mark.parametrize('txt_type', [1, 3])
+def test_cli_texts_never_reach_viewers(reason, txt_type):
+    hub = WsHub()
+    viewer = client(role='viewer', key='device:2')
+    hub.register(viewer)
+    hub.on_bus('notify', note(reason=reason, txt_type=txt_type, owner_only=False))
+    assert frames(viewer) == []
+
+
+def test_signed_dm_that_is_not_a_room_post_stays_owner_only():
+    hub = WsHub()
+    viewer = client(role='viewer', key='device:2')
+    hub.register(viewer)
+    hub.on_bus('notify', note(reason='dm', txt_type=2, owner_only=False))
+    assert frames(viewer) == []

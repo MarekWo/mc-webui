@@ -138,7 +138,8 @@ SCHEMAS = {
                            'Choosing a profile unmutes the channel'},
     }, required=[]),
     'NotifyFrame': obj({
-        'reason': {'type': 'string', 'enum': ['channel', 'profile', 'dm']},
+        'reason': {'type': 'string', 'enum': ['channel', 'profile', 'dm', 'room'],
+                   'description': 'room: a post in a room server (R18)'},
         'profile': nullable(obj({'id': S, 'name': NS})),
         'conversation': NS, 'message': {**S, 'description': 'cm:<id> | dm:<id>'},
         'title': S, 'sender': S, 'preview': {**S, 'description': 'At most 120 characters'},
@@ -597,7 +598,8 @@ WS_PROTOCOL = '''A WebSocket (JSON text frames). Not callable as plain HTTP (400
    {"type": "device_status", "status": {"connected": <bool>}};
    {"type": "notify", "notify": <NotifyFrame>} for an incoming message that
    calls for attention (R17: decided on the server from the channel's mute
-   and notification profile; every DM). Live only: not in /sync, no cursor,
+   and notification profile; every DM; room posts unless the room is muted
+   or the post is part of the backlog a room re-sends after a login). Live only: not in /sync, no cursor,
    nothing replayed after a reconnect (use attention_count). Viewers get only
    what they may read; a paired device with notifications off gets none.
    {"type": "ping"} is answered {"type": "pong"}; unexpected frames get

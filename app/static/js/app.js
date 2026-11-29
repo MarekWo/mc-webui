@@ -711,7 +711,9 @@ function connectChatSocket() {
                 appendMessageFromSocket(data);
             }
         } else if (data.type === 'dm') {
-            if (!data.is_own) notifyDmMessage(data);
+            // The server's decision: a muted room, or a room's backlog after a
+            // login, comes as 'muted' / 'quiet' (R18); other DMs as 'dm'
+            if (!data.is_own && messageWantsAttention(data)) notifyDmMessage(data);
             // Update DM badge on main page
             checkDmUpdates().then(syncNotifyBaselines);
         }

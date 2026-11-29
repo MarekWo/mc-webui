@@ -165,14 +165,20 @@ class WsHub:
         """A live-only ``notify`` frame (R17): no log position, no cursor.
 
         Reaches a client only when it may see the message: an owner-only
-        notify (a DM from a non-chat contact, a CLI text) goes to owners,
-        and so does any DM with a txt_type (belt and braces: the read model
-        hides those from viewers). A device with notifications off gets none.
+        notify (a DM from a non-chat contact, a CLI text, a post in a room
+        not shared with viewers) goes to owners, and so does any DM with a
+        txt_type (belt and braces: the read model hides those from viewers),
+        except a room post (txt_type 2, reason 'room') whose flag is off: the
+        room is shared (R18). CLI texts (txt_type 1, 3) never reach viewers.
+        A device with notifications off gets none.
         """
         if not isinstance(payload, dict):
             return
+        reason = payload.get('reason')
+        txt_type = payload.get('txt_type') or 0
+        shared_room_post = reason == 'room' and txt_type == 2
         owner_only = bool(payload.get(_OWNER_ONLY)) or (
-            payload.get('reason') == 'dm' and bool(payload.get('txt_type')))
+            reason in ('dm', 'room') and bool(txt_type) and not shared_room_post)
         body = {k: v for k, v in payload.items() if k != _OWNER_ONLY}
         frames = {}
         for c in self.clients():

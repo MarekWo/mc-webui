@@ -208,6 +208,13 @@ def evaluate(message: dict, ctx: NotifyContext, own_name: str) -> Decision:
     if message.get('is_own'):
         return Decision(OWN)
     if message.get('type') == 'dm':
+        # A room post (R18): a muted room is quiet like a muted channel, and
+        # so is the backlog a room re-sends right after a login
+        if message.get('room'):
+            if message.get('room_muted'):
+                return Decision(MUTED)
+            if message.get('backlog'):
+                return Decision(QUIET)
         return Decision(DM)
     return channel_attention(ctx, message.get('channel_idx'), message.get('sender'),
                              message.get('content'), own_name)

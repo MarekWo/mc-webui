@@ -203,3 +203,55 @@ def test_a_malformed_profile_is_ignored(db):
     dispatcher = NotificationDispatcher(get_db=lambda: db)
     assert dispatcher.decide(chan(1, msg_id=1)).attention == 'all'      # p1 dropped: fail open
     assert dispatcher.decide(chan(3, 'go now', msg_id=2)).attention == 'profile'
+
+
+# -- room servers (R18) ----------------------------------------------------------
+
+def room_post(msg_id=7, **kw):
+    base = {'type': 'dm', 'contact_pubkey': PUB, 'sender': 'Room', 'content': 'a post',
+            'id': msg_id, 'txt_type': 2, 'room': True, 'author_prefix': 'a1b2c3d4',
+            'author': 'Alice', 'room_muted': False, 'backlog': False, OWNER_ONLY: False}
+    base.update(kw)
+    return base
+
+
+def test_room_post_notifies_with_reason_room(wired):
+    bus, sio, _, notes = wired
+    bus.publish('new_message', room_post())
+    assert notes[0]['reason'] == 'room' and notes[0][OWNER_ONLY] is False
+    assert (notes[0]['title'], notes[0]['sender']) == ('Room', 'Alice')
+    assert notes[0]['conversation'] == f'd:{PUB}' and notes[0]['message'] == 'dm:7'
+    # the web UI keeps alerting on 'dm' (app.js messageWantsAttention)
+    assert emitted(sio)[0]['notify']['attention'] == 'dm'
+
+
+def test_hidden_room_post_stays_owner_only(wired):
+    bus, _, _, notes = wired
+    bus.publish('new_message', room_post(**{OWNER_ONLY: True}))
+    assert notes[0][OWNER_ONLY] is True
+
+
+def test_plain_text_from_a_room_is_a_dm(wired):
+    bus, _, _, notes = wired
+    bus.publish('new_message', room_post(txt_type=0))
+    assert notes[0]['reason'] == 'dm'
+
+
+def test_muted_room_does_not_notify(wired):
+    bus, sio, _, notes = wired
+    bus.publish('new_message', room_post(room_muted=True))
+    assert notes == [] and emitted(sio)[0]['notify']['attention'] == 'muted'
+
+
+def test_backlog_after_a_login_is_quiet(wired):
+    bus, sio, _, notes = wired
+    bus.publish('new_message', room_post(backlog=True))
+    assert notes == [] and emitted(sio)[0]['notify']['attention'] == 'quiet'
+
+
+def test_room_flags_only_count_for_rooms(wired):
+    bus, _, _, notes = wired
+    bus.publish('new_message', {'type': 'dm', 'contact_pubkey': PUB, 'sender': 'Kosu',
+                                'content': 'x', 'id': 9, 'txt_type': 0, 'backlog': True,
+                                'room_muted': True})
+    assert notes[0]['reason'] == 'dm'

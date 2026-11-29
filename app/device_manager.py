@@ -1046,6 +1046,11 @@ class DeviceManager:
                     payload['room'] = True
                     payload['author_prefix'] = author_prefix
                     payload['author'] = author
+                    # For the notification decision (R18): a muted room, and
+                    # the backlog the room re-sends right after a login
+                    payload['room_muted'] = bool((room or {}).get('muted'))
+                    payload['backlog'] = self.rooms.is_backlog(
+                        sender_key, sender_ts, (room or {}).get('last_login_server_ts'))
                     payload[OWNER_ONLY] = not (room_viewers in ('read', 'post')
                                                and txt_type in (0, 2))
                 self._publish('new_message', payload)

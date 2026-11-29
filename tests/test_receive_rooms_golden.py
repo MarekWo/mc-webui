@@ -83,7 +83,8 @@ class TestRoomPost:
         assert bus_events == [{
             'type': 'dm', 'contact_pubkey': ROOM, 'sender': 'Room',
             'content': 'hello room', 'timestamp': NOW, 'id': 1, 'txt_type': 2,
-            'room': True, 'author_prefix': 'a1b2c3d4', 'author': None, OWNER_ONLY: True,
+            'room': True, 'author_prefix': 'a1b2c3d4', 'author': None,
+            'room_muted': False, 'backlog': False, OWNER_ONLY: True,
         }]
         # owner-only: the Socket.IO bridge strips the flag and sends to owners
         assert emits(room) == [('new_message', '/chat', {
@@ -125,6 +126,25 @@ class TestRoomPost:
                      room_post(ROOM_PREFIX, ROOM[:8], 'sys', sender_timestamp=NOW - 9),
                      room_post(ROOM_PREFIX, '0badf00d', 'y', sender_timestamp=NOW - 8))
         assert [p['author'] for p in bus_events] == ['Alice', 'system', None]
+
+    def test_muted_room(self, room, db, bus_events):
+        db.save_room_settings(ROOM, muted=True)
+        room.receive(room_post(ROOM_PREFIX, 'a1b2c3d4', 'x'))
+        assert bus_events[0]['room_muted'] is True
+
+    def test_backlog_after_a_login(self, room, db, bus_events):
+        # The live session's server time wins over the saved one
+        db.update_room_login(ROOM, NOW, 'read_write', NOW - 10_000)
+        room.dm.repeaters.sessions[ROOM] = {'acl_permissions': 2, 'server_timestamp': NOW}
+        room.receive(room_post(ROOM_PREFIX, 'a1b2c3d4', 'old', sender_timestamp=NOW - 61),
+                     room_post(ROOM_PREFIX, 'a1b2c3d4', 'new', sender_timestamp=NOW - 60))
+        assert [p['backlog'] for p in bus_events] == [True, False]
+        assert room.dm.rooms.session_state(ROOM)['last_heard'] == NOW
+
+    def test_backlog_from_the_saved_login(self, room, db, bus_events):
+        db.update_room_login(ROOM, NOW, 'read_write', NOW)
+        room.receive(room_post(ROOM_PREFIX, 'a1b2c3d4', 'old', sender_timestamp=NOW - 300))
+        assert bus_events[0]['backlog'] is True
 
     def test_room_known_only_in_the_db(self, device, db, bus_events):
         db.upsert_contact(ROOM, name='Room', type=3, source='advert')

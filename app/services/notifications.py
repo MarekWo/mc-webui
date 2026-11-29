@@ -216,13 +216,21 @@ class NotificationDispatcher:
             ctx, _ = self._context()
             p = ctx.profiles.get(decision.profile_id) or {}
             profile = {'id': decision.profile_id, 'name': p.get('name')}
+        if is_dm:
+            # A post in a room server (R18) has its own reason; a plain text
+            # from a room stays a 'dm'
+            reason = 'room' if message.get('room') and message.get('txt_type') == 2 else 'dm'
+        else:
+            reason = 'profile' if decision.attention == 'profile' else 'channel'
         out = {
-            'reason': 'dm' if is_dm else ('profile' if decision.attention == 'profile' else 'channel'),
+            'reason': reason,
             'profile': profile,
             'conversation': conversation,
             'message': mid,
             'title': title,
-            'sender': message.get('sender') or '',
+            # A room post's sender is its author (the title is the room)
+            'sender': ((message.get('author') if reason == 'room' else None)
+                       or message.get('sender') or ''),
             'preview': preview,
             'txt_type': message.get('txt_type', 0) or 0,
             'ts': message.get('timestamp'),
