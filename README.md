@@ -582,14 +582,17 @@ is needed.
 
 ## Security Notes
 
-**Important**: This application is designed for **trusted local networks only** and has **no authentication**. Do not expose it to the internet without implementing proper security measures.
+From 3.0 the server has built-in login: an owner password, browser sessions, paired app
+devices and a viewer role (see [authentication](docs/authentication.md)). `MC_AUTH=off`
+turns it off and makes everyone who can reach the port the owner; use it only behind
+your own protected proxy.
 
-If you want to share an instance anyway — a public demo, a group of testers — turn on
-[demo mode](docs/demo-mode.md) (`MC_DEMO=true`). Everything that reconfigures the radio,
-deletes data or reaches the server is refused, while reading and chatting keep working;
-you keep full access from your own network or with an unlock code. It restricts what
-visitors can *change*, not what they can *see*, so pair it with a login (NPM's Access
-Lists, see [HTTPS Setup](docs/https-setup.md)) if the content itself is private.
+The app itself speaks plain HTTP. Put HTTPS in front of it (see
+[HTTPS Setup](docs/https-setup.md)) before reaching it over an untrusted network.
+
+To share an instance with the public or a group of testers, turn on
+[demo mode](docs/demo-mode.md) (`MC_DEMO=true`): visitors are viewers without signing in,
+and you sign in with the owner password for full access.
 
 ---
 

@@ -6,7 +6,7 @@ classified once whatever its arguments. HEAD and OPTIONS count as GET.
 
 - PUBLIC: anyone, logged in or not.
 - A viewer may GET only what is in VIEWER_READ (default deny: a new GET route
-  is owner-only until someone lists it here). tests/test_auth_policy.py fails
+  is owner-only until someone lists it here). tests/test_auth_web.py fails
   when a GET rule is in no table, so nobody forgets to decide.
 - OWNER_READ lists the GETs a viewer may NOT have, explicitly, for that test:
   secrets (channel QR, backups, logs, console history, diagnostics captures,
