@@ -38,7 +38,7 @@ from app.services.device import DeviceService
 from app.services.regions import RegionsService
 from app.services.telemetry import TelemetryService
 from app.services.probes import ProbeService
-from app.services.probes import ProbeService
+from app.services.base import RequestSlot
 from app.services.operations import OperationRegistry
 from app.services.repeaters import (
     BUSY_ERROR, RegionMoveRefused, RepeaterBusy, RepeaterRefused, RepeaterService,
@@ -103,7 +103,7 @@ class DeviceManager:
         self.regions = RegionsService(self, lambda: self.db)
         self.telemetry = TelemetryService(self)
         self.contacts = ContactsService(self, lambda: self.db)
-        self.paths = PathsService(self, lambda: self.db)
+        self.paths = PathsService(self, lambda: self.db, slot=None)
         self.messaging = ChannelMessagingService(
             self, lambda: self.db, run_db=lambda fn, *a, **k: self._db(fn, *a, **k),
             send_lock=self._send_lock)
@@ -113,8 +113,11 @@ class DeviceManager:
         self.repeaters = RepeaterService(self, find_contact=lambda key: self.find_contact(key))
         self.probes = ProbeService(self, find_contact=lambda key: self.find_contact(key)[0],
                                    hash_size=lambda: self.path_hash_size)
-        self.probes = ProbeService(self, find_contact=lambda key: self.find_contact(key)[0],
-                                   hash_size=lambda: self.path_hash_size)
+        # One pending-request slot on the companion (R15): repeater requests,
+        # path discovery and remote telemetry all wait on the same lock.
+        self.request_slot = RequestSlot(self.repeaters.lock)
+        self.paths._slot = self.request_slot
+        self.telemetry._slot = self.request_slot
 
 
     # -- state owned by the gateway, under the old names ---------------------
@@ -1530,7 +1533,11 @@ class DeviceManager:
         return self.paths.contact_path(name_or_key)
 
     def discover_path(self, name_or_key: str):
-        return self.paths.discover_path(name_or_key)
+        if not self.is_connected:
+            return {'success': False, 'error': 'Device not connected'}
+        return self._op('path.discover', name_or_key,
+                        lambda op: self.paths.discover(name_or_key, op),
+                        lambda data: {'success': True, 'data': data}, cancellable=True)
 
     def change_path(self, name_or_key: str, path: str, hash_size: int = 1):
         return self.paths.change_path(name_or_key, path, hash_size)
@@ -1654,16 +1661,18 @@ class DeviceManager:
         comes back as {'lpp': [...]}, the shape of the companion's own
         telemetry.
         """
-        return self._remote_result(self.telemetry.request, contact_name, wrap='lpp')
+        return self._remote_result('contact.telemetry', self.telemetry.request,
+                                   contact_name, wrap='lpp')
 
     def request_neighbors(self, contact_name: str) -> Optional[Dict]:
         """Request the neighbour list of a remote node (TelemetryService)."""
-        return self._remote_result(self.telemetry.neighbours, contact_name)
+        return self._remote_result('contact.neighbours', self.telemetry.neighbours, contact_name)
 
-    @staticmethod
-    def _remote_result(request, contact_name, wrap=None):
+    def _remote_result(self, kind, request, contact_name, wrap=None):
+        """One cancellable operation (R15) with the 2.x console result."""
         try:
-            data = request(contact_name)
+            data = self.operations.run(kind, contact_name, lambda op: request(contact_name, op),
+                                       cancellable=True)
         except NotConnected:
             return None
         except Exception as e:

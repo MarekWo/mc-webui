@@ -9,19 +9,64 @@ from typing import Dict, List, Optional
 from app.domain.contacts import (
     CONTACT_FLAG_REMOTE_CLI, _device_contact_record, parse_meshcore_uri,
 )
-from app.radio.commands import _event_error_text, _event_failed
-from app.radio.raw import wait_for
+from app.radio import mesh
+from app.radio.commands import RadioRejected, _event_error_text, _event_failed, check
 from app.services.base import RadioService
 
 logger = logging.getLogger(__name__)
+
+ERR_CODE_NOT_FOUND = 2
+
+
+class NoAdvertPath(LookupError):
+    """The companion heard no advert from that node since it started (R15)."""
 
 
 class PathsService(RadioService):
     """Paths, contact info, share/export/import. ``radio`` is the facade."""
 
-    def __init__(self, radio, db):
+    def __init__(self, radio, db, slot=None):
         super().__init__(radio, logger)
         self._db = db   # callable -> Database
+        # The companion's single pending-request slot (shared with repeater
+        # requests and telemetry): path discovery holds it while it waits.
+        self._slot = slot
+
+    def _contact(self, name_or_key: str):
+        self._require_connected()
+        contact, error = self._radio.find_contact(name_or_key)
+        if error:
+            raise LookupError(error)
+        return contact
+
+    def discover(self, name_or_key: str, op=None, slot_wait: float = 180.0) -> Dict:
+        """Path discovery (R15): the PATH_RESPONSE from that contact. An
+        ERROR reply to the send is a RadioRejected; holds the request slot."""
+        contact = self._contact(name_or_key)
+        if self._slot is not None:
+            self._slot.acquire(slot_wait, op, 'mesh request')
+        try:
+            timeout = max(30, contact.get('timeout', 0) or 30)
+            return self._call('Path discovery', lambda: mesh.discover_path(self.mc, contact, timeout),
+                              timeout=timeout + 15, op=op)
+        finally:
+            if self._slot is not None:
+                self._slot.release()
+
+    def advert(self, name_or_key: str) -> Dict:
+        """The path the last advert from that contact took (R15): raises
+        NoAdvertPath when the companion heard none since it started."""
+        contact = self._contact(name_or_key)
+        try:
+            event = check(self._run('get_advert_path',
+                                    lambda: self.mc.commands.get_advert_path(contact), 10))
+        except RadioRejected as e:
+            if e.code == ERR_CODE_NOT_FOUND:
+                name = contact.get('adv_name') or name_or_key
+                raise NoAdvertPath(f'No advert path to {name}: no advert from it '
+                                   f'heard since the radio started') from None
+            raise
+        return dict(getattr(event, 'payload', None) or {})
 
     def contact_info(self, name_or_key: str) -> Dict:
         """Get full info for a contact."""
@@ -45,29 +90,12 @@ class PathsService(RadioService):
             'out_path_hash_mode': contact.get('out_path_hash_mode', 0),
         }}
 
-    def discover_path(self, name_or_key: str) -> Dict:
-        """Discover a new path to a contact."""
+    def discover_path(self, name_or_key: str, op=None) -> Dict:
+        """Discover a new path to a contact (2.x dict over discover())."""
         if not self._radio.is_connected:
             return {'success': False, 'error': 'Device not connected'}
-        contact, error = self._radio.find_contact(name_or_key)
-        if error:
-            return {'success': False, 'error': error}
         try:
-            res = self._radio.execute(
-                self.mc.commands.send_path_discovery(contact),
-                timeout=10
-            )
-            timeout = 30
-            if res and hasattr(res, 'payload') and 'suggested_timeout' in res.payload:
-                timeout = res.payload['suggested_timeout'] / 600
-            timeout = max(timeout, contact.get('timeout', 0) or 30)
-            event = self._radio.execute(
-                wait_for(self.mc, 'PATH_RESPONSE', timeout=timeout),
-                timeout=timeout + 5
-            )
-            if event and hasattr(event, 'payload'):
-                return {'success': True, 'data': event.payload}
-            return {'success': False, 'error': 'No path response (timeout)'}
+            return {'success': True, 'data': self.discover(name_or_key, op)}
         except Exception as e:
             logger.error(f"discover_path failed: {e}")
             return {'success': False, 'error': str(e)}
@@ -87,17 +115,13 @@ class PathsService(RadioService):
             return {'success': False, 'error': str(e)}
 
     def advert_path(self, name_or_key: str) -> Dict:
-        """Get advertisement path for a contact."""
+        """Get advertisement path for a contact (2.x dict over advert())."""
         if not self._radio.is_connected:
             return {'success': False, 'error': 'Device not connected'}
-        contact, error = self._radio.find_contact(name_or_key)
-        if error:
-            return {'success': False, 'error': error}
         try:
-            event = self._radio.execute(self.mc.commands.get_advert_path(contact), timeout=10)
-            if event and hasattr(event, 'payload'):
-                return {'success': True, 'data': event.payload}
-            return {'success': False, 'error': 'No advert path response'}
+            return {'success': True, 'data': self.advert(name_or_key)}
+        except NoAdvertPath as e:
+            return {'success': False, 'error': str(e), 'error_kind': 'not_found'}
         except Exception as e:
             logger.error(f"advert_path failed: {e}")
             return {'success': False, 'error': str(e)}

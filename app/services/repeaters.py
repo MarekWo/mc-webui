@@ -23,14 +23,14 @@ from app.domain.repeater_cli import (
 )
 from app.radio import repeater as radio_repeater
 from app.radio.commands import RadioError, RadioRejected, RadioTimeout
-from app.services.base import RadioService
+from app.services.base import RadioBusy, RadioService
 
 logger = logging.getLogger(__name__)
 
 BUSY_ERROR = 'Another repeater operation is in progress'
 
 
-class RepeaterBusy(RadioError):
+class RepeaterBusy(RadioBusy):
     def __init__(self, message: str = BUSY_ERROR):
         super().__init__(message)
 
