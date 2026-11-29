@@ -32,6 +32,9 @@ upgrade needs manual steps.
    private.
 8. **Self-hosted diagnostics upload:** add `MC_DIAG_UPLOAD_HOSTS=host[:port]` to `.env`;
    otherwise captures upload only to `share.marwoj.net`.
+9. **The first 3.0 start can take a minute or two longer** on a large database: after
+   encrypting the saved passwords it compacts the file once (VACUUM) so no old plaintext
+   page remains (68 s for a 120 MB database on a Synology bind mount).
 
 ## New
 
