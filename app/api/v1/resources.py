@@ -1,0 +1,98 @@
+"""The read model of /api/v1 (R16): conversations, messages, contacts,
+channels, the device. Viewer-readable; every body is built by app/api/v1/dto.py.
+
+Paging: ``GET /conversations/{id}/messages`` returns at most ``limit``
+messages oldest first. Without ``before``/``after`` the newest ones;
+``before=<message id>`` the ones just older (``has_more``: older still exist),
+``after=<message id>`` the ones just newer (``has_more``: newer still exist).
+"""
+
+from flask import current_app, jsonify, request
+
+from app.api.v1 import api_v1_bp, dto
+from app.services.conversations import ConversationService, is_channel_id, is_public_key
+
+
+def _service() -> ConversationService:
+    return ConversationService(lambda: current_app.db)
+
+
+# -- conversations and messages -------------------------------------------------------
+
+@api_v1_bp.route('/conversations', methods=['GET'])
+def list_conversations():
+    return jsonify({'conversations': [dto.conversation(c) for c in _service().list()]})
+
+
+@api_v1_bp.route('/conversations/<conversation_id>', methods=['GET'])
+def get_conversation(conversation_id):
+    return jsonify({'conversation': dto.conversation(_service().get(conversation_id))})
+
+
+@api_v1_bp.route('/conversations/<conversation_id>/messages', methods=['GET'])
+def list_conversation_messages(conversation_id):
+    page = _service().messages(conversation_id, before=request.args.get('before'),
+                               after=request.args.get('after'),
+                               limit=request.args.get('limit'))
+    convert = dto.channel_message if page['kind'] == 'c' else dto.direct_message
+    return jsonify({'messages': [convert(r) for r in page['rows']],
+                    'has_more': page['has_more']})
+
+
+@api_v1_bp.route('/messages', methods=['GET'])
+def get_messages_by_ids():
+    raw = request.args.get('ids', '')
+    ids = [i for i in raw.split(',') if i]
+    if not ids:
+        raise ValueError('ids is required: cm:<n> and dm:<n>, comma-separated')
+    return jsonify({'messages': [dto.message(s, r) for s, r in _service().messages_by_ids(ids)]})
+
+
+@api_v1_bp.route('/messages/<message_id>', methods=['GET'])
+def get_message(message_id):
+    space, row = _service().message(message_id)
+    return jsonify({'message': dto.message(space, row)})
+
+
+# -- contacts -----------------------------------------------------------------------
+
+@api_v1_bp.route('/contacts', methods=['GET'])
+def list_contacts():
+    db = current_app.db
+    ignored, blocked = db.get_ignored_keys(), db.get_blocked_keys()
+    return jsonify({'contacts': [
+        dto.contact(c, ignored=c['public_key'] in ignored, blocked=c['public_key'] in blocked)
+        for c in db.get_contacts()]})
+
+
+@api_v1_bp.route('/contacts/<public_key>', methods=['GET'])
+def get_contact(public_key):
+    db = current_app.db
+    key = (public_key or '').lower()
+    row = db.get_contact(key) if is_public_key(key) else None
+    if row is None:
+        raise LookupError(f'No contact {public_key[:80]}')
+    return jsonify({'contact': dto.contact(row, ignored=db.is_contact_ignored(key),
+                                           blocked=db.is_contact_blocked(key))})
+
+
+# -- channels and the device ---------------------------------------------------------
+
+@api_v1_bp.route('/channels', methods=['GET'])
+def list_channels():
+    return jsonify({'channels': [dto.channel(c) for c in current_app.db.channel_summaries()]})
+
+
+@api_v1_bp.route('/channels/<channel_id>', methods=['GET'])
+def get_channel(channel_id):
+    rows = current_app.db.channel_summaries(channel_id) if is_channel_id(channel_id) else []
+    if not rows:
+        raise LookupError(f'No channel {channel_id[:80]}')
+    return jsonify({'channel': dto.channel(rows[0])})
+
+
+@api_v1_bp.route('/device', methods=['GET'])
+def get_device():
+    manager = getattr(current_app, 'device_manager', None)
+    connected = bool(getattr(manager, 'is_connected', False))
+    return jsonify({'device': dto.device(current_app.db.get_device_info(), connected)})

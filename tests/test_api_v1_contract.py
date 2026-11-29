@@ -260,6 +260,25 @@ def _issued_code(ctx):
     ctx.vars['code'] = ctx.app.auth.create_pairing_code('viewer', 'phone')['code']
 
 
+CONTACT_PK = 'c1' * 32
+
+
+def _conversations(ctx):
+    """A channel with two messages, a contact with a DM each way."""
+    from app.domain.ids import channel_id
+    db = ctx.db
+    db.upsert_channel(1, '#test', 'aa' * 16)
+    cid = channel_id('aa' * 16, '#test')
+    first = db.insert_channel_message(1, 'Kosu', 'hello', 1000, raw_json='{"x": 1}')
+    second = db.insert_channel_message(1, 'Me', 'hi', 1001, is_own=True)
+    db.upsert_contact(CONTACT_PK, 'Kosu', type=1, adv_lat=52.1, adv_lon=21.0)
+    dm_in = db.insert_direct_message(CONTACT_PK, 'in', 'psst', 1002)
+    db.insert_direct_message(CONTACT_PK, 'out', 'yes', 1003)
+    db.set_device_info('ee' * 32, 'MarWoj', '{"adv_lat": 52.0, "adv_lon": 21.0, "tx_power": 22}')
+    ctx.vars.update(cid=cid, conv=f'c:{cid}', pk=CONTACT_PK, dconv=f'd:{CONTACT_PK}',
+                    cm=f'cm:{first}', cm2=f'cm:{second}', dm=f'dm:{dm_in}')
+
+
 CASES = [
     # -- server -----------------------------------------------------------------
     Case('GET', f'{V1}/server', 200, 'anon',
@@ -320,6 +339,60 @@ CASES = [
          url=f'{V1}/sync?since={{start}}&limit=1',
          check=lambda ctx, b: len(b['events']) == 1 and b['more']),
     Case('GET', f'{V1}/sync', 400, 'owner', url=f'{V1}/sync?limit=0'),
+    # -- read model -------------------------------------------------------------
+    Case('GET', f'{V1}/conversations', 200, 'viewer', setup=_conversations,
+         check=lambda ctx, b: {c['id'] for c in b['conversations']}
+         == {ctx.vars['conv'], ctx.vars['dconv']}
+         and next(c for c in b['conversations'] if c['kind'] == 'direct')['unread_count'] == 1),
+    Case('GET', f'{V1}/conversations/{{conversation_id}}', 200, 'viewer', setup=_conversations,
+         url=f'{V1}/conversations/{{conv}}',
+         check=lambda ctx, b: b['conversation']['last_message']['id'] == ctx.vars['cm2']
+         and b['conversation']['unread_count'] == 1),
+    Case('GET', f'{V1}/conversations/{{conversation_id}}', 200, 'owner', setup=_conversations,
+         url=f'{V1}/conversations/{{dconv}}', name='direct',
+         check=lambda ctx, b: b['conversation']['last_message']['delivery']['status']
+         == 'pending'),
+    Case('GET', f'{V1}/conversations/{{conversation_id}}', 404, 'viewer',
+         url=f'{V1}/conversations/c:k0000000000000000'),
+    Case('GET', f'{V1}/conversations/{{conversation_id}}/messages', 200, 'viewer',
+         setup=_conversations, url=f'{V1}/conversations/{{conv}}/messages?limit=1',
+         check=lambda ctx, b: [m['id'] for m in b['messages']] == [ctx.vars['cm2']]
+         and b['has_more']),
+    Case('GET', f'{V1}/conversations/{{conversation_id}}/messages', 200, 'viewer',
+         setup=_conversations, url=f'{V1}/conversations/{{conv}}/messages?before={{cm2}}',
+         name='before',
+         check=lambda ctx, b: [m['id'] for m in b['messages']] == [ctx.vars['cm']]
+         and not b['has_more']),
+    Case('GET', f'{V1}/conversations/{{conversation_id}}/messages', 400, 'viewer',
+         setup=_conversations, url=f'{V1}/conversations/{{conv}}/messages?before={{dm}}'),
+    Case('GET', f'{V1}/conversations/{{conversation_id}}/messages', 404, 'viewer',
+         url=f'{V1}/conversations/d:{"0" * 64}/messages'),
+    Case('GET', f'{V1}/messages', 200, 'viewer', setup=_conversations,
+         url=f'{V1}/messages?ids={{dm}},{{cm}},cm:999',
+         check=lambda ctx, b: [m['id'] for m in b['messages']] == [ctx.vars['dm'], ctx.vars['cm']]),
+    Case('GET', f'{V1}/messages', 400, 'viewer', url=f'{V1}/messages?ids=x:1'),
+    Case('GET', f'{V1}/messages/{{message_id}}', 200, 'viewer', setup=_conversations,
+         url=f'{V1}/messages/{{cm}}',
+         check=lambda ctx, b: b['message']['sender'] == 'Kosu' and b['message']['text'] == 'hello'),
+    Case('GET', f'{V1}/messages/{{message_id}}', 404, 'viewer', url=f'{V1}/messages/cm:999'),
+    Case('GET', f'{V1}/contacts', 200, 'viewer', setup=_conversations,
+         check=lambda ctx, b: b['contacts'][0]['public_key'] == CONTACT_PK),
+    Case('GET', f'{V1}/contacts/{{public_key}}', 200, 'viewer', setup=_conversations,
+         url=f'{V1}/contacts/{CONTACT_PK}',
+         check=lambda ctx, b: b['contact']['lat'] == 52.1),
+    Case('GET', f'{V1}/contacts/{{public_key}}', 404, 'viewer', url=f'{V1}/contacts/{"0" * 64}'),
+    Case('GET', f'{V1}/channels', 200, 'viewer', setup=_conversations,
+         check=lambda ctx, b: b['channels'] == [{'id': ctx.vars['cid'], 'slot': 1,
+                                                 'name': '#test', 'conversation': ctx.vars['conv'],
+                                                 'region': None}]),
+    Case('GET', f'{V1}/channels/{{channel_id}}', 200, 'viewer', setup=_conversations,
+         url=f'{V1}/channels/{{cid}}'),
+    Case('GET', f'{V1}/channels/{{channel_id}}', 404, 'viewer', url=f'{V1}/channels/nope'),
+    Case('GET', f'{V1}/device', 200, 'viewer', setup=_conversations,
+         check=lambda ctx, b: b['device']['name'] == 'MarWoj' and b['device']['tx_power'] == 22
+         and b['device']['connected'] is False),
+    Case('GET', f'{V1}/device', 200, 'auth_off', name='empty',
+         check=lambda ctx, b: b['device']['public_key'] is None),
 ]
 
 # (operationId, status): why no case drives it

@@ -49,6 +49,7 @@ I = {'type': 'integer'}
 B = {'type': 'boolean'}
 NS = nullable(S)
 NI = nullable(I)
+NN = nullable({'type': 'number'})
 ROLE = {'type': 'string', 'enum': ['owner', 'viewer']}
 
 
@@ -143,6 +144,79 @@ SCHEMAS = {
         'resync_required': {'type': 'boolean', 'description': 'Keep the cursor, drop '
                             'local state, re-read the resources, then follow /sync'},
     }),
+    # -- read model (R16) ----------------------------------------------------------
+    'Delivery': obj({
+        'status': {'type': 'string', 'description': 'pending, delivered or failed'},
+        'attempt': NI, 'max_attempts': NI,
+        'path': {**NS, 'description': 'Route the delivered attempt took (hex)'},
+    }, description='Delivery of an own direct message'),
+    'Message': obj({
+        'id': {'type': 'string', 'description': 'cm:<n> (channel) or dm:<n> (direct)'},
+        'conversation': {**NS, 'description': 'c:<channel id> | d:<public key>; null for a '
+                         'DM whose contact is unknown'},
+        'kind': {'type': 'string', 'enum': ['channel', 'direct']},
+        'ts': {'type': 'integer', 'description': 'Unix seconds, as received or sent'},
+        'sender_ts': {**NI, 'description': 'The clock of the sender'},
+        'text': S,
+        'own': {'type': 'boolean', 'description': 'Sent from this radio'},
+        'sender': {**NS, 'description': 'Sender name (channel messages)'},
+        'txt_type': I,
+        'snr': NN,
+        'path_len': NI,
+        'echoes': {**NI, 'description': 'Repeats heard (channel messages)'},
+        'delivery': nullable(ref('Delivery')),
+    }),
+    'MessageEnvelope': obj({'message': ref('Message')}),
+    'MessageList': obj({'messages': array(ref('Message'))}),
+    'MessagePage': obj({
+        'messages': {**array(ref('Message')), 'description': 'Oldest first'},
+        'has_more': {'type': 'boolean', 'description': 'More messages beyond this page '
+                     '(older ones without after, newer ones with after)'},
+    }),
+    'Conversation': obj({
+        'id': {'type': 'string', 'description': 'c:<channel id> | d:<public key>'},
+        'kind': {'type': 'string', 'enum': ['channel', 'direct']},
+        'name': S,
+        'channel': {**NS, 'description': 'Channel id (channel conversations)'},
+        'contact': {**NS, 'description': 'Public key (direct conversations)'},
+        'read_ts': {'type': 'integer', 'description': 'Read up to (unix seconds), 0 = never'},
+        'unread_count': I,
+        'muted': B, 'favorite': B,
+        'last_message': nullable(ref('Message')),
+    }),
+    'ConversationEnvelope': obj({'conversation': ref('Conversation')}),
+    'ConversationList': obj({'conversations': {**array(ref('Conversation')),
+                                               'description': 'Order not significant'}}),
+    'Channel': obj({
+        'id': {'type': 'string', 'description': 'Stable id: k + 16 hex (hash of the key) '
+               'or n + 16 hex (hash of the name). The key itself is never served'},
+        'slot': {**NI, 'description': 'Device slot today; slots are reused, never an id'},
+        'name': S,
+        'conversation': S,
+        'region': {**NS, 'description': 'Region scope of sends'},
+    }),
+    'ChannelEnvelope': obj({'channel': ref('Channel')}),
+    'ChannelList': obj({'channels': array(ref('Channel'))}),
+    'Contact': obj({
+        'public_key': S, 'name': S,
+        'type': {'type': 'integer', 'description': '1 chat, 2 repeater, 3 room, 4 sensor'},
+        'flags': I, 'lat': NN, 'lon': NN,
+        'last_advert': {**NI, 'description': 'Unix seconds'},
+        'first_seen': NI, 'last_seen': NI,
+        'source': NS, 'out_path_len': NI,
+        'protected': B, 'no_auto_flood': B, 'ignored': B, 'blocked': B,
+        'conversation': S,
+    }),
+    'ContactEnvelope': obj({'contact': ref('Contact')}),
+    'ContactList': obj({'contacts': array(ref('Contact'))}),
+    'Radio': obj({
+        'public_key': NS, 'name': NS,
+        'connected': B,
+        'lat': NN, 'lon': NN,
+        'tx_power': NN, 'max_tx_power': NN, 'radio_freq': NN, 'radio_bw': NN,
+        'radio_sf': NN, 'radio_cr': NN,
+    }, description='The radio this server drives'),
+    'RadioEnvelope': obj({'device': ref('Radio')}),
 }
 
 ERROR_RESPONSE = {'$ref': '#/components/responses/Error'}
@@ -243,6 +317,44 @@ op('GET', f'{V1}/sync', 'getSync', 'Events after a cursor', tag='sync', role='vi
                     'or with one this server cannot continue: resync_required'),
           'limit': ({'type': 'integer', 'minimum': 1, 'maximum': 1000, 'default': 500},
                     'Events per page')})
+
+# -- read model (R16) -------------------------------------------------------------------
+CONV_ID = {'conversation_id': {'type': 'string', 'description': 'c:<channel id> | d:<public key>'}}
+op('GET', f'{V1}/conversations', 'listConversations', 'Channels and direct conversations',
+   tag='conversations', role='viewer', ok=(200, 'ConversationList'))
+op('GET', f'{V1}/conversations/{{conversation_id}}', 'getConversation', 'One conversation',
+   tag='conversations', role='viewer', ok=(200, 'ConversationEnvelope'), errors=(404,),
+   params=CONV_ID)
+op('GET', f'{V1}/conversations/{{conversation_id}}/messages', 'listConversationMessages',
+   'A page of messages, oldest first', tag='conversations', role='viewer',
+   ok=(200, 'MessagePage'), errors=(400, 404), params=CONV_ID,
+   query={'before': ({'type': 'string'}, 'A message id of this conversation: the messages '
+                     'just older than it'),
+          'after': ({'type': 'string'}, 'A message id of this conversation: the messages '
+                    'just newer than it (not with before)'),
+          'limit': ({'type': 'integer', 'minimum': 1, 'maximum': 200, 'default': 50},
+                    'Messages per page')},
+   description='Without before/after: the newest messages. Keyset-paged, stable while '
+               'new messages arrive.')
+op('GET', f'{V1}/messages', 'getMessagesByIds', 'Messages by id (after a message.* event)',
+   tag='conversations', role='viewer', ok=(200, 'MessageList'), errors=(400,),
+   query={'ids': ({'type': 'string'}, 'Comma-separated cm:<n> / dm:<n>, at most 200; '
+                  'unknown ones are left out')})
+op('GET', f'{V1}/messages/{{message_id}}', 'getMessage', 'One message', tag='conversations',
+   role='viewer', ok=(200, 'MessageEnvelope'), errors=(404,),
+   params={'message_id': {'type': 'string', 'description': 'cm:<n> | dm:<n>'}})
+op('GET', f'{V1}/contacts', 'listContacts', 'Known contacts', tag='contacts', role='viewer',
+   ok=(200, 'ContactList'))
+op('GET', f'{V1}/contacts/{{public_key}}', 'getContact', 'One contact', tag='contacts',
+   role='viewer', ok=(200, 'ContactEnvelope'), errors=(404,),
+   params={'public_key': {'type': 'string', 'description': '64 hex'}})
+op('GET', f'{V1}/channels', 'listChannels', 'Channels on the radio', tag='channels',
+   role='viewer', ok=(200, 'ChannelList'))
+op('GET', f'{V1}/channels/{{channel_id}}', 'getChannel', 'One channel', tag='channels',
+   role='viewer', ok=(200, 'ChannelEnvelope'), errors=(404,),
+   params={'channel_id': {'type': 'string'}})
+op('GET', f'{V1}/device', 'getDevice', 'The radio', tag='device', role='viewer',
+   ok=(200, 'RadioEnvelope'))
 
 
 def build() -> dict:

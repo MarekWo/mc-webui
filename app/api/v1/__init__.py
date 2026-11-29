@@ -13,5 +13,6 @@ from app.api.v1 import errors  # noqa: E402
 from app.api.v1 import auth  # noqa: E402,F401  (registers routes)
 from app.api.v1 import server  # noqa: E402,F401
 from app.api.v1 import sync  # noqa: E402,F401
+from app.api.v1 import resources  # noqa: E402,F401
 
 errors.install_blueprint(api_v1_bp)

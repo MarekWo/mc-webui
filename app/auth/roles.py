@@ -99,6 +99,17 @@ VIEWER_READ = frozenset({
     'GET /api/repeaters/<public_key>/session',
     'GET /api/v1/auth/me',
     'GET /api/v1/sync',                # owner-only event types filtered out
+    # R16 read model: allow-listed DTOs (app/api/v1/dto.py), never a channel key
+    'GET /api/v1/conversations',
+    'GET /api/v1/conversations/<conversation_id>',
+    'GET /api/v1/conversations/<conversation_id>/messages',
+    'GET /api/v1/messages',
+    'GET /api/v1/messages/<message_id>',
+    'GET /api/v1/contacts',
+    'GET /api/v1/contacts/<public_key>',
+    'GET /api/v1/channels',
+    'GET /api/v1/channels/<channel_id>',
+    'GET /api/v1/device',
 }) | VIEWER_PAGES
 
 OWNER_READ = frozenset({

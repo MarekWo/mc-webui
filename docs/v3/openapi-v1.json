@@ -51,6 +51,285 @@
         ],
         "type": "object"
       },
+      "Channel": {
+        "properties": {
+          "conversation": {
+            "type": "string"
+          },
+          "id": {
+            "description": "Stable id: k + 16 hex (hash of the key) or n + 16 hex (hash of the name). The key itself is never served",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "region": {
+            "description": "Region scope of sends",
+            "nullable": true,
+            "type": "string"
+          },
+          "slot": {
+            "description": "Device slot today; slots are reused, never an id",
+            "nullable": true,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "conversation",
+          "id",
+          "name",
+          "region",
+          "slot"
+        ],
+        "type": "object"
+      },
+      "ChannelEnvelope": {
+        "properties": {
+          "channel": {
+            "$ref": "#/components/schemas/Channel"
+          }
+        },
+        "required": [
+          "channel"
+        ],
+        "type": "object"
+      },
+      "ChannelList": {
+        "properties": {
+          "channels": {
+            "items": {
+              "$ref": "#/components/schemas/Channel"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "channels"
+        ],
+        "type": "object"
+      },
+      "Contact": {
+        "properties": {
+          "blocked": {
+            "type": "boolean"
+          },
+          "conversation": {
+            "type": "string"
+          },
+          "first_seen": {
+            "nullable": true,
+            "type": "integer"
+          },
+          "flags": {
+            "type": "integer"
+          },
+          "ignored": {
+            "type": "boolean"
+          },
+          "last_advert": {
+            "description": "Unix seconds",
+            "nullable": true,
+            "type": "integer"
+          },
+          "last_seen": {
+            "nullable": true,
+            "type": "integer"
+          },
+          "lat": {
+            "nullable": true,
+            "type": "number"
+          },
+          "lon": {
+            "nullable": true,
+            "type": "number"
+          },
+          "name": {
+            "type": "string"
+          },
+          "no_auto_flood": {
+            "type": "boolean"
+          },
+          "out_path_len": {
+            "nullable": true,
+            "type": "integer"
+          },
+          "protected": {
+            "type": "boolean"
+          },
+          "public_key": {
+            "type": "string"
+          },
+          "source": {
+            "nullable": true,
+            "type": "string"
+          },
+          "type": {
+            "description": "1 chat, 2 repeater, 3 room, 4 sensor",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "blocked",
+          "conversation",
+          "first_seen",
+          "flags",
+          "ignored",
+          "last_advert",
+          "last_seen",
+          "lat",
+          "lon",
+          "name",
+          "no_auto_flood",
+          "out_path_len",
+          "protected",
+          "public_key",
+          "source",
+          "type"
+        ],
+        "type": "object"
+      },
+      "ContactEnvelope": {
+        "properties": {
+          "contact": {
+            "$ref": "#/components/schemas/Contact"
+          }
+        },
+        "required": [
+          "contact"
+        ],
+        "type": "object"
+      },
+      "ContactList": {
+        "properties": {
+          "contacts": {
+            "items": {
+              "$ref": "#/components/schemas/Contact"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "contacts"
+        ],
+        "type": "object"
+      },
+      "Conversation": {
+        "properties": {
+          "channel": {
+            "description": "Channel id (channel conversations)",
+            "nullable": true,
+            "type": "string"
+          },
+          "contact": {
+            "description": "Public key (direct conversations)",
+            "nullable": true,
+            "type": "string"
+          },
+          "favorite": {
+            "type": "boolean"
+          },
+          "id": {
+            "description": "c:<channel id> | d:<public key>",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "channel",
+              "direct"
+            ],
+            "type": "string"
+          },
+          "last_message": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Message"
+              }
+            ],
+            "nullable": true
+          },
+          "muted": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "read_ts": {
+            "description": "Read up to (unix seconds), 0 = never",
+            "type": "integer"
+          },
+          "unread_count": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "channel",
+          "contact",
+          "favorite",
+          "id",
+          "kind",
+          "last_message",
+          "muted",
+          "name",
+          "read_ts",
+          "unread_count"
+        ],
+        "type": "object"
+      },
+      "ConversationEnvelope": {
+        "properties": {
+          "conversation": {
+            "$ref": "#/components/schemas/Conversation"
+          }
+        },
+        "required": [
+          "conversation"
+        ],
+        "type": "object"
+      },
+      "ConversationList": {
+        "properties": {
+          "conversations": {
+            "description": "Order not significant",
+            "items": {
+              "$ref": "#/components/schemas/Conversation"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "conversations"
+        ],
+        "type": "object"
+      },
+      "Delivery": {
+        "description": "Delivery of an own direct message",
+        "properties": {
+          "attempt": {
+            "nullable": true,
+            "type": "integer"
+          },
+          "max_attempts": {
+            "nullable": true,
+            "type": "integer"
+          },
+          "path": {
+            "description": "Route the delivered attempt took (hex)",
+            "nullable": true,
+            "type": "string"
+          },
+          "status": {
+            "description": "pending, delivered or failed",
+            "type": "string"
+          }
+        },
+        "required": [
+          "attempt",
+          "max_attempts",
+          "path",
+          "status"
+        ],
+        "type": "object"
+      },
       "Device": {
         "properties": {
           "created_at": {
@@ -232,6 +511,132 @@
         ],
         "type": "object"
       },
+      "Message": {
+        "properties": {
+          "conversation": {
+            "description": "c:<channel id> | d:<public key>; null for a DM whose contact is unknown",
+            "nullable": true,
+            "type": "string"
+          },
+          "delivery": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Delivery"
+              }
+            ],
+            "nullable": true
+          },
+          "echoes": {
+            "description": "Repeats heard (channel messages)",
+            "nullable": true,
+            "type": "integer"
+          },
+          "id": {
+            "description": "cm:<n> (channel) or dm:<n> (direct)",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "channel",
+              "direct"
+            ],
+            "type": "string"
+          },
+          "own": {
+            "description": "Sent from this radio",
+            "type": "boolean"
+          },
+          "path_len": {
+            "nullable": true,
+            "type": "integer"
+          },
+          "sender": {
+            "description": "Sender name (channel messages)",
+            "nullable": true,
+            "type": "string"
+          },
+          "sender_ts": {
+            "description": "The clock of the sender",
+            "nullable": true,
+            "type": "integer"
+          },
+          "snr": {
+            "nullable": true,
+            "type": "number"
+          },
+          "text": {
+            "type": "string"
+          },
+          "ts": {
+            "description": "Unix seconds, as received or sent",
+            "type": "integer"
+          },
+          "txt_type": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "conversation",
+          "delivery",
+          "echoes",
+          "id",
+          "kind",
+          "own",
+          "path_len",
+          "sender",
+          "sender_ts",
+          "snr",
+          "text",
+          "ts",
+          "txt_type"
+        ],
+        "type": "object"
+      },
+      "MessageEnvelope": {
+        "properties": {
+          "message": {
+            "$ref": "#/components/schemas/Message"
+          }
+        },
+        "required": [
+          "message"
+        ],
+        "type": "object"
+      },
+      "MessageList": {
+        "properties": {
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/Message"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "messages"
+        ],
+        "type": "object"
+      },
+      "MessagePage": {
+        "properties": {
+          "has_more": {
+            "description": "More messages beyond this page (older ones without after, newer ones with after)",
+            "type": "boolean"
+          },
+          "messages": {
+            "description": "Oldest first",
+            "items": {
+              "$ref": "#/components/schemas/Message"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "has_more",
+          "messages"
+        ],
+        "type": "object"
+      },
       "OpenApiDocument": {
         "additionalProperties": true,
         "required": [
@@ -398,6 +803,79 @@
         "required": [
           "changed",
           "sessions_ended"
+        ],
+        "type": "object"
+      },
+      "Radio": {
+        "description": "The radio this server drives",
+        "properties": {
+          "connected": {
+            "type": "boolean"
+          },
+          "lat": {
+            "nullable": true,
+            "type": "number"
+          },
+          "lon": {
+            "nullable": true,
+            "type": "number"
+          },
+          "max_tx_power": {
+            "nullable": true,
+            "type": "number"
+          },
+          "name": {
+            "nullable": true,
+            "type": "string"
+          },
+          "public_key": {
+            "nullable": true,
+            "type": "string"
+          },
+          "radio_bw": {
+            "nullable": true,
+            "type": "number"
+          },
+          "radio_cr": {
+            "nullable": true,
+            "type": "number"
+          },
+          "radio_freq": {
+            "nullable": true,
+            "type": "number"
+          },
+          "radio_sf": {
+            "nullable": true,
+            "type": "number"
+          },
+          "tx_power": {
+            "nullable": true,
+            "type": "number"
+          }
+        },
+        "required": [
+          "connected",
+          "lat",
+          "lon",
+          "max_tx_power",
+          "name",
+          "public_key",
+          "radio_bw",
+          "radio_cr",
+          "radio_freq",
+          "radio_sf",
+          "tx_power"
+        ],
+        "type": "object"
+      },
+      "RadioEnvelope": {
+        "properties": {
+          "device": {
+            "$ref": "#/components/schemas/Radio"
+          }
+        },
+        "required": [
+          "device"
         ],
         "type": "object"
       },
@@ -1209,6 +1687,403 @@
         "x-mc-role": "public"
       }
     },
+    "/api/v1/channels": {
+      "get": {
+        "operationId": "listChannels",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Channels on the radio",
+        "tags": [
+          "channels"
+        ],
+        "x-mc-role": "viewer"
+      }
+    },
+    "/api/v1/channels/{channel_id}": {
+      "get": {
+        "operationId": "getChannel",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "channel_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelEnvelope"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "One channel",
+        "tags": [
+          "channels"
+        ],
+        "x-mc-role": "viewer"
+      }
+    },
+    "/api/v1/contacts": {
+      "get": {
+        "operationId": "listContacts",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContactList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Known contacts",
+        "tags": [
+          "contacts"
+        ],
+        "x-mc-role": "viewer"
+      }
+    },
+    "/api/v1/contacts/{public_key}": {
+      "get": {
+        "operationId": "getContact",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "public_key",
+            "required": true,
+            "schema": {
+              "description": "64 hex",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContactEnvelope"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "One contact",
+        "tags": [
+          "contacts"
+        ],
+        "x-mc-role": "viewer"
+      }
+    },
+    "/api/v1/conversations": {
+      "get": {
+        "operationId": "listConversations",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Channels and direct conversations",
+        "tags": [
+          "conversations"
+        ],
+        "x-mc-role": "viewer"
+      }
+    },
+    "/api/v1/conversations/{conversation_id}": {
+      "get": {
+        "operationId": "getConversation",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "conversation_id",
+            "required": true,
+            "schema": {
+              "description": "c:<channel id> | d:<public key>",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationEnvelope"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "One conversation",
+        "tags": [
+          "conversations"
+        ],
+        "x-mc-role": "viewer"
+      }
+    },
+    "/api/v1/conversations/{conversation_id}/messages": {
+      "get": {
+        "description": "Without before/after: the newest messages. Keyset-paged, stable while new messages arrive.",
+        "operationId": "listConversationMessages",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "conversation_id",
+            "required": true,
+            "schema": {
+              "description": "c:<channel id> | d:<public key>",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A message id of this conversation: the messages just older than it",
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A message id of this conversation: the messages just newer than it (not with before)",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Messages per page",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessagePage"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "A page of messages, oldest first",
+        "tags": [
+          "conversations"
+        ],
+        "x-mc-role": "viewer"
+      }
+    },
+    "/api/v1/device": {
+      "get": {
+        "operationId": "getDevice",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RadioEnvelope"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "The radio",
+        "tags": [
+          "device"
+        ],
+        "x-mc-role": "viewer"
+      }
+    },
+    "/api/v1/messages": {
+      "get": {
+        "operationId": "getMessagesByIds",
+        "parameters": [
+          {
+            "description": "Comma-separated cm:<n> / dm:<n>, at most 200; unknown ones are left out",
+            "in": "query",
+            "name": "ids",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Messages by id (after a message.* event)",
+        "tags": [
+          "conversations"
+        ],
+        "x-mc-role": "viewer"
+      }
+    },
+    "/api/v1/messages/{message_id}": {
+      "get": {
+        "operationId": "getMessage",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "message_id",
+            "required": true,
+            "schema": {
+              "description": "cm:<n> | dm:<n>",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageEnvelope"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "One message",
+        "tags": [
+          "conversations"
+        ],
+        "x-mc-role": "viewer"
+      }
+    },
     "/api/v1/openapi.json": {
       "get": {
         "operationId": "getOpenApi",
@@ -1328,6 +2203,18 @@
   "tags": [
     {
       "name": "auth"
+    },
+    {
+      "name": "channels"
+    },
+    {
+      "name": "contacts"
+    },
+    {
+      "name": "conversations"
+    },
+    {
+      "name": "device"
     },
     {
       "name": "server"

@@ -19,6 +19,7 @@ from app.storage.radio_db.events import EventLog
 from app.storage.radio_db.channel_messages import ChannelMessageRepository
 from app.storage.radio_db.contact_paths import ContactPathRepository
 from app.storage.radio_db.contacts import ContactRepository
+from app.storage.radio_db.read_model import ReadModelRepository
 from app.storage.radio_db.read_status import ReadStatusRepository
 from app.storage.radio_db.repeaters import RepeaterRepository
 from app.storage.secretbox import LABEL_UPLOAD_TOKEN, SecretCodec
@@ -60,6 +61,7 @@ class Database:
         self.contact_path_repo = ContactPathRepository(self._provider)
         self.contact_repo = ContactRepository(self._provider)
         self.read_status_repo = ReadStatusRepository(self._provider)
+        self.read_model = ReadModelRepository(self._provider)    # /api/v1 reads (R16)
         # Stored passwords are sealed once create_app attaches the key (R14).
         self.secrets = SecretCodec()
         self.repeater_repo = RepeaterRepository(self._provider, self.secrets)
@@ -722,6 +724,34 @@ class Database:
 
     def get_favorite_channels(self, *args, **kwargs):
         return self.read_status_repo.get_favorite_channels(*args, **kwargs)
+
+    # ================================================================
+    # /api/v1 read model (R16): named columns only, blocked senders filtered
+    # ================================================================
+
+    def channel_summaries(self, *args, **kwargs):
+        return self.read_model.channel_summaries(*args, **kwargs)
+
+    def dm_summaries(self, *args, **kwargs):
+        return self.read_model.dm_summaries(*args, **kwargs)
+
+    def channel_page(self, *args, **kwargs):
+        return self.read_model.channel_page(*args, **kwargs)
+
+    def dm_page(self, *args, **kwargs):
+        return self.read_model.dm_page(*args, **kwargs)
+
+    def channel_messages_by_ids(self, *args, **kwargs):
+        return self.read_model.channel_messages_by_ids(*args, **kwargs)
+
+    def direct_messages_by_ids(self, *args, **kwargs):
+        return self.read_model.direct_messages_by_ids(*args, **kwargs)
+
+    def newest_message_ts(self, *args, **kwargs):
+        return self.read_model.newest_message_ts(*args, **kwargs)
+
+    def slot_of_channel(self, *args, **kwargs):
+        return self.read_model.slot_of_channel(*args, **kwargs)
 
     # ================================================================
     # Full-Text Search

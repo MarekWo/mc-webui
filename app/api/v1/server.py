@@ -14,7 +14,8 @@ from app.auth.guard import TOKEN_HEADER
 API_VERSION = 1
 
 # Appended to by the commits that add a capability (sync, ws, ...).
-FEATURES = ['auth', 'pairing', 'openapi', 'sync']
+FEATURES = ['auth', 'pairing', 'openapi', 'sync', 'conversations', 'contacts', 'channels',
+            'device']
 
 
 @api_v1_bp.route('/server', methods=['GET'])

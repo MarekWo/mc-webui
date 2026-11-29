@@ -1,0 +1,196 @@
+"""The conversation read model of /api/v1 (R16). Flask-free.
+
+Ids a client sees (never device slots):
+
+- conversation ``c:<channel id>`` (a channel) or ``d:<public key>`` (DMs
+  with a contact, the full 64-hex key);
+- message ``cm:<n>`` (channel message) or ``dm:<n>`` (direct message): two
+  id spaces in two tables, so the prefix is part of the id.
+
+Rows come from app/storage/radio_db/read_model.py; app/api/v1/dto.py turns
+them into the wire shape. Unknown or malformed ids are LookupError (404);
+bad query values are ValueError (400).
+"""
+
+import re
+import time
+from typing import Callable, Dict, List, Optional, Tuple
+
+DEFAULT_PAGE = 50
+MAX_PAGE = 200
+MAX_IDS = 200
+
+_CHANNEL_ID = re.compile(r'^[kn][0-9a-f]{16}$')
+_PUBLIC_KEY = re.compile(r'^[0-9a-f]{64}$')
+_MESSAGE_ID = re.compile(r'^(cm|dm):([1-9][0-9]{0,18})$')
+
+
+def parse_conversation(value) -> Tuple[str, str]:
+    """('c', channel id) | ('d', public key); LookupError when malformed."""
+    if isinstance(value, str):
+        kind, _, key = value.partition(':')
+        if kind == 'c' and _CHANNEL_ID.match(key):
+            return 'c', key
+        if kind == 'd' and _PUBLIC_KEY.match(key):
+            return 'd', key
+    raise LookupError(f'No conversation {str(value)[:80]!r}')
+
+
+def parse_message_id(value) -> Tuple[str, int]:
+    """('cm' | 'dm', row id); ValueError when malformed."""
+    m = _MESSAGE_ID.match(value) if isinstance(value, str) else None
+    if not m:
+        raise ValueError(f'Bad message id {str(value)[:80]!r} (cm:<n> or dm:<n>)')
+    return m.group(1), int(m.group(2))
+
+
+def is_channel_id(value) -> bool:
+    return isinstance(value, str) and bool(_CHANNEL_ID.match(value))
+
+
+def is_public_key(value) -> bool:
+    return isinstance(value, str) and bool(_PUBLIC_KEY.match(value))
+
+
+class ConversationService:
+    def __init__(self, db: Callable):
+        self._db = db          # callable -> Database
+
+    # -- conversations -------------------------------------------------------
+
+    def _with_last(self, channels: List[Dict], dms: List[Dict]) -> List[Dict]:
+        """Attach ``last_message`` rows (two batch reads for the whole list)."""
+        db = self._db()
+        cms = db.channel_messages_by_ids([c['last_id'] for c in channels if c['last_id']])
+        dms_rows = db.direct_messages_by_ids([d['last_id'] for d in dms if d['last_id']])
+        out = []
+        for c in channels:
+            out.append({'kind': 'c', **c, 'last': cms.get(c['last_id'])})
+        for d in dms:
+            out.append({'kind': 'd', **d, 'last': dms_rows.get(d['last_id'])})
+        return out
+
+    def list(self) -> List[Dict]:
+        db = self._db()
+        return self._with_last(db.channel_summaries(), db.dm_summaries())
+
+    def get(self, conversation_id: str) -> Dict:
+        kind, key = parse_conversation(conversation_id)
+        db = self._db()
+        if kind == 'c':
+            rows = self._with_last(db.channel_summaries(key), [])
+        else:
+            rows = self._with_last([], db.dm_summaries(key))
+        if not rows:
+            raise LookupError(f'No conversation {conversation_id}')
+        return rows[0]
+
+    # -- messages ------------------------------------------------------------
+
+    def _anchor(self, kind: str, key: str, value) -> Optional[Tuple[int, int]]:
+        """(timestamp, id) of a before/after message, which must be in this
+        conversation."""
+        if value in (None, ''):
+            return None
+        space, row_id = parse_message_id(value)
+        row = self._row(space, row_id)
+        if row is None or self._conversation_of(space, row) != (kind, key):
+            raise ValueError(f'{value} is not a message of this conversation')
+        return int(row['timestamp']), int(row['id'])
+
+    def messages(self, conversation_id: str, before=None, after=None,
+                 limit=None) -> Dict:
+        """{'kind', 'rows', 'has_more'}: oldest first."""
+        conv = self.get(conversation_id)       # 404 first
+        kind, key = parse_conversation(conversation_id)
+        if before not in (None, '') and after not in (None, ''):
+            raise ValueError('Give before or after, not both')
+        limit = page_limit(limit)
+        b = self._anchor(kind, key, before)
+        a = self._anchor(kind, key, after)
+        db = self._db()
+        if kind == 'c':
+            rows, more = db.channel_page(key, before=b, after=a, limit=limit)
+        else:
+            rows, more = db.dm_page(key, before=b, after=a, limit=limit)
+        return {'kind': conv['kind'], 'rows': rows, 'has_more': more}
+
+    def _row(self, space: str, row_id: int) -> Optional[Dict]:
+        db = self._db()
+        if space == 'cm':
+            return db.channel_messages_by_ids([row_id]).get(row_id)
+        return db.direct_messages_by_ids([row_id]).get(row_id)
+
+    @staticmethod
+    def _conversation_of(space: str, row: Dict) -> Optional[Tuple[str, str]]:
+        if space == 'cm':
+            return ('c', row['channel_id']) if row.get('channel_id') else None
+        pk = row.get('contact_pubkey')
+        return ('d', pk) if pk and len(pk) == 64 else None
+
+    def message(self, message_id: str) -> Tuple[str, Dict]:
+        try:
+            space, row_id = parse_message_id(message_id)
+        except ValueError:
+            raise LookupError(f'No message {str(message_id)[:80]!r}') from None
+        row = self._row(space, row_id)
+        if row is None:
+            raise LookupError(f'No message {message_id}')
+        return space, row
+
+    def messages_by_ids(self, ids) -> List[Tuple[str, Dict]]:
+        """[(space, row)] in the order asked; unknown ids are left out."""
+        refs = [parse_message_id(i) for i in ids]
+        if len(refs) > MAX_IDS:
+            raise ValueError(f'At most {MAX_IDS} ids')
+        db = self._db()
+        cms = db.channel_messages_by_ids(sorted({i for s, i in refs if s == 'cm'}))
+        dms = db.direct_messages_by_ids(sorted({i for s, i in refs if s == 'dm'}))
+        out, seen = [], set()
+        for space, row_id in refs:
+            row = (cms if space == 'cm' else dms).get(row_id)
+            if row is not None and (space, row_id) not in seen:
+                seen.add((space, row_id))
+                out.append((space, row))
+        return out
+
+    # -- read markers ----------------------------------------------------------
+
+    def read_marker_target(self, conversation_id: str, ts=None, message_id=None) -> Tuple[str, int]:
+        """(read_status key, timestamp) for marking a conversation read up to
+        ``ts`` (unix seconds) or up to the message ``message_id``. The
+        timestamp is clamped to the newest message (and now): a marker never
+        moves back, so one too far ahead would hide every later message."""
+        self.get(conversation_id)
+        kind, key = parse_conversation(conversation_id)
+        if (ts is None) == (message_id is None):
+            raise ValueError('Give ts or message_id')
+        if message_id is not None:
+            anchor = self._anchor(kind, key, message_id)
+            if anchor is None:
+                raise ValueError('message_id is required')
+            value = anchor[0]
+        else:
+            if isinstance(ts, bool) or not isinstance(ts, int) or ts < 0:
+                raise ValueError('ts must be a non-negative integer (unix seconds)')
+            value = ts
+        db = self._db()
+        value = min(value, max(db.newest_message_ts(kind, key), 0), int(time.time()) + 60)
+        if kind == 'c':
+            slot = db.slot_of_channel(key)
+            if slot is None:
+                raise LookupError(f'No conversation {conversation_id}')
+            return f'chan_{slot}', value
+        return f'dm_pk_{key}', value
+
+
+def page_limit(value) -> int:
+    if value in (None, ''):
+        return DEFAULT_PAGE
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        n = 0
+    if not 1 <= n <= MAX_PAGE:
+        raise ValueError(f'limit must be an integer from 1 to {MAX_PAGE}')
+    return n

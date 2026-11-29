@@ -357,14 +357,42 @@ SECRETS = {
 }
 
 
-def _fill(rule: str) -> str:
+def _fill(rule: str, ids=None) -> str:
+    ids = ids or {}
     path = rule.split(' ', 1)[1]
+    if rule in V1_QUERIES:
+        return path + V1_QUERIES[rule].format(**ids)
     path = re.sub(r'<int:[a-z_]+>', '1', path)
     path = re.sub(r'<(pubkey|public_key)>', REPEATER_KEY, path)
+    for name in ('conversation_id', 'message_id', 'channel_id'):
+        path = path.replace(f'<{name}>', ids.get(name, '1'))
     return path
 
 
 CHANNEL_KEY = '0f1e2d3c4b5a69788796a5b4c3d2e1f0'
+# Stored with the v1 seed rows: no /api/v1 answer may carry them (R16)
+V1_SECRETS = {
+    'raw json': 'RawJsonSentinel-74',
+    'raw packet': 'RawPacketSentinel-75',
+    'dm raw json': 'DmRawJsonSentinel-76',
+    'seeded channel key': CHANNEL_KEY,
+}
+V1_QUERIES = {'GET /api/v1/messages': '?ids={message_id},{dm_id}'}
+
+
+def _seed_v1(db) -> dict:
+    """Rows for the /api/v1 read model, each carrying a sentinel."""
+    from app.domain.ids import channel_id
+    db.upsert_channel(5, '#secret5', CHANNEL_KEY)
+    cid = channel_id(CHANNEL_KEY, '#secret5')
+    cm = db.insert_channel_message(5, 'Kosu', 'hello', 1000,
+                                   raw_json='{"s": "RawJsonSentinel-74"}', pkt_payload='aa11')
+    db.update_message_raw_packet(cm, 'RawPacketSentinel-75')
+    db.upsert_contact(REPEATER_KEY, 'Rep', type=2)
+    dm = db.insert_direct_message(REPEATER_KEY, 'in', 'psst', 1001,
+                                  raw_json='{"s": "DmRawJsonSentinel-76"}')
+    return {'conversation_id': f'c:{cid}', 'message_id': f'cm:{cm}', 'channel_id': cid,
+            'dm_id': f'dm:{dm}'}
 
 
 def test_no_viewer_route_returns_a_secret(make_app, device, db, monkeypatch):
@@ -380,25 +408,33 @@ def test_no_viewer_route_returns_a_secret(make_app, device, db, monkeypatch):
     db.create_observer_broker('b1', 'mqtt.example', 1883, 'user', SECRETS['mqtt password'])
     db.set_setting_json('diagnostics_upload', {'url': 'https://u.example',
                                                'token': SECRETS['diagnostics token']})
+    ids = _seed_v1(db)
     owner = owner_client(device_app)
     channel_keys = [ch['key'] for ch in owner.get('/api/channels').get_json()['channels']
                     if ch.get('key')]
     assert channel_keys, 'the fake radio should report channel keys to the owner'
     viewer, _ = token_client(device_app, role='viewer')
     assert viewer.get('/api/v1/auth/me').get_json()['role'] == 'viewer'
-    leaks, answered = [], 0
+    leaks, answered, v1 = [], 0, 0
     for rule in sorted(roles.VIEWER_READ):
-        if rule.startswith('GET /api/v1/'):
-            continue
-        resp = viewer.get(_fill(rule))
+        resp = viewer.get(_fill(rule, ids))
         assert resp.status_code not in (401, 403), rule
         answered += resp.status_code == 200
         body = resp.get_data(as_text=True)
-        for what, secret in list(SECRETS.items()) + [('channel key', k) for k in channel_keys]:
-            if secret in body:
+        secrets = list(SECRETS.items()) + [('channel key', k) for k in channel_keys]
+        if rule.startswith('GET /api/v1/'):
+            # Every v1 read route answers with real data, so the check is not vacuous
+            assert resp.status_code == 200, (rule, body[:300])
+            v1 += 1
+            secrets += list(V1_SECRETS.items())
+            if '"secret":' in body:
+                leaks.append((rule, 'a secret field'))
+        for what, secret in secrets:
+            if secret.lower() in body.lower():
                 leaks.append((rule, what))
     assert leaks == []
     assert answered > 30
+    assert v1 >= 12
 
 
 # ---------------------------------------------------------------- /api/v1/auth
