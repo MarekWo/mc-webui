@@ -99,6 +99,17 @@ class TestMarkReadDatabase:
         assert 'chan_3' not in db.get_read_status()
         assert db.get_muted_channels() == []
 
+    def test_a_key_learned_later_keeps_the_channel(self, db):
+        db.upsert_channel(3, '#later', None)              # name only (no key read yet)
+        db.insert_channel_message(3, 'a', 'b', 1)
+        db.set_channel_muted(3, True)
+        db.upsert_channel(3, '#later', 'cc' * 16)         # the key arrives
+        assert db.get_muted_channels() == [3]
+        [row] = [c for c in db.get_channels() if c['idx'] == 3]
+        assert row['channel_id'].startswith('k')
+        with db._connect() as conn:
+            assert conn.execute("SELECT channel_id FROM channel_messages").fetchone()[0] == row['channel_id']
+
     def test_a_different_channel_upserted_into_a_slot_starts_clean(self, db):
         db.upsert_channel(3, '#old', 'aa' * 16)
         db.mark_read('chan_3', 1764000000)

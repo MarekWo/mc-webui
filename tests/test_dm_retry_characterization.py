@@ -545,8 +545,8 @@ class TestLifecycle:
         """An exception escaping the task (here: the database is locked when
         'failed' is written) still releases the retry context and the task
         entry. Was pinned_bug audit-2-no-finally; R11 cleans up in a finally.
-        The codes stay registered (no grace period ran), and no failure is
-        announced: the status write itself failed."""
+        The codes are released too (a late ACK is served by the persisted
+        accept window), and no failure is announced: the status write failed."""
         import sqlite3
         add_contact(device, db)
 
@@ -560,7 +560,7 @@ class TestLifecycle:
         assert device.socketio.events('dm_retry_failed') == []
         assert dm_id not in device.dm._retry_context
         assert dm_id not in device.dm._retry_tasks
-        assert sorted(device.dm._pending_acks) == [code(device, n) for n in (1, 2, 3, 4)]
+        assert device.dm._pending_acks == {}    # late ACKs: the database window
         assert device.clock.sleeps == []
 
     def test_restart_finds_in_flight_retries(self, device, db):

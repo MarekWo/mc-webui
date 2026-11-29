@@ -425,6 +425,11 @@ class DirectMessagingService(RadioService):
         self._retry_tasks.pop(dm_id, None)
         self._retry_context.pop(dm_id, None)
         self._delivered.discard(dm_id)
+        # Codes still registered here would let a much later ACK or
+        # PATH_UPDATE confirm without the accept window: the database's
+        # window (accept_until) serves late ACKs from now on.
+        for code in [k for k, v in self._pending_acks.items() if v == dm_id]:
+            self._pending_acks.pop(code, None)
 
     async def _retry_body(self, dm_id: int, contact, text: str,
                           timestamp: int, initial_ack: str,

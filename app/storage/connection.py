@@ -123,16 +123,16 @@ class ConnectionProvider:
             self._staged.depth = 1
             try:
                 yield conn
-                self._staged.depth = 0
                 conn.commit()
-            except Exception:
-                self._staged.depth = 0
+            except BaseException:
                 self._flush_events(False)
                 try:
                     conn.rollback()
                 except Exception:
                     self.writer.drop_connection()
                 raise
+            finally:
+                self._staged.depth = 0
             self._flush_events(True)
             return
         conn = self.open()

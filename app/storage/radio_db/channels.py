@@ -57,6 +57,17 @@ class ChannelRepository:
                     self._events.append(conn, 'channel.added', 'channel', cid,
                                         conversation=conversation_for_channel(cid),
                                         data={'slot': idx})
+            elif (old['channel_id'] != cid and old['channel_id'].startswith('n')
+                  and old['name'] == name and cid and cid.startswith('k')):
+                # Same channel, its key now known: the id moves from the name
+                # to the key, and its messages and preferences stay with it.
+                conn.execute("UPDATE channel_messages SET channel_id = ? WHERE channel_id = ?",
+                             (cid, old['channel_id']))
+                self._events.append(conn, 'channel.removed', 'channel', old['channel_id'],
+                                    data={'slot': idx, 'replaced_by': cid})
+                self._events.append(conn, 'channel.added', 'channel', cid,
+                                    conversation=conversation_for_channel(cid),
+                                    data={'slot': idx})
             elif old['channel_id'] != cid:
                 self._forget_slot(conn, idx)
                 self._events.append(conn, 'channel.removed', 'channel', old['channel_id'],
