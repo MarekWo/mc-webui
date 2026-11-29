@@ -113,6 +113,13 @@ restart_stale_updater() {
     # /opt/mc-webui-updater is refreshed by its installer, not from here.
     systemctl cat "$service" 2> /dev/null | grep -qF "$file" || return 0
 
+    # 3.0: without a token file the webhook refuses every update. Only the
+    # installer writes one (it also rewrites the service file).
+    if ! systemctl cat "$service" 2> /dev/null | grep -q 'UPDATER_TOKEN_FILE='; then
+        warn "The update webhook has no token (new in 3.0): the Update button stays off until you run"
+        warn "  sudo $MCWEBUI_DIR/scripts/updater/install.sh"
+    fi
+
     want="$(grep -m1 -E '^UPDATER_VERSION *= *[0-9]+' "$file" | grep -oE '[0-9]+' | head -n1)"
     [ -n "$want" ] || return 0
     have="$(python3 -c "

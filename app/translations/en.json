@@ -1559,7 +1559,7 @@
   "update.toast.check_error": "Network error checking for updates",
   "update.toast.check_failed": "Failed to check for updates",
   "update.toast.latest": "You are running the latest version",
-  "update.updater_outdated": "The update service on this host is out of date and answers anyone on your network. Run its installer again to refresh it (README, Remote updates from web GUI).",
+  "update.updater_outdated": "The update service on this host must be reinstalled before it can be used from here (new in 3.0: it needs a token). Git checkout: sudo ./scripts/updater/install.sh. Docker Hub install: run its installer again from the folder with docker-compose.yml (README, Remote updates from web GUI). Updating by hand still works.",
   "update.updating": "Updating...",
   "update.waiting": "Update started. Waiting for server to restart...",
   "update.whats_new": "What's new?"

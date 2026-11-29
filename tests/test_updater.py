@@ -16,6 +16,7 @@ Run: python -m pytest tests/test_updater.py -v
 import importlib.util
 import ipaddress
 import json
+import os
 import threading
 import urllib.error
 import urllib.request
@@ -144,9 +145,17 @@ class Reply:
         self.json = json.loads(body) if body else None
 
 
+TOKEN = 'a' * 64
+AUTH = {'Authorization': 'Bearer ' + TOKEN}
+
+
 @pytest.fixture
-def webhook(updater, monkeypatch):
-    """The real handler on a loopback port, with the update itself stubbed out."""
+def webhook(updater, monkeypatch, tmp_path):
+    """The real handler on a loopback port, with the update itself stubbed out
+    and a token file in place (3.0)."""
+    token_file = tmp_path / 'updater.token'
+    token_file.write_text(TOKEN + '\n')
+    monkeypatch.setattr(updater, 'TOKEN_FILE', str(token_file))
     started = []
     monkeypatch.setattr(updater, 'resolve_update_script', lambda: ('source', str(UPDATER_PATH)))
     monkeypatch.setattr(updater, 'run_update', lambda mode, script: started.append(mode))
@@ -171,6 +180,7 @@ def webhook(updater, monkeypatch):
 
     call.started = started
     call.updater = updater
+    call.token_file = token_file
     yield call
     server.shutdown()
     server.server_close()
@@ -184,8 +194,19 @@ class TestWebhook:
         assert reply.status == 200
         assert reply.json['updater_version'] == webhook.updater.UPDATER_VERSION
 
+    def test_health_without_the_token_says_little(self, webhook):
+        reply = webhook('GET', '/health')
+        assert reply.json['authorized'] is False and reply.json['token_configured'] is True
+        assert 'mcwebui_dir' not in reply.json and 'last_update_result' not in reply.json
+        full = webhook('GET', '/health', AUTH).json
+        assert full['authorized'] is True and 'mcwebui_dir' in full
+
+    def test_status_needs_the_token(self, webhook):
+        assert webhook('GET', '/status').status == 401
+        assert webhook('GET', '/status', AUTH).status == 200
+
     def test_update_from_the_server_is_started(self, webhook):
-        reply = webhook('POST', '/update', {'X-MC-Updater': '1'})
+        reply = webhook('POST', '/update', {'X-MC-Updater': '1', **AUTH})
 
         assert reply.status == 200
         assert reply.json['success'] is True
@@ -241,12 +262,40 @@ class TestWebhook:
         assert 'from 127.0.0.1' in log          # the refused peer, as connected
         assert 'UPDATER_ALLOW_NETS' in log
 
-    def test_token_is_still_checked_when_configured(self, webhook, monkeypatch):
-        monkeypatch.setattr(webhook.updater, 'AUTH_TOKEN', 'tok')
-
+    def test_update_needs_the_token(self, webhook, capsys):
         assert webhook('POST', '/update', {'X-MC-Updater': '1'}).status == 401
+        bad = webhook('POST', '/update', {'X-MC-Updater': '1', 'Authorization': 'Bearer ' + 'b' * 64})
+        assert bad.status == 401
+        assert webhook('POST', '/update?token=' + TOKEN, {'X-MC-Updater': '1'}).status == 401
+        assert webhook.started == []
+        assert TOKEN not in capsys.readouterr().out          # never logged
+
+    def test_no_token_file_fails_closed(self, webhook):
+        webhook.token_file.unlink()
+        reply = webhook('POST', '/update', {'X-MC-Updater': '1', **AUTH})
+        assert reply.status == 503 and reply.json == {'error': 'updater_token_missing'}
+
+    def test_short_token_counts_as_missing(self, webhook):
+        webhook.token_file.write_text('short')
+        assert webhook('POST', '/update', {'X-MC-Updater': '1', **AUTH}).status == 503
+
+    def test_rotated_token_works_without_a_restart(self, webhook):
+        webhook.token_file.write_text('c' * 64)
+        assert webhook('POST', '/update', {'X-MC-Updater': '1', **AUTH}).status == 401
         assert webhook('POST', '/update', {'X-MC-Updater': '1',
-                                           'Authorization': 'Bearer tok'}).status == 200
+                                           'Authorization': 'Bearer ' + 'c' * 64}).status == 200
+
+    def test_symlinked_token_file_is_not_followed(self, webhook, tmp_path):
+        if not hasattr(os, 'O_NOFOLLOW'):
+            pytest.skip('no O_NOFOLLOW here')
+        real = tmp_path / 'real.token'
+        real.write_text(TOKEN)
+        webhook.token_file.unlink()
+        try:
+            webhook.token_file.symlink_to(real)
+        except OSError:
+            pytest.skip('cannot create symlinks here')
+        assert webhook('POST', '/update', {'X-MC-Updater': '1', **AUTH}).status == 503
 
 
 # ================================================================
@@ -282,14 +331,17 @@ class FakeResponse:
 
 
 @pytest.fixture
-def server(monkeypatch):
+def server(monkeypatch, tmp_path):
     pytest.importorskip('meshcore', reason='app.routes.api needs the meshcore lib')
     from flask import Flask
 
     from app.routes import api as api_module
 
+    token_file = tmp_path / 'updater.token'
+    token_file.write_text(TOKEN)
+    monkeypatch.setenv('MC_UPDATER_TOKEN_FILE', str(token_file))
     calls = []
-    health = {'status': 'ok', 'mode': 'image', 'updater_version': 2}
+    health = {'status': 'ok', 'mode': 'image', 'updater_version': 3, 'authorized': True}
 
     def fake_get(url, timeout=None, **kwargs):
         calls.append(('GET', url, kwargs.get('headers') or {}))
@@ -306,6 +358,7 @@ def server(monkeypatch):
     with app.test_client() as client:
         client.calls = calls
         client.health = health
+        client.token_file = token_file
         yield client
 
 
@@ -317,6 +370,25 @@ def test_server_sends_the_header_the_updater_asks_for(server):
     assert len(posts) == 1
     assert posts[0][0].endswith(':5050/update')
     assert posts[0][1].get('X-MC-Updater') == '1'
+    assert posts[0][1].get('Authorization') == 'Bearer ' + TOKEN
+    # The probe that finds the updater carries no token (a candidate name may
+    # resolve somewhere else); every call after it does.
+    assert 'Authorization' not in server.calls[0][2]
+    assert all(h.get('Authorization') == 'Bearer ' + TOKEN for _, _, h in server.calls[1:])
+
+
+@pytest.mark.parametrize('change,state', [
+    (lambda s: s.health.update(updater_version=2), 'outdated'),
+    (lambda s: s.health.update(authorized=False), 'rejected'),
+    (lambda s: s.token_file.unlink(), 'no_token'),
+])
+def test_server_refuses_an_updater_it_cannot_authenticate_with(server, change, state):
+    change(server)
+    status = server.get('/api/updater/status').get_json()
+    assert status['auth'] == state and status['reinstall_required'] is True
+    response = server.post('/api/updater/trigger')
+    assert response.status_code == 409 and response.get_json()['reinstall_required'] is True
+    assert [c for c in server.calls if c[0] == 'POST'] == []
 
 
 @needs_updater
@@ -324,6 +396,29 @@ def test_server_and_updater_agree_on_the_header(updater):
     from app.routes import api as api_module
 
     assert list(api_module.UPDATER_HEADERS) == [updater.REQUEST_HEADER]
+    assert api_module.MIN_UPDATER_VERSION == updater.UPDATER_VERSION
+
+
+def test_install_sh_writes_the_token_file():
+    text = (UPDATER_PATH.parent / 'install.sh').read_text(encoding='utf-8')
+    assert 'Environment="UPDATER_TOKEN_FILE=' in text
+    assert 'UPDATER_TOKEN=' not in text.replace('UPDATER_TOKEN_FILE=', '')
+    assert 'O_EXCL' in text and 'O_NOFOLLOW' in text and '--rotate-token' in text
+    assert 'curl -s -H @' in text           # the token stays off the command line
+
+
+def test_install_sh_token_helper_runs(tmp_path):
+    """The token writer embedded in install.sh, run as it would be."""
+    import re
+    import subprocess
+    import sys
+    text = (UPDATER_PATH.parent / 'install.sh').read_text(encoding='utf-8')
+    code = re.search(r"<<'PYEOF'[^\n]*\n(.*?)\nPYEOF", text, re.S).group(1)
+    subprocess.run([sys.executable, '-c', code, str(tmp_path)], check=True)
+    token = (tmp_path / 'updater.token').read_text().strip()
+    assert len(token) == 64 and set(token) <= set('0123456789abcdef')
+    if os.name != 'nt':
+        assert (tmp_path / 'updater.token').stat().st_mode & 0o777 == 0o600
 
 
 def test_current_updater_is_not_reported_as_outdated(server):

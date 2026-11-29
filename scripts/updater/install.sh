@@ -18,8 +18,18 @@
 #     sudo ./install.sh --uninstall
 #     curl -fsSL <same url> | sudo bash -s -- --uninstall
 #
+# New token (the old one stops working at once):
+#     sudo ./install.sh --rotate-token
+#
+# Since 3.0 the service needs a shared token. This script writes it to
+# <mc-webui data dir>/server/updater.token (mode 0600), where the mc-webui
+# container reads it; re-running keeps the existing token.
+#
 # Environment:
 #   MCWEBUI_DIR - your mc-webui folder, if it cannot be found automatically
+#   MC_DATA_DIR - the folder mounted as /data in the container, if it is not
+#                 found automatically (container mount, MC_CONFIG_DIR in .env,
+#                 ./data)
 #   MC_BRANCH   - branch to download from in standalone mode (default: main)
 #   MC_RAW_BASE - download from somewhere else entirely (fork or mirror)
 #
@@ -141,10 +151,74 @@ else
         "Cannot find your mc-webui folder (no docker-compose.yml). Run this from that folder, or set MCWEBUI_DIR=/path/to/mc-webui."
 fi
 
+# ---------------------------------------------------------------------------
+# The shared token (3.0): in the data directory the container mounts as /data
+# ---------------------------------------------------------------------------
+
+resolve_data_dir() {
+    if [ -n "${MC_DATA_DIR:-}" ]; then
+        echo "$MC_DATA_DIR"; return 0
+    fi
+    if command -v docker >/dev/null 2>&1; then
+        local mounted
+        mounted="$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Source}}{{end}}{{end}}' mc-webui 2>/dev/null || true)"
+        if [ -n "$mounted" ]; then
+            echo "$mounted"; return 0
+        fi
+    fi
+    local from_env=""
+    if [ -f "$MCWEBUI_DIR/.env" ]; then
+        from_env="$(grep -E '^[[:space:]]*MC_CONFIG_DIR=' "$MCWEBUI_DIR/.env" | tail -1 | cut -d= -f2-)"
+        from_env="${from_env%%#*}"                    # inline comment
+        from_env="$(echo "$from_env" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e "s/^[\"']//" -e "s/[\"']$//")"
+    fi
+    if [ -n "$from_env" ]; then
+        case "$from_env" in
+            /*) echo "$from_env" ;;
+            *)  echo "$MCWEBUI_DIR/$from_env" ;;
+        esac
+        return 0
+    fi
+    echo "$MCWEBUI_DIR/data"
+}
+
+DATA_DIR="$(resolve_data_dir)"
+TOKEN_FILE="$DATA_DIR/server/updater.token"
+
+ensure_token() {  # ensure_token [rotate]
+    mkdir -p "$DATA_DIR/server"
+    local current=""
+    [ -f "$TOKEN_FILE" ] && current="$(tr -d '[:space:]' < "$TOKEN_FILE")"
+    if [ "${1:-}" != "rotate" ] && [ ${#current} -ge 32 ]; then
+        info "  Keeping the existing token: $TOKEN_FILE"
+        return 0
+    fi
+    # The directory belongs to the container: create the file exclusively,
+    # never through a symlink, then rename it into place (same directory).
+    python3 - "$DATA_DIR/server" <<'PYEOF' || error "Could not write the updater token"
+import os, secrets, sys
+d = sys.argv[1]
+tmp = os.path.join(d, '.updater.token.%s' % secrets.token_hex(8))
+fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+with os.fdopen(fd, 'w') as f:
+    f.write(secrets.token_hex(32) + '\n')
+os.rename(tmp, os.path.join(d, 'updater.token'))
+PYEOF
+    info "  Wrote a new token: $TOKEN_FILE"
+}
+
+if [ "$1" == "--rotate-token" ]; then
+    ensure_token rotate
+    info "Token rotated. mc-webui reads it on its next call; nothing to restart."
+    exit 0
+fi
+
 # Install
 info "Installing ${SERVICE_NAME}..."
 info "  Install mode: $INSTALL_MODE"
 info "  mc-webui directory: $MCWEBUI_DIR"
+info "  mc-webui data directory: $DATA_DIR"
+ensure_token
 
 if [ "$INSTALL_MODE" == "standalone" ]; then
     info "  Downloading from branch: $MC_BRANCH"
@@ -194,7 +268,7 @@ After=network.target docker.service
 Type=simple
 User=root
 Environment=MCWEBUI_DIR=${MCWEBUI_DIR}
-Environment=UPDATER_TOKEN=
+Environment="UPDATER_TOKEN_FILE=${TOKEN_FILE}"
 ExecStart=/usr/bin/python3 -u ${SCRIPT_DIR}/updater.py
 Restart=always
 RestartSec=5
@@ -223,13 +297,19 @@ if systemctl is-active --quiet "$SERVICE_NAME"; then
 
     # Test health endpoint
     if command -v curl &> /dev/null; then
-        HEALTH=$(curl -s http://127.0.0.1:5050/health 2>/dev/null || echo "")
-        if echo "$HEALTH" | grep -q '"status": *"ok"'; then
-            info "Health check passed!"
+        # The header comes from a file, so the token never shows in `ps`.
+        HDR="$(umask 077 && mktemp)"
+        printf 'Authorization: Bearer %s\n' "$(tr -d '[:space:]' < "$TOKEN_FILE")" > "$HDR"
+        HEALTH=$(curl -s -H @"$HDR" http://127.0.0.1:5050/health 2>/dev/null || echo "")
+        rm -f "$HDR"
+        if echo "$HEALTH" | grep -q '"authorized": *true'; then
+            info "Health check passed (token accepted)!"
             # Which update path did it settle on? Worth showing - it is the
             # difference between "git pull + rebuild" and "docker compose pull".
             DETECTED=$(echo "$HEALTH" | grep -o '"mode": *"[^"]*"' | cut -d'"' -f4)
             [ -n "$DETECTED" ] && info "Detected update mode: $DETECTED"
+        elif echo "$HEALTH" | grep -q '"status": *"ok"'; then
+            warn "The service answers but did not accept the token - check $TOKEN_FILE"
         else
             warn "Health check failed - service may still be starting"
         fi

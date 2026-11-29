@@ -3,6 +3,7 @@ REST API endpoints for mc-webui
 """
 
 import logging
+import os
 import json
 import re
 import base64
@@ -5614,12 +5615,51 @@ UPDATER_URLS = [
 # Must match REQUEST_HEADER in scripts/updater/updater.py
 UPDATER_HEADERS = {'X-MC-Updater': '1'}
 
+# 3.0 (R14): the updater needs a shared token, written by its install.sh into
+# the data directory: <MC_CONFIG_DIR>/server/updater.token in the container.
+MIN_UPDATER_VERSION = 3
+
+
+def updater_token_path() -> Path:
+    override = os.environ.get('MC_UPDATER_TOKEN_FILE', '')
+    return Path(override) if override else Path(config.MC_CONFIG_DIR) / 'server' / 'updater.token'
+
+
+def read_updater_token() -> str:
+    try:
+        token = updater_token_path().read_text(encoding='utf-8').strip()
+    except OSError:
+        return ''
+    return token if len(token) >= 32 else ''
+
+
+def updater_headers() -> dict:
+    headers = dict(UPDATER_HEADERS)
+    token = read_updater_token()
+    if token:
+        headers['Authorization'] = f'Bearer {token}'
+    return headers
+
+
+def updater_auth_state(health: dict) -> str:
+    """ok | outdated (a 2.x updater: no token, so refused) | no_token (no
+    file here) | rejected (the updater did not accept ours)."""
+    version = health.get('updater_version')
+    if not isinstance(version, int) or version < MIN_UPDATER_VERSION:
+        return 'outdated'
+    if not read_updater_token():
+        return 'no_token'
+    if not health.get('authorized'):
+        return 'rejected'
+    return 'ok'
+
 
 def get_updater_url():
     """Find working updater webhook URL."""
     for url in UPDATER_URLS:
         try:
-            response = requests.get(f"{url}/health", timeout=2)
+            # No token on the probe: a candidate name may resolve elsewhere.
+            response = requests.get(f"{url}/health", headers=UPDATER_HEADERS, timeout=2)
             if response.status_code == 200:
                 return url
         except requests.RequestException:
@@ -5660,8 +5700,9 @@ def updater_status():
             }), 200
 
         # Get detailed status from webhook
-        response = requests.get(f"{url}/health", timeout=5)
+        response = requests.get(f"{url}/health", headers=updater_headers(), timeout=5)
         data = response.json()
+        auth_state = updater_auth_state(data)
 
         # Only the fields the UI acts on: the webhook also carries up to 2 KB
         # of script output, which has no business in a poll that runs every
@@ -5681,9 +5722,11 @@ def updater_status():
             'update_in_progress': data.get('update_in_progress', False),
             'mcwebui_dir': data.get('mcwebui_dir', ''),
             'mode': data.get('mode', 'unknown'),
-            # An updater that reports no version predates the access checks
-            # (it answers anyone on the network). The update dialog says so.
-            'updater_outdated': data.get('updater_version') is None,
+            # A 2.x updater takes requests without a token from any container:
+            # 3.0 refuses it, and the dialog asks for the installer to be re-run.
+            'updater_outdated': auth_state == 'outdated',
+            'auth': auth_state,
+            'reinstall_required': auth_state != 'ok',
             'last_update_result': last_result,
             'last_update_time': data.get('last_update_time')
         }), 200
@@ -5723,9 +5766,21 @@ def updater_trigger():
                 'error': 'Update webhook not available. Install it first.'
             }), 503
 
+        health = requests.get(f"{url}/health", headers=updater_headers(), timeout=5).json()
+        auth_state = updater_auth_state(health)
+        if auth_state != 'ok':
+            return jsonify({
+                'success': False,
+                'reinstall_required': True,
+                'auth': auth_state,
+                'error': 'The update service must be reinstalled (scripts/updater/install.sh) '
+                         'before it can be used from here.',
+            }), 409
+
         # Trigger update. The header is what the updater asks for to tell
-        # this server from a web page: a browser cannot send it cross-origin.
-        response = requests.post(f"{url}/update", headers=UPDATER_HEADERS, timeout=10)
+        # this server from a web page: a browser cannot send it cross-origin;
+        # the token is what tells it this server from another container.
+        response = requests.post(f"{url}/update", headers=updater_headers(), timeout=10)
         data = response.json()
 
         if response.status_code == 200 and data.get('success'):

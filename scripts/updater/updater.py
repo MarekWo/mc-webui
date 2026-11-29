@@ -19,15 +19,18 @@ Security:
   or a container on one of its Docker bridge networks. Anything else (the
   LAN, the internet) is refused and logged with its address. Unusual setups
   can add networks with UPDATER_ALLOW_NETS (comma-separated CIDRs)
-- This protects port 5050 only. The mc-webui server itself has no login, so
-  whoever can reach its port can still press "Update now" there
+- mc-webui 3.0 has its own login, and its Update button is owner-only
+- Every request except a bare /health needs the token from UPDATER_TOKEN_FILE
+  (Authorization: Bearer). install.sh generates it into the mc-webui data
+  directory (<data>/server/updater.token), where the container reads it. With
+  no token file the service refuses every update (fails closed)
 - POST /update also needs the X-MC-Updater header, which the mc-webui server
   sends, and is refused when it carries an Origin header. A web page cannot
   send that header to another origin, so a page open in a browser on this
   host cannot start an update behind the user's back. No CORS headers are
   sent for the same reason: nothing in a browser talks to this port
-- Token authentication via UPDATER_TOKEN still works on top of this but is
-  off by default, and the web UI does not send one
+- The 2.x UPDATER_TOKEN variable and the ?token= query parameter are gone: a
+  query string lands in the request log
 
 Endpoints:
 - GET  /health  - Check if webhook is running
@@ -35,6 +38,7 @@ Endpoints:
 - GET  /status  - Check if update is in progress
 """
 
+import hmac
 import os
 import re
 import sys
@@ -44,7 +48,7 @@ import subprocess
 import threading
 import time
 from http.server import HTTPServer, BaseHTTPRequestHandler
-from urllib.parse import urlparse, parse_qs
+from urllib.parse import urlparse
 
 # Configuration
 HOST = '0.0.0.0'  # Listen on all interfaces (Docker needs this)
@@ -53,13 +57,16 @@ MCWEBUI_DIR = os.environ.get('MCWEBUI_DIR', os.path.expanduser('~/mc-webui'))
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 SOURCE_UPDATE_SCRIPT = os.path.join(MCWEBUI_DIR, 'scripts', 'update.sh')
 IMAGE_UPDATE_SCRIPT = os.path.join(SCRIPT_DIR, 'update-image.sh')
-AUTH_TOKEN = os.environ.get('UPDATER_TOKEN', '')  # Optional token
+# The shared secret (3.0): a file written by install.sh, re-read on every
+# request so a rotated token takes effect without a restart.
+TOKEN_FILE = os.environ.get('UPDATER_TOKEN_FILE', '')
+MIN_TOKEN_LENGTH = 32
 
 # Reported by /health. Bump it when the behaviour of this file changes in a
 # way the server or update.sh needs to know about: the web UI uses its absence
 # to spot an updater that predates the access checks, and update.sh compares
 # it with the file on disk to see whether the running service is stale.
-UPDATER_VERSION = 2
+UPDATER_VERSION = 3
 
 # Header the mc-webui server sends with POST /update. Its value is not a
 # secret; what matters is that a browser cannot attach a custom header to a
@@ -216,6 +223,24 @@ class AccessList:
 access_list = AccessList()
 
 
+def read_token():
+    """The configured token, or '' when there is none usable."""
+    if not TOKEN_FILE:
+        return ''
+    try:
+        fd = os.open(TOKEN_FILE, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0))
+    except OSError:
+        return ''
+    try:
+        data = os.read(fd, 257)
+    finally:
+        os.close(fd)
+    if len(data) > 256:
+        return ''
+    token = data.decode('utf-8', 'replace').strip()
+    return token if len(token) >= MIN_TOKEN_LENGTH else ''
+
+
 def resolve_update_script():
     """Return (mode, script_path); script_path is None when there is none."""
     mode = detect_mode()
@@ -230,8 +255,11 @@ class UpdateHandler(BaseHTTPRequestHandler):
     """HTTP request handler for update webhook."""
 
     def log_message(self, format, *args):
-        """Override to use custom logging format."""
-        print(f"[{self.log_date_time_string()}] {args[0]}")
+        """Override to use custom logging format. Query strings are dropped:
+        nothing secret belongs there, and if a client puts it there anyway
+        it must not land in journalctl."""
+        line = re.sub(r'\?\S*', '', str(args[0]), count=1) if args else ''
+        print(f"[{self.log_date_time_string()}] {line}")
 
     def send_json(self, data, status=200):
         """Send JSON response."""
@@ -248,7 +276,7 @@ class UpdateHandler(BaseHTTPRequestHandler):
             return True
         # One clear line: this is what someone reads in journalctl when the
         # Update button stops working after a network change.
-        print(f"[ACCESS] Refused {self.command} {self.path} from {address}: "
+        print(f"[ACCESS] Refused {self.command} {urlparse(self.path).path} from {address}: "
               f"not this host or one of its Docker networks. Allowed: "
               f"{access_list.describe()}. Add a network with "
               f"UPDATER_ALLOW_NETS=<cidr> in the service file if this address "
@@ -260,12 +288,12 @@ class UpdateHandler(BaseHTTPRequestHandler):
         """Refuse (and log) an update request a browser could have forged."""
         address = self.client_address[0]
         if self.headers.get('Origin'):
-            print(f"[ACCESS] Refused {self.command} {self.path} from {address}: "
-                  f"sent by a web page (Origin: {self.headers.get('Origin')})")
+            print(f"[ACCESS] Refused {self.command} {urlparse(self.path).path} from {address}: "
+                  f"sent by a web page (Origin: {self.headers.get('Origin', '')[:100]!r})")
             self.send_json({'error': 'Forbidden'}, 403)
             return False
         if not self.headers.get(REQUEST_HEADER):
-            print(f"[ACCESS] Refused {self.command} {self.path} from {address}: "
+            print(f"[ACCESS] Refused {self.command} {urlparse(self.path).path} from {address}: "
                   f"missing {REQUEST_HEADER} header. An mc-webui older than this "
                   f"updater does not send it - update mc-webui by hand once.")
             self.send_json({
@@ -275,21 +303,30 @@ class UpdateHandler(BaseHTTPRequestHandler):
             return False
         return True
 
-    def check_auth(self):
-        """Check authorization token if configured."""
-        if not AUTH_TOKEN:
-            return True
+    def authorized(self):
+        """True when the request carries the configured token."""
+        expected = read_token()
+        if not expected:
+            return False
+        header = self.headers.get('Authorization', '')
+        if not header.startswith('Bearer '):
+            return False
+        return hmac.compare_digest(header[7:].strip().encode(), expected.encode())
 
-        auth_header = self.headers.get('Authorization', '')
-        if auth_header.startswith('Bearer '):
-            token = auth_header[7:]
-            return token == AUTH_TOKEN
-
-        # Also check query parameter
-        parsed = urlparse(self.path)
-        params = parse_qs(parsed.query)
-        token = params.get('token', [''])[0]
-        return token == AUTH_TOKEN
+    def require_token(self):
+        """Refuse (and log, never the value) a request without the token."""
+        if not read_token():
+            print(f"[ACCESS] Refused {self.command} {urlparse(self.path).path}: no token "
+                  f"configured (UPDATER_TOKEN_FILE={TOKEN_FILE or 'unset'}). Re-run "
+                  f"scripts/updater/install.sh.")
+            self.send_json({'error': 'updater_token_missing'}, 503)
+            return False
+        if not self.authorized():
+            print(f"[ACCESS] Refused {self.command} {urlparse(self.path).path} from "
+                  f"{self.client_address[0]}: bad or missing token")
+            self.send_json({'error': 'Unauthorized'}, 401)
+            return False
+        return True
 
     def do_GET(self):
         """Handle GET requests."""
@@ -301,7 +338,8 @@ class UpdateHandler(BaseHTTPRequestHandler):
         if path == '/health':
             self.handle_health()
         elif path == '/status':
-            self.handle_status()
+            if self.require_token():
+                self.handle_status()
         else:
             self.send_json({'error': 'Not found'}, 404)
 
@@ -318,12 +356,22 @@ class UpdateHandler(BaseHTTPRequestHandler):
             self.send_json({'error': 'Not found'}, 404)
 
     def handle_health(self):
-        """Health check endpoint."""
-        mode, script = resolve_update_script()
-        self.send_json({
+        """Health check endpoint: liveness for anyone allowed to connect,
+        the details only with the token."""
+        authorized = self.authorized()
+        basic = {
             'status': 'ok',
             'service': 'mc-webui-updater',
             'updater_version': UPDATER_VERSION,
+            'token_configured': bool(read_token()),
+            'authorized': authorized,
+        }
+        if not authorized:
+            self.send_json(basic)
+            return
+        mode, script = resolve_update_script()
+        self.send_json({
+            **basic,
             'update_in_progress': update_in_progress,
             'mcwebui_dir': MCWEBUI_DIR,
             'mode': mode,
@@ -347,8 +395,7 @@ class UpdateHandler(BaseHTTPRequestHandler):
         """Trigger update."""
         global update_in_progress
 
-        if not self.check_auth():
-            self.send_json({'error': 'Unauthorized'}, 401)
+        if not self.require_token():
             return
 
         if update_in_progress:
@@ -471,7 +518,10 @@ def main():
     print(f"  mc-webui dir: {MCWEBUI_DIR}")
     print(f"  Install mode: {mode}")
     print(f"  Update script: {script or '(none)'}")
-    print(f"  Auth token: {'configured' if AUTH_TOKEN else 'disabled'}")
+    print(f"  Token file: {TOKEN_FILE or '(unset)'} - "
+          f"{'present' if read_token() else 'MISSING: updates are refused, re-run install.sh'}")
+    if os.environ.get('UPDATER_TOKEN'):
+        print("  WARNING: UPDATER_TOKEN is ignored since 3.0; install.sh sets UPDATER_TOKEN_FILE")
     access_list.refresh()
     print(f"  Accepting requests from: {access_list.describe()}")
     print()

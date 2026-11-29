@@ -7,7 +7,8 @@ After=network.target docker.service
 Type=simple
 User=root
 Environment=MCWEBUI_DIR=/home/marek/mc-webui
-Environment=UPDATER_TOKEN=
+# install.sh writes the token there (3.0); the service refuses updates without it
+Environment=UPDATER_TOKEN_FILE=/home/marek/mc-webui/data/server/updater.token
 ExecStart=/usr/bin/python3 /home/marek/mc-webui/scripts/updater/updater.py
 Restart=always
 RestartSec=5
