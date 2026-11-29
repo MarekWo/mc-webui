@@ -78,7 +78,7 @@ Developer documentation for the 3.0 server ("mc-server"; the repository and the 
 
 ### Rules between threads
 
-- Request threads reach the radio through `RadioGateway.execute()` (blocking) or `submit()` (returns a future). Both refuse to run on the loop thread (`WrongThread`).
+- Request threads reach the radio through `RadioGateway.execute()` (blocking) or `submit()` (returns a future). Never call either from the loop thread: `submit()` raises `WrongThread`, `execute()` has no such check and would deadlock until its timeout.
 - The loop thread must not wait on SQLite: handlers hand work to the writer and await its future. `guard_loop()` in `app/storage/connection.py` logs a warning when a loop thread blocks on the database, and raises under the test suite.
 - A writer job never waits on the radio and never takes a lock that a thread waiting on the writer may hold. It may publish on the bus; subscribers then run on the writer thread.
 
@@ -93,6 +93,8 @@ Developer documentation for the 3.0 server ("mc-server"; the repository and the 
 7. Unless `testing=True`: start the observer adverts, the auth sweeper, the radio, the room re-login timer and the scheduler.
 
 `create_app(testing=True, database=..., manager=...)` builds the same app without touching the process or the data directory.
+
+### Health endpoints
 
 `GET /health` answers 503 only when BLE reconnection has permanently failed (Docker then restarts the container). `GET /health/strict` (JSON, for the [watchdog](watchdog.md)) also fails on 5 consecutive stats failures or, on serial and TCP, when no RX event arrived for 5 minutes.
 
@@ -134,6 +136,24 @@ Developer documentation for the 3.0 server ("mc-server"; the repository and the 
 | `regions.py` | flood-scope keys, transport codes, name rules |
 | `repeater_cli.py` | repeater CLI replies and the `region` command language |
 | `rooms.py` | room roles, who may post, viewer modes, post author |
+
+`app/auth/`, `app/storage/`, `app/web/`, `app/api/v1/` (routes: [HTTP APIs](#http-apis)):
+
+| Module | Content |
+|---|---|
+| `auth/service.py` | `AuthService`: owner password, sessions, device tokens, pairing (Flask-free) |
+| `auth/guard.py` | `AuthGuard`: the Flask and Socket.IO adapter, revocation of live sockets |
+| `auth/roles.py` | the policy tables |
+| `auth/passwords.py`, `auth/tokens.py`, `auth/ratelimit.py` | Argon2id; random secrets and their hashes; attempt backoff |
+| `auth/instance.py` | the instance key, derived keys, the setup-code file |
+| `auth/cli.py` | `python -m app.auth` |
+| `storage/connection.py`, `storage/writer.py` | transactions and the loop guard; the writer thread |
+| `storage/migrations/` | runner, `radio/`, `server/` |
+| `storage/radio_db/`, `storage/server_db/` | repositories |
+| `storage/secretbox.py`, `storage/backup.py`, `storage/legacy_data.py` | sealing; pre-migration copies; the legacy refusal |
+| `web/socketio_bridge.py`, `web/wiring.py` | Socket.IO as a bus subscriber; attaching it and the cache hook |
+| `web/ws_hub.py`, `web/connections.py` | fan-out to `/api/v1/ws`; connection limits |
+| `api/v1/dto.py`, `api/v1/errors.py`, `api/v1/openapi.py` | response shapes; exception to status; the contract document |
 
 ### Dependency rule
 
@@ -191,7 +211,7 @@ Each service is a plain class built in `DeviceManager.__init__` (or in `create_a
 | `base.py` | `RadioService`, `RequestSlot`, `RadioBusy` |
 | `legacy.py` | a failed service call as the 2.x result dict |
 
-**Echo correlation.** Every sent channel message pre-computes its `pkt_payload` candidates from the channel secret and the send time (±3 s clock drift) and stays armed in `_pending_echoes` (32 entries; 5 minutes for an exact match, 60 s for the channel-hash fallback used when no secret is known). A send refreshes the channel secret from the device first, because slots are compacted after a delete. Own sends keep a `raw_packet` wire snapshot; a resend re-broadcasts it verbatim with `CMD_SEND_RAW_PACKET` (companion firmware 1.16+) so repeaters dedupe by packet hash. Packets too large for the firmware's RX log never produce an echo; that cannot be fixed in the app.
+**Echo correlation.** Every sent channel message pre-computes its `pkt_payload` candidates from the channel secret and the send time (±3 s clock drift) and stays armed in `_pending_echoes` (32 entries; 5 minutes for an exact match, 60 s for the channel-hash fallback used when no secret is known). A send refreshes the channel secret from the device first, because slots are compacted after a delete. Own sends keep a `raw_packet` wire snapshot; a resend re-broadcasts it verbatim with `CMD_SEND_RAW_PACKET` (companion firmware 1.16+) so repeaters dedupe by packet hash.
 
 **Rooms.** A room server is a type-3 contact; a login is a repeater login and shares its sessions and lock.
 
@@ -212,7 +232,7 @@ A call that waits on the mesh gets an id at once and reports through events. Kin
 - 2.x routes use `run()` (start and wait on the request thread). `/api/v1` uses `CapabilityCatalogue.start()`, which validates first and then submits.
 - `POST /api/v1/operations` answers 202; kinds marked `quick` are waited for up to 5 s and then answer 200 with the result.
 - Bus topics `operation.started`, `operation.progress`, `operation.finished` never carry the result. Submitted operations also leave `operation.finished` in the event log. Results of `sensitive` kinds (`device.cli`, `room.login`) are never pushed over the WebSocket.
-- All kinds are owner-only. Waiting for the request slot: `path.discover`, `contact.telemetry` and `contact.neighbours` give up after 30 s, `repeater.*` and `room.login` after the lock's own 180 s; then 429.
+- All kinds are owner-only. Waiting for the request slot: `path.discover`, `contact.telemetry` and `contact.neighbours` give up after 30 s, `repeater.*` and `room.login` after the lock's own 180 s; the operation then ends `failed` (`RadioBusy`).
 
 ## Data
 
@@ -418,7 +438,7 @@ MC_UPDATE_SNAPSHOTS=1 uv run --no-project --python 3.11 \
 
 ### 2.x API
 
-`app/routes/api.py` keeps the 151 routes the web UI calls, with their 2.x response shapes, now over the services. They stay until the web UI moves to `/api/v1`; new client features go to `/api/v1`. The contract (status and shape of each route, connected and not) is pinned in `tests/snapshots/api_contract.json`; regenerate it with `MC_UPDATE_SNAPSHOTS=1` on `tests/test_api_contract.py` and review the diff. Every rule needs a case or a reason there. Route by route: [audit-routes.md](v3/audit-routes.md) (stage 1 snapshot). Without a database the routes answer 503.
+`app/routes/api.py` keeps 151 routes, nearly all called by the web UI, with their 2.x response shapes, now over the services. They stay until the web UI moves to `/api/v1`; new client features go to `/api/v1`. The contract (status and shape of each route, connected and not) is pinned in `tests/snapshots/api_contract.json`; regenerate it with `MC_UPDATE_SNAPSHOTS=1` on `tests/test_api_contract.py` and review the diff. Every rule needs a case or a reason there. Route by route: [audit-routes.md](v3/audit-routes.md) (stage 1 snapshot). Without a database the routes answer 503.
 
 `fetchJson()` in `app/static/js/fetch-utils.js` is how the pages call them: it returns every outcome in the API's own shape (`{success, error, ...}`), also when a proxy answered HTML instead of the app.
 
@@ -546,7 +566,7 @@ Both values ship in `GET /api/version` (`release` and `version`), in `GET /api/v
 4. On `dev`: reopen the next `X.Y.0-dev`
 5. Deploy as usual (`mcupdate`), which freezes the version into the image
 
-Numbering is SemVer read through an operator's eyes: **MAJOR** when a deploy needs manual action (new env var, migration, breaking config), **MINOR** for new features, **PATCH** for fixes only. 3.0 is a MAJOR release for that reason. Its notes are collected in [release-notes-3.0.md](v3/release-notes-3.0.md) and folded into `docs/whatsnew.md` when it is cut. Hotfixes reach `main` by cherry-pick from `dev`; `main` is not merged back into `dev`.
+Numbering is SemVer read through an operator's eyes: **MAJOR** when a deploy needs manual action (new env var, migration, breaking config), **MINOR** for new features, **PATCH** for fixes only. 3.0 is a MAJOR release for that reason. Its notes are collected in [release-notes-3.0.md](v3/release-notes-3.0.md) and folded into `docs/whatsnew.md` when it is cut.
 
 Releases start at 2.1.0: the v2 line has been in production since 2026-03-28, and the pre-migration 1.x line preceded it, so 1.x would have been ambiguous. (The `v1` and `v2` archive branches were removed on 2026-08-03; both tips are ancestors of `main`, so that history is still reachable there.) Everything before 2.1.0 is dated but untagged.
 
