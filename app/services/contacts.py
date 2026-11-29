@@ -406,8 +406,52 @@ class ContactsService(RadioService):
                 return self._radio.delete_contact(c['public_key'])
         return {'success': False, 'error': f"Contact not found: {selector}"}
 
+    def auto_add_policy(self) -> dict:
+        """Manual approval plus the firmware auto-add config (R15).
+        ``supported`` is False on firmware without CMD_GET_AUTOADD_CONFIG."""
+        from app.domain.contacts import autoadd_from_config
+        from app.radio.commands import RadioRejected, check
+        self._require_connected()
+        info = getattr(self.mc, 'self_info', None) or {}
+        manual = info.get('manual_add_contacts')
+        manual = self.manual_add_setting() if manual is None else bool(manual)
+        try:
+            event = check(self._run('get_autoadd_config',
+                                    lambda: self.mc.commands.get_autoadd_config(), 5))
+        except RadioRejected:
+            return {'manual': manual, 'supported': False}
+        payload = getattr(event, 'payload', None) or {}
+        return {'manual': manual, 'supported': True,
+                **autoadd_from_config(payload.get('config', 0), payload.get('max_hops'))}
+
+    def set_auto_add_policy(self, manual=None, types=None, overwrite_oldest=None,
+                            hop_limit='unchanged') -> dict:
+        """Change any of manual approval, the auto-added types, overwrite of
+        the oldest contact when full, the hop limit (None = no limit)."""
+        from app.domain.contacts import autoadd_to_config
+        from app.radio.commands import RadioRejected, check
+        from app.radio.raw import send_expect_ok
+        if manual is not None and not isinstance(manual, bool):
+            raise ValueError('manual must be true or false')
+        self._require_connected()
+        if types is not None or overwrite_oldest is not None or hop_limit != 'unchanged':
+            event = check(self._run('get_autoadd_config',
+                                    lambda: self.mc.commands.get_autoadd_config(), 5))
+            payload = getattr(event, 'payload', None) or {}
+            config, max_hops = autoadd_to_config(
+                payload.get('config', 0), payload.get('max_hops'), types=types,
+                overwrite_oldest=overwrite_oldest, hop_limit=hop_limit)
+            frame = bytes([0x3A, config, max_hops])
+            check(self._run('set_autoadd_config', lambda: send_expect_ok(self.mc, frame), 5))
+        if manual is not None:
+            result = self.set_manual_add(manual)
+            if not result.get('success'):
+                raise RadioRejected(result.get('error') or 'manual approval not changed')
+        return self.auto_add_policy()
+
     def manual_add_setting(self) -> bool:
-        """The stored manual-approval setting (the device has no read-back)."""
+        """The stored manual-approval setting (also in self_info since
+        firmware 1.x; auto_add_policy() reads that first)."""
         db = self._db()
         return db.get_setting_json('manual_add_contacts', False) if db else False
 

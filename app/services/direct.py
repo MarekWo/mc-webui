@@ -378,7 +378,18 @@ class DirectMessagingService(RadioService):
         if task is None or task.done():
             raise LookupError('No retry in progress for this message')
         self._cancel_requested.add(dm_id)
-        task.cancel()
+        # Task.cancel is not thread-safe: hand it to the task's own loop
+        # unless we are already on it (R15).
+        import asyncio
+        loop = task.get_loop() if hasattr(task, 'get_loop') else None   # else a thread-safe future
+        try:
+            on_loop = loop is not None and asyncio.get_running_loop() is loop
+        except RuntimeError:
+            on_loop = False
+        if loop is None or on_loop or not loop.is_running():
+            task.cancel()
+        else:
+            loop.call_soon_threadsafe(task.cancel)
 
     async def dm_retry_task(self, dm_id: int, contact, text: str,
                             timestamp: int, initial_ack: str,

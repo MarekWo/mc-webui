@@ -176,6 +176,14 @@ class ContactRepository:
                 )
             return len(stale_keys)
 
+    def set_contact_flags(self, public_key: str, flags: int) -> bool:
+        """Store the flags byte the radio accepted (R15)."""
+        with self._connect() as conn:
+            cursor = conn.execute(
+                "UPDATE contacts SET flags = ?, lastmod = datetime('now') WHERE public_key = ?",
+                (int(flags) & 0xFF, public_key.lower()))
+            return cursor.rowcount > 0
+
     def set_contact_protected(self, public_key: str, protected: bool) -> bool:
         with self._connect() as conn:
             cursor = conn.execute(

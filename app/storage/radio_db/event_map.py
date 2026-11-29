@@ -136,6 +136,8 @@ EVENTS = {
                                        before=_contact_row, coalesce=True)],
     'set_contact_protected': [Spec('contact.changed', 'contact', _contact_changed,
                                    before=_contact_row, coalesce=True)],
+    'set_contact_flags': [Spec('contact.changed', 'contact', _contact_changed,
+                               before=_contact_row, coalesce=True)],
     'set_name_blocked': [Spec('blocklist.changed', 'blocklist', lambda a, r, c, b: 'names',
                               coalesce=True)],
     'add_contact_path': [Spec('contact.paths_changed', 'contact',
@@ -202,6 +204,7 @@ IN_REPOSITORY = {
     'insert_dm_with_retry': 'message.added for the DM, one job with the retry row (database.py)',
     'insert_echo': 'message.echoes_changed per message, coalesced (echoes.py)',
     'cleanup_old_messages': 'messages.pruned and the event-log prune (maintenance.py)',
+    'record_operation_finished': 'operation.finished for submitted operations (database.py, R15)',
 }
 
 # Writes that are not part of the sync feed

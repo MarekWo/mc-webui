@@ -129,6 +129,8 @@ PUBLIC_METHODS = {
     'attach_event_sink', 'read_events', 'event_cursor',
     # R14: secrets at rest
     'attach_secret_box', 'seal_stored_secrets',
+    # R15
+    'set_contact_flags', 'record_operation_finished',
 }
 
 

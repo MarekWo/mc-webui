@@ -23,6 +23,37 @@ TXT_TYPE_CLI_COMMAND = 3
 # Companion CLI over the app link (CMD_RUN_CLI_COMMAND) needs firmware 1.18.
 
 
+# Contact flags as named fields (R15; the /api/v1 contact resource).
+CONTACT_FLAG_FIELDS = {
+    'favourite': 0x01,
+    'telemetry_base': 0x02,
+    'telemetry_location': 0x04,
+    'telemetry_environment': 0x08,
+    'remote_cli': CONTACT_FLAG_REMOTE_CLI,
+}
+
+
+def flags_to_fields(flags: int) -> dict:
+    flags = int(flags or 0)
+    return {name: bool(flags & bit) for name, bit in CONTACT_FLAG_FIELDS.items()}
+
+
+def fields_to_flags(current: int, **fields) -> int:
+    """``current`` with the named fields set or cleared (None = unchanged);
+    unknown bits are kept."""
+    flags = int(current or 0) & 0xFF
+    for name, value in fields.items():
+        if name not in CONTACT_FLAG_FIELDS:
+            raise ValueError(f'Unknown contact flag {name!r}')
+        if value is None:
+            continue
+        if not isinstance(value, bool):
+            raise ValueError(f'{name} must be true or false')
+        bit = CONTACT_FLAG_FIELDS[name]
+        flags = (flags | bit) if value else (flags & ~bit)
+    return flags
+
+
 def describe_contact_flags(flags: int) -> str:
     """Name the set bits of a contact flags byte, e.g. 'favourite, remote CLI'."""
     names = [name for bit, name in CONTACT_FLAG_BITS if flags & bit]
@@ -119,3 +150,49 @@ def _to_str(val) -> str:
     if isinstance(val, bytes):
         return val.hex()
     return str(val)
+
+
+# Auto-add policy (firmware 1.18 CMD_SET/GET_AUTOADD_CONFIG, R15). The type
+# bits count only with manual approval on (then the companion adds those
+# types by itself); the hop limit applies in both modes.
+AUTOADD_OVERWRITE_OLDEST = 0x01
+AUTOADD_TYPE_BITS = {'chat': 0x02, 'repeater': 0x04, 'room': 0x08, 'sensor': 0x10}
+MAX_HOP_LIMIT = 63
+
+
+def autoadd_from_config(config: int, max_hops) -> dict:
+    """Firmware bytes -> fields. hop_limit None = no limit, 0 = direct only,
+    k = up to k hops (firmware max_hops = k + 1, 0 = no limit)."""
+    config = int(config or 0)
+    hop_limit = None if not max_hops else int(max_hops) - 1
+    return {
+        'types': {name: bool(config & bit) for name, bit in AUTOADD_TYPE_BITS.items()},
+        'overwrite_oldest': bool(config & AUTOADD_OVERWRITE_OLDEST),
+        'hop_limit': hop_limit,
+    }
+
+
+def autoadd_to_config(current_config: int, current_max_hops, *, types=None,
+                      overwrite_oldest=None, hop_limit='unchanged') -> tuple:
+    """Fields -> (config, max_hops), starting from the current values."""
+    config = int(current_config or 0) & 0xFF
+    max_hops = int(current_max_hops or 0)
+    for name, value in (types or {}).items():
+        if name not in AUTOADD_TYPE_BITS:
+            raise ValueError(f'Unknown contact type {name!r} (chat, repeater, room, sensor)')
+        if not isinstance(value, bool):
+            raise ValueError(f'types.{name} must be true or false')
+        bit = AUTOADD_TYPE_BITS[name]
+        config = (config | bit) if value else (config & ~bit)
+    if overwrite_oldest is not None:
+        if not isinstance(overwrite_oldest, bool):
+            raise ValueError('overwrite_oldest must be true or false')
+        config = (config | AUTOADD_OVERWRITE_OLDEST) if overwrite_oldest else (config & ~AUTOADD_OVERWRITE_OLDEST)
+    if hop_limit != 'unchanged':
+        if hop_limit is None:
+            max_hops = 0
+        elif isinstance(hop_limit, bool) or not isinstance(hop_limit, int) or not 0 <= hop_limit <= MAX_HOP_LIMIT:
+            raise ValueError(f'hop_limit must be null or 0-{MAX_HOP_LIMIT}')
+        else:
+            max_hops = hop_limit + 1
+    return config, max_hops

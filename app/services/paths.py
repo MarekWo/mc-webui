@@ -7,7 +7,8 @@ import time
 from typing import Dict, List, Optional
 
 from app.domain.contacts import (
-    CONTACT_FLAG_REMOTE_CLI, _device_contact_record, parse_meshcore_uri,
+    CONTACT_FLAG_REMOTE_CLI, _device_contact_record, fields_to_flags, flags_to_fields,
+    parse_meshcore_uri,
 )
 from app.radio import mesh
 from app.radio.commands import RadioRejected, _event_error_text, _event_failed, check
@@ -218,8 +219,28 @@ class PathsService(RadioService):
                            f"({contact.get('public_key', '')[:12]}...)")
         elif old_flags & CONTACT_FLAG_REMOTE_CLI and not flags & CONTACT_FLAG_REMOTE_CLI:
             logger.info(f"Remote CLI permission revoked from {name}")
+        # R15: the stored row follows, so the sync feed reports the change.
+        db = self._db()
+        if db is not None and contact.get('public_key'):
+            try:
+                db.set_contact_flags(contact['public_key'], flags)
+            except Exception as e:
+                logger.warning(f"Could not store the new flags of {name}: {e}")
         self._radio._publish('contacts.changed')
         return {'success': True, 'message': f'Flags changed for {name}',
                 'old_flags': old_flags, 'flags': flags}
+
+    def set_flags(self, name_or_key: str, **fields) -> Dict:
+        """Change named flags (favourite, telemetry_base, telemetry_location,
+        telemetry_environment, remote_cli); the others stay (R15). Typed:
+        raises LookupError / ValueError / RadioError."""
+        contact = self._contact(name_or_key)
+        old = int(contact.get('flags') or 0)
+        new = fields_to_flags(old, **fields)
+        result = self.change_contact_flags(contact.get('public_key') or name_or_key, new)
+        if not result.get('success'):
+            from app.radio.commands import RadioRejected
+            raise RadioRejected(result.get('error') or 'flags not changed')
+        return {'flags': new, 'old_flags': old, 'fields': flags_to_fields(new)}
 
     # ── Device Management ────────────────────────────────────────

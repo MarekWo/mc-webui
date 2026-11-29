@@ -224,6 +224,9 @@ class Database:
     def downgrade_stale_device_contacts(self, *args, **kwargs):
         return self._evwrite('downgrade_stale_device_contacts', self.contact_repo.downgrade_stale_device_contacts, args, kwargs)
 
+    def set_contact_flags(self, *args, **kwargs):
+        return self._evwrite('set_contact_flags', self.contact_repo.set_contact_flags, args, kwargs)
+
     def set_contact_protected(self, *args, **kwargs):
         return self._evwrite('set_contact_protected', self.contact_repo.set_contact_protected, args, kwargs)
 
@@ -522,6 +525,16 @@ class Database:
         return self._evwrite('insert_direct_message', self.direct_message_repo.insert_direct_message, args, kwargs)
 
     # -- DM retry state (R11): writes on the writer, reads on short connections
+
+    def record_operation_finished(self, op: dict) -> None:
+        """Log that a submitted operation ended (R15, sync feed): kind, state,
+        error type and target only, never its result or error text."""
+        data = {k: op.get(k) for k in ('kind', 'state', 'error_type', 'target')}
+
+        def job():
+            with self._provider.transaction() as conn:
+                self.events.append(conn, 'operation.finished', 'operation', op['id'], data=data)
+        self._writer.call(job)
 
     def insert_dm_with_retry(self, dm: dict, retry: dict) -> int:
         """Insert an outgoing DM and open its retry, in one writer job."""

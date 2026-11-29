@@ -110,12 +110,18 @@ class DeviceManager:
         self.direct = DirectMessagingService(
             self, lambda: self.db, run_db=lambda fn, *a, **k: self._db(fn, *a, **k))
         self.operations = OperationRegistry(publish=self._publish)
+        # Submitted (/api/v1) operations leave an operation.finished row in
+        # the sync log, so an offline client learns they ended (R15). Off
+        # the caller's thread; a failure is logged, never raised.
+        self.operations.on_finished = self._journal_operation
         self.repeaters = RepeaterService(self, find_contact=lambda key: self.find_contact(key))
         self.probes = ProbeService(self, find_contact=lambda key: self.find_contact(key)[0],
                                    hash_size=lambda: self.path_hash_size)
         # One pending-request slot on the companion (R15): repeater requests,
         # path discovery and remote telemetry all wait on the same lock.
         self.request_slot = RequestSlot(self.repeaters.lock)
+        from app.services.capabilities import CapabilityCatalogue
+        self.capabilities = CapabilityCatalogue(self)
         self.paths._slot = self.request_slot
         self.telemetry._slot = self.request_slot
 
@@ -1680,6 +1686,15 @@ class DeviceManager:
         if wrap and not isinstance(data, dict):
             return {wrap: data}
         return data
+
+    def _journal_operation(self, public: dict) -> None:
+        db = self.db
+        if db is None or not hasattr(db, 'record_operation_finished'):
+            return
+        try:
+            db.submit(db.record_operation_finished, public)
+        except Exception as e:
+            logger.warning(f"Could not log operation.finished: {e}")
 
     def _op(self, kind: str, target, fn, ok, cancellable: bool = False) -> Dict:
         """One operation (R15) behind a 2.x dict-returning facade method."""
