@@ -433,22 +433,24 @@ op('POST', f'{V1}/operations/{{op_id}}/cancel', 'cancelOperation', 'Ask an opera
 # -- live stream (R16) -----------------------------------------------------------------------
 WS_PROTOCOL = '''A WebSocket (JSON text frames). Not callable as plain HTTP (400).
 
-1. Connect to ws(s)://<server>/api/v1/ws. Past the server's long-lived
-   connection limit it closes 1013 (retry later); a browser page of another
-   origin is closed 1008.
-2. With auth on, send within 10 s {"type": "auth", "token": "<device token>"}
+1. Connect to ws(s)://<server>/api/v1/ws. Past a connection limit it closes
+   1013 (retry later): unauthenticated sockets 8 in all and 4 per address,
+   8 per address in all, and the long-lived limit of the server, of which
+   viewers get half. A browser page of another origin is closed 1008.
+2. With auth on, send within 3 s {"type": "auth", "token": "<device token>"}
    (apps) or {"type": "auth", "csrf": "<CSRF value>"} (a browser page; the
    session cookie travels with the handshake). Anything else, a bad
    credential or nothing in time: close 4001. With auth off nothing is
    needed (an auth frame is ignored). The server answers
    {"type": "ready", "role": "owner|viewer", "auth": "on|off", "ping_interval": 25}.
-3. Send {"type": "resume", "cursor": "<cursor>"} with the cursor of /sync or
+3. Within 10 s (else 1008) send {"type": "resume", "cursor": "<cursor>"} with the cursor of /sync or
    of the last event received. The server replays the events after it as
    {"type": "event", "event": <SyncEvent>} and then sends
    {"type": "caught_up", "cursor": "<cursor>"}. Without a usable cursor it
    sends {"type": "resync_required", "cursor": "<head>"} first: keep that
    cursor, re-read the resources. Nothing is lost or repeated between the
-   replay and the live events.
+   replay and the live events. A replay longer than 20 pages of /sync is
+   cut with 4008: catch up with /sync, then resume.
 4. Live frames: event (as above; viewers do not get owner-only types, see
    /sync), and for owners {"type": "operation", "event":
    "operation.started|operation.progress|operation.finished", "operation":
@@ -464,7 +466,8 @@ WS_PROTOCOL = '''A WebSocket (JSON text frames). Not callable as plain HTTP (400
 Close codes: 1001 server shutting down; 1008 origin or missing pong; 1009
 frame too big; 1011 internal error; 1013 busy; 4001 authentication failed
 or the credential was revoked (do not retry with it); 4008 lagging (the
-client did not keep up: reconnect and resume from the last cursor); 4009 the
+client did not keep up or stopped reading for 10 s: catch up with /sync from
+the last cursor and resume); 4009 the
 event log changed (radio swapped or restored: resync).'''
 
 PATHS[f'{V1}/ws'] = {'get': {

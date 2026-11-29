@@ -46,3 +46,32 @@ class ConnectionLimiter:
 
 
 limiter = ConnectionLimiter()
+
+
+class CountLimiter:
+    """At most ``limit`` open connections per key (e.g. per client address)."""
+
+    def __init__(self, limit: int):
+        self.limit = limit
+        self._counts = {}
+        self._lock = threading.Lock()
+
+    def acquire(self, key) -> bool:
+        with self._lock:
+            n = self._counts.get(key, 0)
+            if n >= self.limit:
+                return False
+            self._counts[key] = n + 1
+            return True
+
+    def release(self, key) -> None:
+        with self._lock:
+            n = self._counts.get(key, 0) - 1
+            if n > 0:
+                self._counts[key] = n
+            else:
+                self._counts.pop(key, None)
+
+    def count(self, key) -> int:
+        with self._lock:
+            return self._counts.get(key, 0)

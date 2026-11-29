@@ -215,7 +215,8 @@ def test_shutdown_closes_1001(live):
 def test_connection_limit_is_1013(live, monkeypatch):
     app = live()
     monkeypatch.setattr(connections.limiter, 'limit', 0)
-    ws = connect(app)
+    ws = connect(app)                  # the shared slot is taken only after auth
+    send(ws, type='auth', token=token(app)['token'])
     assert close_code(ws) == 1013
 
 
@@ -270,3 +271,107 @@ def test_plain_http_get_is_a_v1_error(live):
     paired = token(app)
     resp = c.get('/api/v1/ws', headers={'X-MC-Token': paired['token']})
     assert resp.status_code == 400 and resp.get_json()['error']['code'] == 'bad_request'
+
+
+# ---------------------------------------------------------------- admission (review H2, M1, L1)
+
+@pytest.fixture
+def ws_module():
+    from app.api.v1 import ws
+    return ws
+
+
+def test_unauthenticated_sockets_have_their_own_small_pool(live, monkeypatch, ws_module):
+    app = live()
+    monkeypatch.setattr(ws_module.PRE_AUTH, 'limit', 1)
+    monkeypatch.setattr(connections.limiter, 'limit', 100)
+    idle = connect(app)                                   # holds the one pre-auth slot
+    time.sleep(0.2)
+    assert close_code(connect(app)) == 1013
+    send(idle, type='auth', token=token(app)['token'])
+    assert recv(idle)['type'] == 'ready'                  # slot released after auth
+    second = connect(app)
+    send(second, type='auth', token=token(app)['token'])
+    assert recv(second)['type'] == 'ready'
+    idle.close()
+    second.close()
+
+
+def test_pre_auth_and_total_caps_per_address(live, monkeypatch, ws_module):
+    app = live()
+    monkeypatch.setattr(ws_module.PRE_AUTH_PER_IP, 'limit', 1)
+    idle = connect(app)
+    time.sleep(0.2)
+    assert close_code(connect(app)) == 1013
+    idle.close()
+    time.sleep(0.3)
+    monkeypatch.setattr(ws_module.PER_IP, 'limit', 1)
+    first, _ = ready(app)
+    recv_until(first, 'caught_up')
+    assert close_code(connect(app)) == 1013
+    first.close()
+
+
+def test_viewers_get_half_the_shared_limit(live, monkeypatch):
+    app = live()
+    monkeypatch.setattr(connections.limiter, 'limit', 2)
+    viewer, _ = ready(app, role='viewer')
+    recv_until(viewer, 'caught_up')
+    ws = connect(app)
+    send(ws, type='auth', token=token(app, 'viewer')['token'])
+    assert close_code(ws) == 1013
+    owner, _ = ready(app)
+    recv_until(owner, 'caught_up')
+    viewer.close()
+    owner.close()
+
+
+def test_resume_deadline_is_1008(live, monkeypatch, ws_module):
+    monkeypatch.setattr(ws_module, 'RESUME_TIMEOUT', 0.3)
+    app = live()
+    ws = connect(app)
+    send(ws, type='auth', token=token(app)['token'])
+    assert recv(ws)['type'] == 'ready'
+    assert close_code(ws) == 1008
+
+
+def test_a_long_replay_sends_the_client_to_sync(live, monkeypatch, ws_module):
+    monkeypatch.setattr(ws_module, 'MAX_LIMIT', 2)
+    monkeypatch.setattr(ws_module, 'MAX_REPLAY_PAGES', 2)
+    app = live()
+    start = app.db.event_cursor()
+    for i in range(7):
+        app.db.mark_read(f'chan_{i}', 1)
+    ws, _ = ready(app, cursor=start)
+    assert close_code(ws) == 4008
+
+
+def test_revocation_between_auth_and_register_is_caught(live, monkeypatch):
+    app = live()
+    paired = token(app)
+    guard = app.auth_guard
+    real = guard.register_ws
+
+    def late(key, principal, session_id, close):
+        app.auth.revoke_device(paired['device_id'])       # lands before we register
+        real(key, principal, session_id, close)
+    monkeypatch.setattr(guard, 'register_ws', late)
+    ws = connect(app)
+    send(ws, type='auth', token=paired['token'])
+    assert close_code(ws) == 4001
+
+
+def test_send_times_out_on_a_peer_that_stops_reading(ws_module):
+    import socket
+    a, b = socket.socketpair()
+    try:
+        wrapped = ws_module._SendAll(a, 0.2)
+        chunk = b'x' * 65536
+        t0 = time.monotonic()
+        with pytest.raises(TimeoutError):
+            for _ in range(10000):
+                wrapped.send(chunk)
+        assert time.monotonic() - t0 < 5
+    finally:
+        a.close()
+        b.close()

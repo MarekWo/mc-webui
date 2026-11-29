@@ -6,14 +6,15 @@ the hub (app/web/ws_hub.py) only fills the client's bounded queue.
 
 Protocol (also in the OpenAPI document):
 
-1. Connect. Past the long-lived connection limit: close 1013. A browser page
-   of another origin: close 1008.
-2. Auth on: the first frame within 10 s is ``{"type": "auth", "token": ...}``
+1. Connect. Past a connection limit (unauthenticated sockets: 8 in all and
+   4 per address; 8 per address in all; the long-lived limit, of which
+   viewers get half): close 1013. A browser page of another origin: 1008.
+2. Auth on: the first frame within 3 s is ``{"type": "auth", "token": ...}``
    (an app) or ``{"type": "auth", "csrf": ...}`` (a browser, with its session
    cookie). Anything else, a bad credential or no frame in time: close 4001.
    Auth off: nothing to send (an auth frame is ignored).
    -> ``{"type": "ready", "role", "auth", "ping_interval"}``
-3. ``{"type": "resume", "cursor": <from /sync or the last event>}``: the
+3. Within 10 s (else 1008), ``{"type": "resume", "cursor": <from /sync or the last event>}``: the
    events after it (``{"type": "event", "event": SyncEvent}``), then
    ``{"type": "caught_up", "cursor"}``. A missing or unusable cursor answers
    ``{"type": "resync_required", "cursor"}`` (keep it, re-read the
@@ -46,19 +47,52 @@ from app.auth.guard import client_ip
 from app.auth.service import principal_key
 from app.services.sync import MAX_LIMIT, SyncService, make_cursor
 from app.web import connections
-from app.web.ws_hub import CLOSE_LOG_CHANGED, CLOSE_REVOKED, WsClient
+from app.web.ws_hub import CLOSE_LAGGING, CLOSE_LOG_CHANGED, CLOSE_REVOKED, WsClient
 
 logger = logging.getLogger(__name__)
 
 sock = Sock()
 
-AUTH_TIMEOUT = 10.0
+AUTH_TIMEOUT = 3.0          # first frame after connect
+RESUME_TIMEOUT = 10.0       # resume frame after ready
+SEND_TIMEOUT = 10.0         # a client that stops reading is closed (4008)
 PING_INTERVAL = 25
 MAX_MESSAGE = 4096
+MAX_REPLAY_PAGES = 20       # past that the client is sent to /sync (4008)
 CLOSE_BUSY = 1013
 CLOSE_POLICY = 1008
+CLOSE_INTERNAL = 1011
 
 SERVER_OPTIONS = {'ping_interval': PING_INTERVAL, 'max_message_size': MAX_MESSAGE}
+
+# Admission (security review H2). Unauthenticated sockets never touch the
+# shared long-lived limiter: they have their own small pool and a per-address
+# cap, and a short deadline. After auth a socket takes a shared slot; viewers
+# and anonymous (demo) clients together get at most half of the shared limit.
+PRE_AUTH = connections.CountLimiter(8)          # key: 'all'
+PRE_AUTH_PER_IP = connections.CountLimiter(4)
+PER_IP = connections.CountLimiter(8)
+NON_OWNERS = connections.CountLimiter(1 << 30)  # key: 'all'; cap is half the shared limit
+
+
+class _SendAll:
+    """The handler's view of the socket: whole sends with a timeout.
+
+    simple-websocket writes frames with ``sock.send`` and no timeout, so a
+    client that stops reading would pin this handler thread for ever (review
+    M1). ``sendall`` under ``settimeout`` raises TimeoutError instead, and a
+    frame is never half-written."""
+
+    def __init__(self, sock, timeout: float):
+        self._sock = sock
+        sock.settimeout(timeout)
+
+    def send(self, data):
+        self._sock.sendall(data)
+        return len(data)
+
+    def __getattr__(self, name):
+        return getattr(self._sock, name)
 
 
 def _send(ws, frame: dict) -> None:
@@ -88,67 +122,122 @@ def _split(cursor: str):
     return log_id, int(seq)
 
 
+class _Held:
+    """Admission slots this connection holds; released in one place."""
+
+    def __init__(self):
+        self._held = []
+
+    def take(self, limiter, key) -> bool:
+        if not limiter.acquire(key):
+            return False
+        self._held.append((limiter, key))
+        return True
+
+    def drop(self, limiter, key) -> None:
+        if (limiter, key) in self._held:
+            self._held.remove((limiter, key))
+            limiter.release(key)
+
+    def release_all(self) -> None:
+        while self._held:
+            limiter, key = self._held.pop()
+            limiter.release(key)
+
+
 @sock.route('/ws', bp=api_v1_bp)
 def websocket(ws):
     # Everything is caught here: an exception reaching Flask would write an
     # HTTP error response onto the upgraded socket.
-    key = ('ws', id(ws))
+    held = _Held()
     try:
-        if not connections.limiter.acquire(key):
-            _close(ws, CLOSE_BUSY, 'too many connections')
-            return
         try:
-            _serve(ws)
-        finally:
-            connections.limiter.release(key)
+            ws.sock = _SendAll(ws.sock, SEND_TIMEOUT)
+        except Exception:
+            logger.debug("no send timeout on this socket", exc_info=True)
+        _serve(ws, held)
+    except TimeoutError:
+        try:
+            ws.sock.settimeout(1)                    # the close frame may not fit either
+        except Exception:
+            pass
+        _close(ws, CLOSE_LAGGING, 'not reading')
     except (ConnectionClosed, OSError):
         pass                    # the client went away
     except Exception:
         logger.exception("/api/v1/ws failed")
-        _close(ws, 1011, 'internal error')
+        _close(ws, CLOSE_INTERNAL, 'internal error')
+    finally:
+        held.release_all()
 
 
 def _authenticate(ws, guard):
-    """(principal, session id) or (None, None) after closing the socket."""
+    """(principal, session id, credentials) or (None, None, None) after
+    closing the socket."""
     if not guard.enabled:
-        return guard.authenticate_ws({}, None, None)[:2]
+        p, sid, _ = guard.authenticate_ws({}, None, None)
+        return p, sid, (None, None)
     deadline = time.monotonic() + AUTH_TIMEOUT
     raw = None
     while raw is None:
         left = deadline - time.monotonic()
         if left <= 0:
             _close(ws, CLOSE_REVOKED, 'auth timeout')
-            return None, None
+            return None, None, None
         raw = ws.receive(timeout=left)
     msg = _frame(raw)          # never logged: it carries the credential
     if msg is None or msg.get('type') != 'auth':
         _close(ws, CLOSE_REVOKED, 'auth required')
-        return None, None
+        return None, None, None
+    creds = (msg.get('token'), msg.get('csrf'))
     principal, session_id, reason = guard.authenticate_ws(
-        request.cookies, msg.get('token'), msg.get('csrf'), ip=client_ip())
+        request.cookies, creds[0], creds[1], ip=client_ip())
     if principal is None:
         _close(ws, CLOSE_POLICY if reason == 'bad_origin' else CLOSE_REVOKED, reason)
-        return None, None
-    return principal, session_id
+        return None, None, None
+    return principal, session_id, creds
 
 
-def _serve(ws):
+def _serve(ws, held: _Held):
     app = current_app._get_current_object()
     guard, hub = app.auth_guard, app.ws_hub
+    ip = client_ip() or '?'
+    conn = ('ws', id(ws))
+    if not (held.take(PER_IP, ip) and held.take(PRE_AUTH, 'all')
+            and held.take(PRE_AUTH_PER_IP, ip)):
+        _close(ws, CLOSE_BUSY, 'too many connections')
+        return
     if not guard.origin_allowed():
         logger.warning("Refused /api/v1/ws from Origin %s (Host %s)",
                        (request.headers.get('Origin') or '')[:100], request.host)
         _close(ws, CLOSE_POLICY, 'bad origin')
         return
-    principal, session_id = _authenticate(ws, guard)
+    principal, session_id, creds = _authenticate(ws, guard)
+    held.drop(PRE_AUTH_PER_IP, ip)
+    held.drop(PRE_AUTH, 'all')
     if principal is None:
         return
+    if not held.take(connections.limiter, conn):
+        _close(ws, CLOSE_BUSY, 'too many connections')
+        return
+    if not principal.is_owner:
+        if NON_OWNERS.count('all') >= max(1, connections.limiter.limit // 2) \
+                or not held.take(NON_OWNERS, 'all'):
+            _close(ws, CLOSE_BUSY, 'too many viewer connections')
+            return
     client = WsClient(principal, principal_key(principal), principal.role,
                       maxlen=hub.queue_size, session_id=session_id)
     guard_key = f'ws:{id(client)}'
+    # Register first, then look the credential up again: a revocation that
+    # landed between the two would otherwise be missed (review L1).
     guard.register_ws(guard_key, principal, session_id,
                       lambda: client.request_close(CLOSE_REVOKED, 'revoked'))
     try:
+        if guard.enabled:
+            again, _, _ = guard.authenticate_ws(request.cookies, creds[0], creds[1])
+            if again is None or again.role != principal.role:
+                _close(ws, CLOSE_REVOKED, 'revoked')
+                return
         _send(ws, {'type': 'ready', 'role': principal.role,
                    'auth': 'on' if guard.enabled else 'off', 'ping_interval': PING_INTERVAL})
         cursor = _wait_for_resume(ws, client)
@@ -173,8 +262,12 @@ def _closed_by_server(ws, client: WsClient) -> bool:
 
 def _wait_for_resume(ws, client: WsClient):
     """The cursor of the resume frame (None for none), or False when closed."""
+    deadline = time.monotonic() + RESUME_TIMEOUT
     while True:
         if _closed_by_server(ws, client):
+            return False
+        if time.monotonic() >= deadline:
+            _close(ws, CLOSE_POLICY, 'resume timeout')
             return False
         raw = ws.receive(timeout=1)
         if raw is None:
@@ -227,9 +320,15 @@ def _replay(ws, db, hub, client: WsClient, cursor):
 
 
 def _send_pages(ws, sync, page, role, client: WsClient):
-    """The cursor after the last page, or None when closed meanwhile."""
+    """The cursor after the last page, or None when closed meanwhile (also
+    past MAX_REPLAY_PAGES: a client that far behind catches up with /sync)."""
+    pages = 0
     while True:
         if _closed_by_server(ws, client):
+            return None
+        pages += 1
+        if pages > MAX_REPLAY_PAGES:
+            _close(ws, CLOSE_LAGGING, 'too far behind: catch up with /api/v1/sync')
             return None
         for event in page['events']:
             _send(ws, {'type': 'event', 'event': event})
