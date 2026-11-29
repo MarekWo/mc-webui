@@ -80,3 +80,124 @@ def test_a_failing_subscriber_does_not_break_the_operation():
     def publish(topic, payload):
         raise RuntimeError('subscriber')
     assert OperationRegistry(publish).run('k', None, lambda op: 1) == 1
+
+
+# ---------------------------------------------------------------- R15
+
+from app.services.operations import (CANCELLED, NotCancellable, OperationCancelled,  # noqa: E402
+                                     TooManyOperations, to_jsonable)
+
+
+class Clock:
+    def __init__(self):
+        self.t = 1000.0
+
+    def __call__(self):
+        return self.t
+
+
+def test_finished_operations_expire_after_an_hour():
+    clock = Clock()
+    reg = OperationRegistry(clock=clock)
+    old = reg.run('k', None, lambda op: 1)
+    first = reg.list()[0]['id']
+    clock.t += 3601
+    assert reg.get(first) is None and old == 1
+
+
+def test_history_is_capped():
+    reg = OperationRegistry(keep_finished=3)
+    for _ in range(5):
+        reg.run('k', None, lambda op: None)
+    assert len(reg.list()) == 3
+
+
+def test_result_only_through_result_and_only_when_succeeded():
+    events = []
+    reg = OperationRegistry(publish=lambda t, p: events.append(p))
+    reg.run('k', 't', lambda op: {'data': b'\x01\x02', 'pair': (1, 2)})
+    op_id = reg.list()[0]['id']
+    assert reg.get(op_id).get('result') is None
+    assert reg.result(op_id)['result'] == {'data': '0102', 'pair': [1, 2]}
+    assert all('result' not in p for p in events)
+    with pytest.raises(ValueError):
+        reg.run('k', None, lambda op: (_ for _ in ()).throw(ValueError()))
+    failed = reg.list()[0]
+    assert failed['error'] == 'ValueError'              # never empty
+    assert reg.result(failed['id'])['result'] is None
+
+
+def test_cancel_runs_the_hook_and_finishes_cancelled():
+    reg = OperationRegistry()
+    gate = threading.Event()
+
+    def body(op):
+        op.on_cancel(gate.set)
+        gate.wait(5)
+        op.check_cancelled()
+        return 'not reached'
+    op = reg.submit('slow', None, body, cancellable=True)
+    reg.cancel(op.id)
+    reg.wait(op.id, 5)
+    assert reg.get(op.id)['state'] == CANCELLED
+    assert reg.cancel(op.id)['state'] == CANCELLED        # idempotent
+
+
+def test_cancel_errors():
+    reg = OperationRegistry()
+    with pytest.raises(LookupError):
+        reg.cancel('nope')
+    gate = threading.Event()
+    op = reg.submit('k', None, lambda op: gate.wait(5))
+    with pytest.raises(NotCancellable):
+        reg.cancel(op.id)
+    gate.set()
+
+
+def test_submit_caps():
+    reg = OperationRegistry(max_running=2, max_per_kind=1)
+    gate = threading.Event()
+    reg.submit('a', None, lambda op: gate.wait(5))
+    with pytest.raises(TooManyOperations):
+        reg.submit('a', None, lambda op: None)
+    reg.submit('b', None, lambda op: gate.wait(5))
+    with pytest.raises(TooManyOperations):
+        reg.submit('c', None, lambda op: None)
+    reg.run('a', None, lambda op: None)                # run() is never capped (2.x)
+    gate.set()
+
+
+def test_journal_hook_only_for_submitted():
+    seen = []
+    reg = OperationRegistry()
+    reg.on_finished = seen.append
+    reg.run('k', None, lambda op: 1)
+    op = reg.submit('k', 'x', lambda op: 2)
+    reg.wait(op.id, 5)
+    assert [p['id'] for p in seen] == [op.id] and 'result' not in seen[0]
+
+
+def test_large_result_is_truncated():
+    reg = OperationRegistry()
+    reg.run('k', None, lambda op: 'x' * 100000)
+    assert reg.result(reg.list()[0]['id'])['result'] == {'truncated': True}
+
+
+def test_to_jsonable_handles_odd_values():
+    import enum
+    from dataclasses import dataclass
+
+    class E(enum.Enum):
+        A = 3
+
+    @dataclass
+    class D:
+        x: int
+    assert to_jsonable({1: {E.A, }, 'd': D(1), 'o': object}) == {'1': [3], 'd': {'x': 1}, 'o': str(object)}
+
+
+def test_operation_cancelled_inside_run_is_cancelled_state():
+    reg = OperationRegistry()
+    with pytest.raises(OperationCancelled):
+        reg.run('k', None, lambda op: (_ for _ in ()).throw(OperationCancelled()))
+    assert reg.list()[0]['state'] == CANCELLED
