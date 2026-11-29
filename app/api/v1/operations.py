@@ -5,8 +5,9 @@ Owner-only: every kind transmits or changes the radio
 first (400, nothing started), then submits and answers 202 with the running
 operation; a ``quick`` kind (a local command) is waited for up to 5 s and
 answered 200 with its outcome, whichever it is (``state`` succeeded or
-failed). Results are read with ``GET /operations/{id}``; operations live in
-memory for an hour and a restart forgets them (404: treat as lost).
+failed). Results are read with ``GET /operations/{id}`` (only for operations
+started here; the 2.x routes' operations are listed without one); operations
+live in memory for an hour and a restart forgets them (404: treat as lost).
 """
 
 from flask import current_app, jsonify, request
@@ -53,7 +54,15 @@ def list_operations():
 
 @api_v1_bp.route('/operations/<op_id>', methods=['GET'])
 def get_operation(op_id):
-    return jsonify({'operation': _found(op_id, _manager().operations.result(op_id))})
+    registry = _manager().operations
+    result = _found(op_id, registry.result(op_id))
+    op = registry.operation(op_id)
+    if op is None or not op.journal:
+        # Started by a 2.x route (operations.run): its result is that route's
+        # answer and was not redacted for storage (repeater CLI and login
+        # replies), so only operations started here carry one.
+        result['result'] = None
+    return jsonify({'operation': result})
 
 
 @api_v1_bp.route('/operations', methods=['POST'])
@@ -65,10 +74,14 @@ def start_operation():
     cap = CAPABILITIES.get(kind) if isinstance(kind, str) else None
     if cap is None:
         raise ValueError(f'Unknown operation kind {str(kind)[:80]!r}')
+    params = body.get('params')
+    if params is not None and not isinstance(params, dict):
+        raise ValueError('params must be an object')
+    cap.validate(params or {})              # 400 before anything else, nothing started
     manager = _manager()
     if not manager.is_connected:
         raise NotConnected('the radio is not connected')
-    op = manager.capabilities.start(kind, body.get('params'),
+    op = manager.capabilities.start(kind, params,
                                     started_by=principal_key(current_principal()))
     if cap.quick:
         manager.operations.wait(op.id, QUICK_WAIT)

@@ -47,6 +47,22 @@ def test_a_slow_quick_kind_answers_202(owner, device, monkeypatch):
     assert resp.status_code == 202 and resp.get_json()['operation']['state'] == 'running'
 
 
+def test_bad_params_are_400_even_without_a_radio(make_app):
+    app = make_app(auth='off')
+    resp = app.test_client().post('/api/v1/operations',
+                                  json={'kind': 'path.trace', 'params': {'path': 'zz'}})
+    assert resp.status_code == 400
+
+
+def test_results_of_2x_operations_are_not_served(owner):
+    app, c = owner
+    ops = app.device_manager.operations
+    ops.run('repeater.cli', 'Rep', lambda op: {'reply': 'password: hunter2'})
+    op_id = ops.list()[0]['id']
+    got = c.get(f'/api/v1/operations/{op_id}').get_json()['operation']
+    assert got['state'] == 'succeeded' and got['result'] is None
+
+
 @pytest.mark.parametrize('body', [None, [], {'kind': 5}, {'kind': 'path.trace', 'params': []}])
 def test_bad_requests_start_nothing(owner, body):
     app, c = owner
