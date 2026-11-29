@@ -124,6 +124,25 @@ SCHEMAS = {
     'AuthSettings': obj({'viewer_can_send': B, 'password_managed_by_env': B, 'demo': B}),
     'AuthSettingsUpdate': obj({'viewer_can_send': B}, required=[]),
     'Ended': obj({'ended': I}),
+    # -- sync (R16) --------------------------------------------------------------
+    'SyncEvent': obj({
+        'cursor': {'type': 'string', 'description': 'Resume point right after this event'},
+        'ts': {'type': 'integer', 'description': 'Unix milliseconds'},
+        'type': {'type': 'string', 'description': 'e.g. message.added; ignore unknown types'},
+        'kind': {'type': 'string', 'description': 'What the id names'},
+        'id': S,
+        'conversation': {**NS, 'description': 'c:<channel id> | d:<public key>'},
+        'data': nullable({'type': 'object', 'additionalProperties': True}),
+    }, description='What changed, not the new state: re-read the resource'),
+    'SyncPage': obj({
+        'events': array(ref('SyncEvent')),
+        'cursor': {'type': 'string', 'maxLength': 256,
+                   'description': 'Opaque; send it back as since'},
+        'more': {'type': 'boolean', 'description': 'Another page follows at once '
+                 '(a viewer page may be empty and still have more)'},
+        'resync_required': {'type': 'boolean', 'description': 'Keep the cursor, drop '
+                            'local state, re-read the resources, then follow /sync'},
+    }),
 }
 
 ERROR_RESPONSE = {'$ref': '#/components/responses/Error'}
@@ -215,6 +234,15 @@ op('PUT', f'{V1}/auth/settings', 'putAuthSettings', 'Change auth settings', tag=
 op('POST', f'{V1}/auth/sessions/logout-others', 'logoutOtherSessions',
    'End every other browser session', tag='auth', role='owner', ok=(200, 'Ended'),
    errors=(AUTH_OFF,))
+
+# -- sync (R16) -----------------------------------------------------------------------
+op('GET', f'{V1}/sync', 'getSync', 'Events after a cursor', tag='sync', role='viewer',
+   ok=(200, 'SyncPage'), errors=(400,),
+   query={'since': ({'type': 'string'},
+                    'Cursor from the previous page (at most 256 characters); without it, '
+                    'or with one this server cannot continue: resync_required'),
+          'limit': ({'type': 'integer', 'minimum': 1, 'maximum': 1000, 'default': 500},
+                    'Events per page')})
 
 
 def build() -> dict:

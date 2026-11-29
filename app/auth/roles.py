@@ -98,6 +98,7 @@ VIEWER_READ = frozenset({
     'GET /api/repeaters/<public_key>',
     'GET /api/repeaters/<public_key>/session',
     'GET /api/v1/auth/me',
+    'GET /api/v1/sync',                # owner-only event types filtered out
 }) | VIEWER_PAGES
 
 OWNER_READ = frozenset({

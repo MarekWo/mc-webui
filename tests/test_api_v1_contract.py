@@ -248,6 +248,14 @@ def _issue_code(ctx):
     ctx.app.auth.create_pairing_code('viewer', 'phone')
 
 
+def _some_events(ctx):
+    """An owner-only event, then a read marker on a channel."""
+    ctx.vars['start'] = ctx.db.event_cursor()
+    ctx.db.upsert_channel(1, '#test', 'aa' * 16)
+    ctx.db.add_repeater('ab' * 32)
+    ctx.db.mark_read('chan_1', 100)
+
+
 def _issued_code(ctx):
     ctx.vars['code'] = ctx.app.auth.create_pairing_code('viewer', 'phone')['code']
 
@@ -299,6 +307,19 @@ CASES = [
     Case('PUT', f'{V1}/auth/settings', 400, 'owner', json={'viewer_can_send': 'yes'}),
     Case('POST', f'{V1}/auth/sessions/logout-others', 200, 'owner'),
     Case('GET', f'{V1}/auth/me', 200, 'owner_token', name='token'),
+    # -- sync -------------------------------------------------------------------
+    Case('GET', f'{V1}/sync', 200, 'owner', name='no cursor',
+         check=lambda ctx, b: b['resync_required'] and b['events'] == []),
+    Case('GET', f'{V1}/sync', 200, 'viewer', name='events', setup=_some_events,
+         url=f'{V1}/sync?since={{start}}',
+         check=lambda ctx, b: 'repeater.changed' not in [e['type'] for e in b['events']]
+         and b['events'][-1]['type'] == 'read_marker.moved'
+         and b['events'][-1]['conversation'].startswith('c:')
+         and b['cursor'] == ctx.db.event_cursor()),
+    Case('GET', f'{V1}/sync', 200, 'auth_off', name='auth off', setup=_some_events,
+         url=f'{V1}/sync?since={{start}}&limit=1',
+         check=lambda ctx, b: len(b['events']) == 1 and b['more']),
+    Case('GET', f'{V1}/sync', 400, 'owner', url=f'{V1}/sync?limit=0'),
 ]
 
 # (operationId, status): why no case drives it

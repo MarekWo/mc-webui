@@ -493,6 +493,80 @@
         ],
         "type": "object"
       },
+      "SyncEvent": {
+        "description": "What changed, not the new state: re-read the resource",
+        "properties": {
+          "conversation": {
+            "description": "c:<channel id> | d:<public key>",
+            "nullable": true,
+            "type": "string"
+          },
+          "cursor": {
+            "description": "Resume point right after this event",
+            "type": "string"
+          },
+          "data": {
+            "additionalProperties": true,
+            "nullable": true,
+            "type": "object"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "description": "What the id names",
+            "type": "string"
+          },
+          "ts": {
+            "description": "Unix milliseconds",
+            "type": "integer"
+          },
+          "type": {
+            "description": "e.g. message.added; ignore unknown types",
+            "type": "string"
+          }
+        },
+        "required": [
+          "conversation",
+          "cursor",
+          "data",
+          "id",
+          "kind",
+          "ts",
+          "type"
+        ],
+        "type": "object"
+      },
+      "SyncPage": {
+        "properties": {
+          "cursor": {
+            "description": "Opaque; send it back as since",
+            "maxLength": 256,
+            "type": "string"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/SyncEvent"
+            },
+            "type": "array"
+          },
+          "more": {
+            "description": "Another page follows at once (a viewer page may be empty and still have more)",
+            "type": "boolean"
+          },
+          "resync_required": {
+            "description": "Keep the cursor, drop local state, re-read the resources, then follow /sync",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "cursor",
+          "events",
+          "more",
+          "resync_required"
+        ],
+        "type": "object"
+      },
       "TokenIssued": {
         "properties": {
           "device_id": {
@@ -1187,6 +1261,60 @@
         ],
         "x-mc-role": "public"
       }
+    },
+    "/api/v1/sync": {
+      "get": {
+        "operationId": "getSync",
+        "parameters": [
+          {
+            "description": "Cursor from the previous page (at most 256 characters); without it, or with one this server cannot continue: resync_required",
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Events per page",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 500,
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncPage"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Events after a cursor",
+        "tags": [
+          "sync"
+        ],
+        "x-mc-role": "viewer"
+      }
     }
   },
   "security": [
@@ -1203,6 +1331,9 @@
     },
     {
       "name": "server"
+    },
+    {
+      "name": "sync"
     }
   ]
 }
