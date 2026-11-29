@@ -22,10 +22,10 @@ Profiles live as one JSON list under the ``notification_profiles`` key of
 ``app_settings``; which channel uses which profile is the ``notify_profile``
 column of ``read_status`` (see read_status.py).
 
-The browser evaluates the same rules for the notification it posts on a live
-socket message (app.js: notificationProfileMatches), and this module evaluates
-them for the unread counts. The two must agree, or a message would light the
-badge and not the notification, or the other way round.
+Since R17 the rules are evaluated on the server only (app/domain/notify_rules
+and app/services/notifications): the unread counts here and the ``notify``
+decision the web UI and /api/v1/ws alerts on come from the same code. This
+module keeps the 2.x storage helpers.
 """
 
 import logging
@@ -38,122 +38,12 @@ logger = logging.getLogger(__name__)
 
 SETTING_KEY = 'notification_profiles'
 
-RULE_TYPES = ('mention', 'text', 'sender')
-MATCH_MODES = ('any', 'all')
-
-MAX_NAME_LEN = 60
-MAX_RULES = 20
-MAX_VALUE_LEN = 100
-
-# Same table as normalizeText() in app/static/js/filter-utils.js.
-_DIACRITIC_MAP = {
-    'ą': 'a', 'á': 'a', 'à': 'a', 'â': 'a', 'ä': 'a', 'ã': 'a', 'å': 'a',
-    'ć': 'c', 'č': 'c', 'ç': 'c',
-    'ę': 'e', 'é': 'e', 'è': 'e', 'ê': 'e', 'ë': 'e',
-    'í': 'i', 'ì': 'i', 'î': 'i', 'ï': 'i',
-    'ł': 'l',
-    'ń': 'n', 'ñ': 'n',
-    'ó': 'o', 'ò': 'o', 'ô': 'o', 'ö': 'o', 'õ': 'o', 'ő': 'o', 'ø': 'o',
-    'ś': 's', 'š': 's', 'ß': 'ss',
-    'ú': 'u', 'ù': 'u', 'û': 'u', 'ü': 'u', 'ű': 'u',
-    'ý': 'y', 'ÿ': 'y',
-    'ź': 'z', 'ż': 'z', 'ž': 'z',
-}
-_DIACRITIC_TABLE = str.maketrans(_DIACRITIC_MAP)
-
-
-# ================================================================
-# Matching
-# ================================================================
-
-def normalize(text) -> str:
-    """Lowercase and fold diacritics, exactly as the chat filter does."""
-    if not text:
-        return ''
-    return str(text).lower().translate(_DIACRITIC_TABLE)
-
-
-def rule_matches(rule: dict, sender: str, content: str, own_name: str) -> bool:
-    """True when one rule passes for a message."""
-    rtype = rule.get('type')
-    if rtype == 'mention':
-        needle = normalize(own_name)
-        return bool(needle) and needle in normalize(content)
-    if rtype == 'text':
-        needle = normalize(rule.get('value'))
-        return bool(needle) and needle in normalize(content)
-    if rtype == 'sender':
-        needle = normalize(rule.get('value'))
-        return bool(needle) and needle in normalize(sender)
-    return False
-
-
-def profile_matches(profile: dict, sender: str, content: str, own_name: str) -> bool:
-    """
-    True when a message passes the profile.
-
-    A profile without rules passes nothing: validation never stores one, so
-    reaching that case means the data was edited by hand, and staying quiet is
-    the safer misreading of an intent nobody spelled out.
-    """
-    rules = profile.get('rules') or []
-    if not rules:
-        return False
-    results = (rule_matches(r, sender, content, own_name) for r in rules)
-    if profile.get('match') == 'all':
-        return all(results)
-    return any(results)
-
-
-# ================================================================
-# Validation
-# ================================================================
-
-def validate_profile(data) -> Tuple[Optional[dict], Optional[str]]:
-    """
-    Check a profile sent by the browser and return it cleaned up.
-
-    Returns ``(profile, None)`` on success or ``(None, error)`` with a message
-    fit for a 400 response. The id is not part of the check — the caller
-    assigns or preserves it.
-    """
-    if not isinstance(data, dict):
-        return None, 'Profile must be an object'
-
-    name = str(data.get('name') or '').strip()
-    if not name:
-        return None, 'Name is required'
-    if len(name) > MAX_NAME_LEN:
-        return None, f'Name is too long (max {MAX_NAME_LEN} characters)'
-
-    match = data.get('match') or 'any'
-    if match not in MATCH_MODES:
-        return None, "Match must be 'any' or 'all'"
-
-    raw_rules = data.get('rules')
-    if not isinstance(raw_rules, list) or not raw_rules:
-        return None, 'At least one rule is required'
-    if len(raw_rules) > MAX_RULES:
-        return None, f'Too many rules (max {MAX_RULES})'
-
-    rules = []
-    for raw in raw_rules:
-        if not isinstance(raw, dict):
-            return None, 'Each rule must be an object'
-        rtype = raw.get('type')
-        if rtype not in RULE_TYPES:
-            return None, f'Unknown rule type: {rtype!r}'
-        if rtype == 'mention':
-            rules.append({'type': 'mention'})
-            continue
-        value = str(raw.get('value') or '').strip()
-        if not value:
-            return None, 'Rule text cannot be empty'
-        if len(value) > MAX_VALUE_LEN:
-            return None, f'Rule text is too long (max {MAX_VALUE_LEN} characters)'
-        rules.append({'type': rtype, 'value': value})
-
-    return {'name': name, 'match': match, 'rules': rules}, None
+# The rules themselves live in app/domain/notify_rules.py (R17); re-exported
+# here for the 2.x routes and the existing tests.
+from app.domain.notify_rules import (  # noqa: E402,F401
+    MATCH_MODES, MAX_NAME_LEN, MAX_RULES, MAX_VALUE_LEN, RULE_TYPES,
+    normalize, profile_matches, rule_matches, validate_profile,
+)
 
 
 def summarize(profile: dict) -> str:
