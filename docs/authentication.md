@@ -88,5 +88,12 @@ once it is switched back on). `MC_AUTH=off` is ignored in demo mode.
 | `setup-code.txt` | the one-time setup code, only until a password is set | a new one is printed at the next start |
 
 Backups made from **Settings → Backup** contain the radio database only: no password
-hash, no tokens, no `instance.key`. Back up `instance.key` separately if you want saved
+hash, no tokens, no `instance.key`; saved repeater and MQTT passwords inside are
+encrypted with `instance.key`.
+
+## Behind a reverse proxy
+
+`MC_TRUST_PROXY=true` trusts one proxy hop's `X-Forwarded-For`. Turn it on only when
+port 5000 is not reachable directly (bind it to `127.0.0.1` or keep it off the LAN):
+otherwise anyone can forge the header, which also defeats the per-address login limits. Back up `instance.key` separately if you want saved
 repeater and MQTT passwords to survive a restore onto a new machine.

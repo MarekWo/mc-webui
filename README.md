@@ -412,7 +412,16 @@ sudo ./scripts/updater/install.sh
 Either way the installer will:
 - Create a systemd service `mc-webui-updater`
 - Start a webhook server on port 5050
+- Write a shared token to `<data dir>/server/updater.token` (mode 0600), which
+  the mc-webui container reads from its `/data` mount; re-running keeps it,
+  `--rotate-token` makes a new one. Set `MC_DATA_DIR=/path` in front of `sudo`
+  if your data folder is not `./data` and the container is not running
 - Enable automatic startup on boot
+
+**Upgrading to 3.0:** run the installer once more (the line for your
+installation above). The 3.0 service refuses every update without the token, and
+mc-webui 3.0 refuses an older service; until then the update window shows the
+command to run. Updating by hand keeps working.
 
 The update it performs matches the installation it finds, and it decides that at
 the moment you press the button:
@@ -453,10 +462,10 @@ curl -fsSL https://raw.githubusercontent.com/MarekWo/mc-webui/main/scripts/updat
 the Docker container reaches it over the Docker bridge. It answers only
 requests that come from the host itself or from a container on one of the
 host's Docker networks; anything else, including other machines on your LAN, is
-refused and logged with its address (`journalctl -u mc-webui-updater`). It has
-no password, so other containers on the same host can still trigger an update.
-This closes port 5050 only: mc-webui itself has no login, so anyone who can
-open the web interface can still press **Update now** there.
+refused and logged with its address (`journalctl -u mc-webui-updater`). Since
+3.0 every update also needs the token from the data directory, so another
+container on the same host cannot start one, and in mc-webui the **Update**
+button is for the signed-in owner only.
 If your container sits on a network the service does not recognise (the log
 line names the refused address), add it with `Environment=UPDATER_ALLOW_NETS=<cidr>`
 in `/etc/systemd/system/mc-webui-updater.service` and restart the service.

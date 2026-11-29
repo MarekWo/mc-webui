@@ -17,8 +17,21 @@ upgrade needs manual steps.
 4. **HTTPS proxy:** set `MC_PUBLIC_URL` (e.g. `https://mc.example.org`) so the pairing QR
    carries the address the app should use; `MC_TLS_FINGERPRINT` only for a self-signed
    certificate.
-5. Back up `server/instance.key` together with your backups if saved repeater and MQTT
-   passwords must survive a move to a new machine (R14).
+5. **Re-run the updater installer** on the host, or the **Update** button stays off with
+   a "reinstall" hint (updating by hand still works). Git checkout:
+   `cd ~/mc-webui && sudo ./scripts/updater/install.sh`. Docker Hub install, from the
+   folder with `docker-compose.yml`:
+   `curl -fsSL https://raw.githubusercontent.com/MarekWo/mc-webui/main/scripts/updater/install.sh | sudo bash`
+   (`MC_DATA_DIR=/path` in front of `sudo` when the data folder is not `./data` and the
+   container is not running). It writes `<data>/server/updater.token`; nothing to restart.
+6. **Keep `server/instance.key` with your backups.** Saved repeater and MQTT passwords and
+   the diagnostics upload token are encrypted with it; a backup restored without it loses
+   them (re-enter them). Rolling back to 2.x also loses them.
+7. **Old backups still hold plaintext passwords**: backups made by 2.x (and the
+   `backups/*.pre-v0001.db` copy taken at the first 3.0 start). Delete them or keep them
+   private.
+8. **Self-hosted diagnostics upload:** add `MC_DIAG_UPLOAD_HOSTS=host[:port]` to `.env`;
+   otherwise captures upload only to `share.marwoj.net`.
 
 ## New
 
@@ -29,6 +42,14 @@ upgrade needs manual steps.
 - `python -m app.auth reset-password | status | logout-browsers | revoke-tokens`.
 
 ## Changed
+
+- Saved repeater and MQTT passwords and the upload token are encrypted at rest (R14);
+  the first 3.0 start encrypts the existing ones (log: "Encrypted N stored password(s)").
+- Diagnostics captures mask library secrets and the setup code; a capture uploads only
+  to allowed hosts over HTTPS, without following redirects.
+- The update service (v3) needs a token on every request except a bare liveness check;
+  the `?token=` query and `UPDATER_TOKEN` are gone.
+- Socket.IO accepts browser connections only from pages of the server itself (by host).
 
 - Demo mode is the viewer role: visitors read and chat without logging in; the console
   and the system log are now owner-only (the read-only console commands are gone for
