@@ -261,7 +261,5 @@ EXEMPT = {
     'vacuum': 'no domain change',
     'create_backup': 'no domain change',
     'cleanup_old_backups': 'no domain change',
-    'migrate_protected_contacts_from_file': 'one-time startup import (first sync is a resync)',
-    'migrate_settings_from_file': 'one-time startup import (first sync is a resync)',
     'seed_default_analyzers': 'one-time startup seed (first sync is a resync)',
 }

@@ -87,8 +87,6 @@ PUBLIC_METHODS = {
     'list_observer_brokers',
     'list_regions',
     'mark_read',
-    'migrate_protected_contacts_from_file',
-    'migrate_settings_from_file',
     'relink_orphaned_dms',
     'relink_orphaned_incoming_dms',
     'reorder_contact_paths',

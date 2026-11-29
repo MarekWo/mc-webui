@@ -34,7 +34,7 @@ In v2, deleting a contact is a soft-delete (marked as `source='deleted'` in the 
 
 ### 3. Database schema
 
-v2 uses SQLite with WAL mode instead of flat JSON files. The migration from v1 data happens automatically on first startup (see `app/migrate_v1.py`). The v1 data files are preserved and not modified.
+v2 uses SQLite with WAL mode instead of flat JSON files. The migration from v1 data happens automatically on first startup of a 2.x release (`app/migrate_v1.py`, removed in 3.0: 3.0 refuses to start on unimported v1 data, so migrate with the latest 2.x first). The v1 data files are preserved and not modified.
 
 ## Post-Migration Checklist
 

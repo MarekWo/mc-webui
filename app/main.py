@@ -308,32 +308,30 @@ def _choose_radio_db(db, public_key: str):
         logger.info(f"Database renamed: {current.name} -> {target.name}")
 
 
-def _cleanup_legacy_jsonl(data_dir: Path):
-    """Remove stale JSONL files whose data now lives in the database."""
-    patterns = [
-        '*.contacts_cache.jsonl',
-        '*.adverts.jsonl',
-        '*.acks.jsonl',
-        '*.echoes.jsonl',
-        '*.path.jsonl',
-        '*_dm_sent.jsonl',
-    ]
-    for pattern in patterns:
-        for f in data_dir.glob(pattern):
-            try:
-                f.unlink()
-                logger.info(f"Removed legacy file: {f.name}")
-            except OSError as e:
-                logger.warning(f"Could not remove {f.name}: {e}")
+def _refuse_legacy_data_dir():
+    """Log and raise LegacyDataDirError on a pre-3.0 data directory (R19).
+
+    Like SchemaTooNewError the exception leaves create_app(), so the process
+    does not start: gunicorn halts on a worker that fails to boot, and
+    `python -m app.main` exits with the traceback after the log line.
+    """
+    from app.storage.legacy_data import LegacyDataDirError, check_data_dir
+    extra = [config.MC_DB_PATH] if config.MC_DB_PATH else []
+    try:
+        check_data_dir(Path(config.MC_CONFIG_DIR), extra)
+    except LegacyDataDirError as e:
+        logger.error(str(e))
+        raise
 
 
-def create_app(testing=False, database=None, manager=None, server_database=None, auth=None):
+def create_app(testing=False, database=None, manager=None, server_database=None, auth=None,
+               check_legacy_data=None):
     """Create and configure Flask application.
 
     testing=True builds the same app (blueprints, Socket.IO handlers, context
     processor, observer and diagnostics objects) without touching the process
     or the data directory: no logging setup, no root log handler, no legacy
-    file migrations, no device thread, no advert scheduler, no wait-for-device
+    data directory check, no device thread, no advert scheduler, no wait-for-device
     thread, no background scheduler. `database` (a Database) and `manager`
     (a DeviceManager or a stand-in) are injected; without `manager` a real,
     never-started DeviceManager is built, i.e. "device not connected".
@@ -342,6 +340,8 @@ def create_app(testing=False, database=None, manager=None, server_database=None,
     The production path (testing=False, nothing injected) is unchanged.
     `auth` ('on' | 'off') overrides MC_AUTH; test mode defaults to 'off', so
     the 2.x route tests run as the owner, and auth tests opt in.
+    `check_legacy_data` (default: not testing) refuses a data directory that
+    still holds v1/v2.0 files only 2.x can import (app/storage/legacy_data.py).
     """
     global db, device_manager, server_db, auth_guard, ws_hub
 
@@ -350,6 +350,13 @@ def create_app(testing=False, database=None, manager=None, server_database=None,
 
     if not testing:
         configure_logging()
+
+    # R19: 3.0 no longer imports v1 .msgs or the v2.0 JSON files. Checked
+    # before anything in the data directory is created, renamed or migrated.
+    if check_legacy_data is None:
+        check_legacy_data = not testing
+    if check_legacy_data:
+        _refuse_legacy_data_dir()
 
     app = Flask(__name__)
 
@@ -476,9 +483,6 @@ def create_app(testing=False, database=None, manager=None, server_database=None,
     # One-time seed: add Letsmesh Analyzer row so it behaves like any other entry.
     db.seed_default_analyzers()
 
-    if not testing:
-        _migrate_legacy_settings_files(db)
-
     # Observer: MQTT packet capture (starts once the device connects)
     observer_manager = ObserverManager(db, events)
     app.observer_manager = observer_manager
@@ -587,47 +591,9 @@ def _log_retired_settings():
                            "password instead (docs/demo-mode.md)", name)
 
 
-def _migrate_legacy_settings_files(db):
-    """One-time moves of the v2.0 JSON state files into the database."""
-    # Migrate settings from .webui_settings.json to DB (one-time)
-    settings_file = Path(config.MC_CONFIG_DIR) / ".webui_settings.json"
-    if settings_file.exists() and db.get_setting('manual_add_contacts') is None:
-        logger.info("Migrating settings from .webui_settings.json to database...")
-        db.migrate_protected_contacts_from_file(settings_file)
-        db.migrate_settings_from_file(settings_file)
-        # Rename old file as backup
-        backup = settings_file.with_suffix('.json.bak')
-        try:
-            settings_file.rename(backup)
-            logger.info(f"Settings file backed up to {backup.name}")
-        except Exception as e:
-            logger.warning(f"Could not rename settings file: {e}")
-
-    # Migrate .read_status.json to DB (one-time)
-    read_status_file = Path(config.MC_CONFIG_DIR) / '.read_status.json'
-    if read_status_file.exists():
-        try:
-            import json as _json
-            with open(read_status_file, 'r', encoding='utf-8') as f:
-                rs_data = _json.load(f)
-            migrated = 0
-            for ch_idx, ts in rs_data.get('channels', {}).items():
-                db.mark_read(f"chan_{ch_idx}", int(ts))
-                migrated += 1
-            for conv_id, ts in rs_data.get('dm', {}).items():
-                db.mark_read(f"dm_{conv_id}", int(ts))
-                migrated += 1
-            for ch_idx in rs_data.get('muted_channels', []):
-                db.set_channel_muted(int(ch_idx), True)
-            read_status_file.rename(read_status_file.with_suffix('.json.bak'))
-            logger.info(f"Migrated {migrated} read status entries to DB")
-        except Exception as e:
-            logger.warning(f"Failed to migrate .read_status.json: {e}")
-
-
 def _start_device_name_watch():
-    """Once the device connects: runtime name, DB rename, device row, v1 import."""
-    # Update runtime config when device connects, then run migrations if needed
+    """Once the device connects: runtime name, DB rename, device row."""
+    # Update runtime config when the device connects
     def _wait_for_device_name():
         """Wait for device manager to connect and update runtime config."""
         for _ in range(60):  # wait up to 60 seconds
@@ -655,20 +621,6 @@ def _start_device_name_watch():
                         name=dev_name,
                         self_info=json.dumps(device_manager.self_info, default=str)
                     )
-
-                # Auto-migrate v1 data if .msgs file exists and DB is empty
-                try:
-                    from app.migrate_v1 import should_migrate, migrate_v1_data
-                    data_dir = Path(config.MC_CONFIG_DIR)
-                    if should_migrate(db, data_dir, dev_name):
-                        logger.info("v1 .msgs file detected with empty DB — starting migration")
-                        result = migrate_v1_data(db, data_dir, dev_name)
-                        logger.info(f"v1 migration result: {result}")
-                except Exception as e:
-                    logger.error(f"v1 migration failed: {e}")
-
-                # Clean up stale JSONL files (data is now in DB)
-                _cleanup_legacy_jsonl(Path(config.MC_CONFIG_DIR))
 
                 return
         logger.warning("Timeout waiting for device connection")

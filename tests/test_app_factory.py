@@ -96,8 +96,8 @@ class TestProductionWiring:
         record = []
         monkeypatch.setattr(main, 'configure_logging', lambda: record.append('logging'))
         monkeypatch.setattr(main, '_resolve_db_path', lambda: tmp_path / 'mc-webui.db')
-        monkeypatch.setattr(main, '_migrate_legacy_settings_files',
-                            lambda db: record.append('legacy_files'))
+        monkeypatch.setattr(main, '_refuse_legacy_data_dir',
+                            lambda: record.append('legacy_check'))
         monkeypatch.setattr(ObserverManager, 'start_advert_scheduler',
                             lambda self: record.append('advert_scheduler'))
         monkeypatch.setattr(
@@ -115,7 +115,7 @@ class TestProductionWiring:
 
         assert record == [
             'logging',
-            'legacy_files',
+            'legacy_check',
             'advert_scheduler',
             ('device_start', True),
             'device_name_watch',
@@ -219,7 +219,7 @@ class TestServerDatabaseWiring:
 
     def test_production_opens_it_from_the_config(self, tmp_path, config_dir, clean_globals,
                                                  monkeypatch):
-        for name in ('configure_logging', '_migrate_legacy_settings_files',
+        for name in ('configure_logging', '_refuse_legacy_data_dir',
                      '_start_device_name_watch'):
             monkeypatch.setattr(main, name, lambda *a, **k: None)
         monkeypatch.setattr(main, '_resolve_db_path', lambda: tmp_path / 'mc-webui.db')

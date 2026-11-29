@@ -6,33 +6,44 @@ upgrade needs manual steps.
 
 ## Manual upgrade steps
 
-1. **Set the owner password** (R13). After the upgrade every page asks for it. Get the
+1. **Coming from v1 or an early 2.x? Go through the latest 2.x (2.19 or later) first** (R19).
+   3.0 no longer imports v1 `.msgs` files or the v2.0 `.webui_settings.json` /
+   `.read_status.json`. A data directory that still holds them (a `.msgs` file next to a
+   database without messages, or either JSON file not yet renamed to `.json.bak`) makes
+   3.0 refuse to start: the log says `Refusing to start: the data directory ... holds
+   data that mc-webui 3.0 no longer imports` and lists the files; the container exits
+   (and restarts into the same message). Install the latest 2.x release, start it once,
+   then upgrade again. A file that 2.x left behind although it already ran there (or data
+   you do not need): move it out of the data directory, or rename the JSON file to
+   `.json.bak`. The leftover `*.contacts_cache.jsonl`, `*.adverts.jsonl` and similar files
+   are no longer deleted at startup; delete them by hand if you like.
+2. **Set the owner password** (R13). After the upgrade every page asks for it. Get the
    one-time setup code from `docker logs mc-webui 2>&1 | grep "SETUP CODE"` (or
    `setup-code.txt` in the data directory), or set `MC_OWNER_PASSWORD` in `.env` before
    upgrading. Forgotten later: `docker exec -it mc-webui python -m app.auth reset-password`.
-2. **Behind your own protected proxy and want no login?** Set `MC_AUTH=off` (a warning
+3. **Behind your own protected proxy and want no login?** Set `MC_AUTH=off` (a warning
    banner stays on every page). Not possible in demo mode.
-3. **Demo instances:** remove `MC_DEMO_UNLOCK_CODE` and `MC_DEMO_TRUSTED_NETS` from `.env`
+4. **Demo instances:** remove `MC_DEMO_UNLOCK_CODE` and `MC_DEMO_TRUSTED_NETS` from `.env`
    (ignored, the log warns); sign in with the owner password instead of the unlock code.
-4. **HTTPS proxy:** set `MC_PUBLIC_URL` (e.g. `https://mc.example.org`) so the pairing QR
+5. **HTTPS proxy:** set `MC_PUBLIC_URL` (e.g. `https://mc.example.org`) so the pairing QR
    carries the address the app should use; `MC_TLS_FINGERPRINT` only for a self-signed
    certificate.
-5. **Re-run the updater installer** on the host, or the **Update** button stays off with
+6. **Re-run the updater installer** on the host, or the **Update** button stays off with
    a "reinstall" hint (updating by hand still works). Git checkout:
    `cd ~/mc-webui && sudo ./scripts/updater/install.sh`. Docker Hub install, from the
    folder with `docker-compose.yml`:
    `curl -fsSL https://raw.githubusercontent.com/MarekWo/mc-webui/main/scripts/updater/install.sh | sudo bash`
    (`MC_DATA_DIR=/path` in front of `sudo` when the data folder is not `./data` and the
    container is not running). It writes `<data>/server/updater.token`; nothing to restart.
-6. **Keep `server/instance.key` with your backups.** Saved repeater and MQTT passwords and
+7. **Keep `server/instance.key` with your backups.** Saved repeater and MQTT passwords and
    the diagnostics upload token are encrypted with it; a backup restored without it loses
    them (re-enter them). Rolling back to 2.x also loses them.
-7. **Old backups still hold plaintext passwords**: backups made by 2.x (and the
+8. **Old backups still hold plaintext passwords**: backups made by 2.x (and the
    `backups/*.pre-v0001.db` copy taken at the first 3.0 start). Delete them or keep them
    private.
-8. **Self-hosted diagnostics upload:** add `MC_DIAG_UPLOAD_HOSTS=host[:port]` to `.env`;
+9. **Self-hosted diagnostics upload:** add `MC_DIAG_UPLOAD_HOSTS=host[:port]` to `.env`;
    otherwise captures upload only to `share.marwoj.net`.
-9. **The first 3.0 start can take a minute or two longer** on a large database: after
+10. **The first 3.0 start can take a minute or two longer** on a large database: after
    encrypting the saved passwords it compacts the file once (VACUUM) so no old plaintext
    page remains (68 s for a 120 MB database on a Synology bind mount).
 

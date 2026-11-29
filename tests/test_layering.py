@@ -97,6 +97,7 @@ def test_core_modules_do_not_import_the_web_layer(rel):
 SQLITE_CONNECT_ALLOWED = {
     'storage/connection.py',
     'main.py',   # _resolve_db_path: read-only peek at candidate files at startup
+    'storage/legacy_data.py',   # R19: read-only peek before any Database opens
 }
 
 
