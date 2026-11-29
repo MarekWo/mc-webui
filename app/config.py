@@ -49,6 +49,10 @@ class Config:
         # Device must be paired and trusted on host before starting (see docs/meshcore_bluetooth_pairing.md)
         self.MC_BLE_ADDRESS = env.get('MC_BLE_ADDRESS', '')  # BLE MAC address or device name filter
 
+        # Off = no cleanup, retention or backup schedules (the archive job it
+        # was named after is gone; see archiver.manager.start_scheduler)
+        self.MC_ARCHIVE_ENABLED = env.get('MC_ARCHIVE_ENABLED', 'true').lower() == 'true'
+
         # v2: Backup
         self.MC_BACKUP_ENABLED = env.get('MC_BACKUP_ENABLED', 'true').lower() == 'true'
         self.MC_BACKUP_HOUR = int(env.get('MC_BACKUP_HOUR', '2'))

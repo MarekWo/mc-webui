@@ -512,7 +512,7 @@ Environment variables, read in `app/config.py` unless noted. `.env.example` docu
 | `FLASK_HOST`, `FLASK_PORT`, `FLASK_DEBUG`, `TZ` | | server |
 | `MC_GUNICORN_THREADS`, `MC_MAX_LONG_LIVED` | 128, threads - 16 | `gunicorn.conf.py`, `app/web/connections.py` |
 
-Ignored since 3.0: `MC_DEMO_UNLOCK_CODE`, `MC_DEMO_TRUSTED_NETS` (a warning is logged), `MC_ARCHIVE_DIR`, `MC_ARCHIVE_ENABLED`, `MC_ARCHIVE_RETENTION_DAYS`.
+Ignored since 3.0: `MC_DEMO_UNLOCK_CODE`, `MC_DEMO_TRUSTED_NETS` (a warning is logged), `MC_ARCHIVE_DIR`, `MC_ARCHIVE_RETENTION_DAYS`. `MC_ARCHIVE_ENABLED=false` still switches off the cleanup, retention and backup schedules.
 
 ## Testing
 

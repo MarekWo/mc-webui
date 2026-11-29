@@ -55,6 +55,11 @@ upgrade needs manual steps.
 - The updater v3 on a real host (source and Docker Hub installs, `install.sh` re-run,
   a 2.x updater refused with the reinstall hint).
 - The arm/v7 image build (argon2-cffi compiles there), and the NPM HTTPS profile.
+- The web UI's notification popups now follow the server's decision (R17): check in a
+  browser and in the Android wrapper that a profile channel alerts on a passing message
+  only, a muted one not at all, and a DM always.
+- Room auto re-login after a radio reconnect and the 3-hourly pass (R18), and the
+  legacy-data refusal on a real 2.x data directory (R19).
 
 ## New
 
@@ -71,6 +76,20 @@ upgrade needs manual steps.
   Viewers and demo visitors get notifications only for what they may read. New:
   `GET /api/v1/notification-profiles`, `PATCH /api/v1/channels/{id}` (mute, favourite,
   profile). The browser's notification switch stays in the browser.
+- **Room servers** (R18): every room server contact is a resource in `/api/v1`:
+  `GET /api/v1/rooms` and `/rooms/{key}` (session state, role, can post),
+  owner `PATCH /rooms/{key}` (saved password, auto-login, muted, what viewers may do:
+  `hidden` (default) / `read` / `post`), `POST /rooms/{key}/login` (an operation;
+  the guest password logs in read-write) and `/logout`. Posts are the room's
+  conversation `d:<key>` (`kind: "room"`): `GET /conversations/{id}/messages` with each
+  post's `author` (resolved from the signed 4-byte prefix), sending via
+  `POST /conversations/{id}/messages` (409 `login_required` / `read_only`). The server
+  holds the session: with auto-login and a saved password it logs in again after the
+  radio connects and every `MC_ROOM_RELOGIN_HOURS` (default 3; 0 stops only the periodic pass). Post
+  timestamps follow the radio clock, since a room drops a post dated before the login. Room posts
+  notify with reason `room`; a muted room and the backlog right after a login do not
+  alert. Logging out is local to the radio (the room is not told and may keep sending;
+  those posts are still stored). The 2.x web UI shows rooms as before, to owners only.
 
 ## Changed
 - **`/api/v1`** (R16): versioned API for native clients, described by
@@ -115,9 +134,14 @@ upgrade needs manual steps.
 - The nightly v1 `.msgs` archive job and `POST /api/archive/trigger` are removed (both
   copied a file nothing has written since v2; the trigger always answered 500). The
   archive view (`GET /api/archives`, `?archive_date=`) reads the database as before.
-  `MC_ARCHIVE_DIR`, `MC_ARCHIVE_ENABLED` and `MC_ARCHIVE_RETENTION_DAYS` are ignored; note
-  that `MC_ARCHIVE_ENABLED=false` used to switch off the contact cleanup and database
-  backup schedules too, which now follow only their own settings (`MC_BACKUP_ENABLED`).
+  `MC_ARCHIVE_DIR` and `MC_ARCHIVE_RETENTION_DAYS` are ignored. `MC_ARCHIVE_ENABLED=false`
+  keeps its wider 2.x effect: no contact cleanup, message retention or backup schedules.
+- Removed in 3.0 (R19): the v1 `.msgs` reader and import, the one-time JSON settings
+  and read-status imports, the leftover `meshcore-bridge/` and
+  `scripts/check_compat.py`, and the unused `python-dotenv` / `python-dateutil`
+  dependencies. Without a database the 2.x routes answer 503 instead of reading files.
+- With `MC_LOG_LEVEL=DEBUG` the raw frames the meshcore library logs no longer show
+  login passwords or remote CLI texts.
 - The service worker no longer precaches pages (`/`, `/console`).
 - Repeater requests that transmit (status, telemetry, settings, regions, neighbours,
   clock) need the page's CSRF value like writes do; the web UI sends it.

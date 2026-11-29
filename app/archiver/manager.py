@@ -429,6 +429,13 @@ def start_scheduler():
     """
     global _scheduler
 
+    # Kept after R19 although the archive job is gone: with this off, 2.x ran
+    # no schedule at all. Dropping the gate would start message retention
+    # (on by default, 90 days) on such an install and delete its history.
+    if not config.MC_ARCHIVE_ENABLED:
+        logger.info("MC_ARCHIVE_ENABLED=false: no cleanup, retention or backup schedules")
+        return
+
     if _scheduler is not None:
         logger.warning("Scheduler already initialized")
         return
