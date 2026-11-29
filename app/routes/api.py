@@ -15,7 +15,6 @@ from io import BytesIO
 from pathlib import Path
 from flask import Blueprint, jsonify, request, send_file, current_app
 from app import i18n
-from app.meshcore import parser
 from app.domain.regions import (
     PAYLOAD_TYPE_GRP_TXT,
     derive_scope_key_hex,
@@ -720,14 +719,7 @@ def get_messages():
             if blocked_names:
                 messages = [m for m in messages if m.get('sender', '') not in blocked_names]
         else:
-            # Fallback to parser for file-based reads
-            messages = parser.read_messages(
-                limit=limit,
-                offset=offset,
-                archive_date=archive_date,
-                days=days,
-                channel_idx=channel_idx
-            )
+            return jsonify({'success': False, 'error': 'Database not available'}), 503
 
         return jsonify({
             'success': True,
@@ -1100,10 +1092,6 @@ def get_status():
             summary = db.get_status_summary()
             message_count = summary['message_count']
             latest_timestamp = summary['latest_message_timestamp']
-        else:
-            message_count = parser.count_messages()
-            latest = parser.get_latest_message()
-            latest_timestamp = latest['timestamp'] if latest else None
 
         status_data = {
             'success': True,
@@ -2268,10 +2256,6 @@ def delete_channel(index):
             db = _get_db()
             if db:
                 db.delete_channel_messages(index)
-            else:
-                messages_deleted = parser.delete_channel_messages(index)
-                if not messages_deleted:
-                    logger.warning(f"Failed to delete messages for channel {index}")
             invalidate_channels_cache()  # Clear cache to force refresh
             return jsonify({
                 'success': True,
@@ -2452,10 +2436,7 @@ def get_messages_updates():
 
         # OPTIMIZATION: Read ALL messages ONCE (no channel filter)
         # Then compute per-channel statistics in memory
-        if db:
-            all_messages = db.get_channel_messages(limit=None, days=7)
-        else:
-            all_messages = parser.read_messages(limit=None, days=7)
+        all_messages = db.get_channel_messages(limit=None, days=7) if db else []
 
         # Filter out blocked contacts' messages from unread counts
         if db:
@@ -2687,10 +2668,8 @@ def get_dm_conversations():
                     'unread_count': 0,
                     'message_count': c.get('message_count', 0),
                 })
-        elif _visitor_dm_filter() is not None:
-            conversations = []      # no contact types without the DB
         else:
-            conversations = parser.get_dm_conversations(days=days)
+            conversations = []
 
         return jsonify({
             'success': True,
@@ -2739,7 +2718,6 @@ def get_dm_messages():
 
         # v2: Read from Database
         db = _get_db()
-        pubkey_to_name = {}
 
         # Extract pubkey from conversation_id
         contact_pubkey = ''
@@ -2801,27 +2779,17 @@ def get_dm_messages():
                     'delivery_path_hash_size': row.get('delivery_path_hash_size') or 1,
                     'conversation_id': conversation_id,
                 })
+        elif not db:
+            return jsonify({'success': False, 'error': 'Database not available'}), 503
         else:
-            messages, pubkey_to_name = parser.read_dm_messages(
-                limit=limit,
-                conversation_id=conversation_id,
-                days=days
-            )
-            messages = parser.dedup_retry_messages(messages)
+            messages = []           # a name_ id that matches no contact
 
         # Determine display name
         display_name = 'Unknown'
         if conversation_id.startswith('pk_'):
             pk = conversation_id[3:]
-            # Try DB first
-            if db:
-                contact = db.get_contact(pk)
-                if contact:
-                    display_name = contact.get('name', pk[:8] + '...')
-                else:
-                    display_name = pubkey_to_name.get(pk, pk[:8] + '...')
-            else:
-                display_name = pubkey_to_name.get(pk, pk[:8] + '...')
+            contact = db.get_contact(pk)
+            display_name = contact.get('name', pk[:8] + '...') if contact else pk[:8] + '...'
         elif conversation_id.startswith('name_'):
             display_name = conversation_id[5:]
 
@@ -3501,28 +3469,6 @@ def get_dm_updates():
                         'display_name': display_name,
                         'unread_count': unread_count,
                         'latest_timestamp': last_msg_ts
-                    })
-        elif _visitor_dm_filter() is not None:
-            pass                    # no contact types without the DB
-        else:
-            # Fallback to parser
-            conversations = parser.get_dm_conversations(days=7)
-            for conv in conversations:
-                conv_id = conv['conversation_id']
-                last_seen_ts = last_seen.get(conv_id, 0)
-                if conv['last_message_timestamp'] > last_seen_ts:
-                    messages, _ = parser.read_dm_messages(conversation_id=conv_id, days=7)
-                    messages = parser.dedup_retry_messages(messages)
-                    unread_count = sum(1 for m in messages if m['timestamp'] > last_seen_ts)
-                else:
-                    unread_count = 0
-                total_unread += unread_count
-                if unread_count > 0:
-                    updates.append({
-                        'conversation_id': conv_id,
-                        'display_name': conv['display_name'],
-                        'unread_count': unread_count,
-                        'latest_timestamp': conv['last_message_timestamp']
                     })
 
         return jsonify({
