@@ -566,7 +566,7 @@ def test_socket_accepts_the_token_header(auth_app):
         sc = socketio.test_client(auth_app, namespace='/chat', flask_test_client=c,
                                   headers={'X-MC-Token': paired['token']})
         assert sc.is_connected('/chat')
-        principal = next(iter(auth_app.auth_guard._sockets.values()))[1]
+        principal = next(iter(auth_app.auth_guard._sockets.values())).principal
         assert principal.kind == 'token'
         sc.disconnect(namespace='/chat')
 

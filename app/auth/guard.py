@@ -19,7 +19,8 @@ Basic-auth dialog on it.
 
 import logging
 import threading
-from typing import Dict, Optional, Set, Tuple
+from dataclasses import dataclass
+from typing import Callable, Dict, Optional, Set, Tuple
 from urllib.parse import quote, urlsplit
 
 from flask import g, jsonify, redirect, render_template, request
@@ -75,6 +76,17 @@ def is_api_path(path: str) -> bool:
     return path.startswith('/api/')
 
 
+@dataclass
+class LiveSocket:
+    """A long-lived connection the guard can end when its credential goes:
+    a Socket.IO client (``close`` None: disconnected through Socket.IO) or a
+    plain /api/v1/ws client (``close`` asks its handler thread to close)."""
+    namespace: str
+    principal: Principal
+    session_id: Optional[str]
+    close: Optional[Callable[[], None]] = None
+
+
 class AuthGuard:
     def __init__(self, service: AuthService, mode: str = 'on', demo: bool = False):
         self.service = service
@@ -86,7 +98,7 @@ class AuthGuard:
         self.demo = demo
         self.cookie_name = 'mc_session_' + service.keys.instance_id[:8]
         self._socketio = None
-        self._sockets: Dict[str, Tuple[str, Principal, str]] = {}   # sid -> (ns, principal, session_id)
+        self._sockets: Dict[str, LiveSocket] = {}     # sid or ws key -> LiveSocket
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._sweeper = None
@@ -241,7 +253,7 @@ class AuthGuard:
         if namespace in ('/console', '/logs') and not principal.is_owner:
             return False, 'forbidden'
         with self._lock:
-            self._sockets[sid] = (namespace, principal, session_id)
+            self._sockets[sid] = LiveSocket(namespace, principal, session_id)
         return True, ''
 
     def socket_disconnect(self, sid: str) -> None:
@@ -253,20 +265,64 @@ class AuthGuard:
             return AUTH_OFF
         with self._lock:
             entry = self._sockets.get(sid)
-        return entry[1] if entry else None
+        return entry.principal if entry else None
+
+    # ------------------------------------------------------------ /api/v1/ws
+
+    def authenticate_ws(self, cookies, token, csrf, ip: Optional[str] = None
+                        ) -> Tuple[Optional[Principal], Optional[str], str]:
+        """(principal, session id, refusal reason or '') for the first message
+        of a /api/v1/ws client, as socket_connect decides for Socket.IO: the
+        origin must be ours; a token that does not resolve never falls back to
+        the cookie; a browser session must present its CSRF value (another
+        port of this host shares our cookies); a demo visitor is the anonymous
+        viewer. Call inside the handshake's request context."""
+        if not self.origin_allowed():
+            return None, None, 'bad_origin'
+        if not self.enabled:
+            return AUTH_OFF, None, ''
+        if token is not None and not isinstance(token, str):
+            return None, None, 'invalid_token'
+        principal, session_id, bad_token = self._resolve(cookies, token or None, ip)
+        if bad_token:
+            return None, None, 'invalid_token'
+        if principal is None:
+            return None, None, ('auth_required' if self.service.has_password()
+                                else 'setup_required')
+        if principal.kind == 'session' and not self.service.check_csrf(
+                session_id, csrf if isinstance(csrf, str) else None):
+            return None, None, 'csrf_failed'
+        return principal, session_id, ''
+
+    def register_ws(self, key: str, principal: Principal, session_id: Optional[str],
+                    close: Callable[[], None]) -> None:
+        """Track an authenticated /api/v1/ws client; ``close()`` is called (from
+        any thread) when its credential is revoked or vanishes."""
+        with self._lock:
+            self._sockets[key] = LiveSocket('/api/v1/ws', principal, session_id, close)
+
+    def unregister_ws(self, key: str) -> None:
+        with self._lock:
+            self._sockets.pop(key, None)
+
+    # ------------------------------------------------------------ revocation
+
+    def _end(self, victims) -> None:
+        for sid, entry in victims:
+            try:
+                if entry.close is not None:
+                    entry.close()
+                elif self._socketio is not None:
+                    self._socketio.server.disconnect(sid, namespace=entry.namespace)
+            except Exception:
+                logger.debug("socket disconnect failed for %s", sid, exc_info=True)
 
     def _disconnect(self, matches) -> None:
         with self._lock:
-            victims = [(sid, ns) for sid, (ns, p, s) in self._sockets.items() if matches(p)]
+            victims = [(sid, e) for sid, e in self._sockets.items() if matches(e.principal)]
             for sid, _ in victims:
                 self._sockets.pop(sid, None)
-        if not victims or self._socketio is None:
-            return
-        for sid, ns in victims:
-            try:
-                self._socketio.server.disconnect(sid, namespace=ns)
-            except Exception:
-                logger.debug("socket disconnect failed for %s", sid, exc_info=True)
+        self._end(victims)
 
     def _on_revoked(self, kind: str, ident) -> None:
         if kind == 'session':
@@ -285,12 +341,14 @@ class AuthGuard:
         with self._lock:
             entries = list(self._sockets.items())
         dead = set()
-        for sid, (ns, p, session_id) in entries:
+        for sid, entry in entries:
+            p, session_id = entry.principal, entry.session_id
             if p.kind == 'session':
                 if session_id and self.service.resolve_session(session_id) is None:
                     dead.add(sid)
             elif p.kind == 'token' and p.device_id is not None:
-                if self.service.repo.get_device(p.device_id) is None:
+                device = self.service.repo.get_device(p.device_id)
+                if device is None or device['role'] != p.role:
                     dead.add(sid)
         if dead:
             self._disconnect_sids(dead)
@@ -298,13 +356,8 @@ class AuthGuard:
 
     def _disconnect_sids(self, sids: Set[str]) -> None:
         with self._lock:
-            victims = [(sid, self._sockets.pop(sid)[0]) for sid in list(sids) if sid in self._sockets]
-        for sid, ns in victims:
-            try:
-                if self._socketio is not None:
-                    self._socketio.server.disconnect(sid, namespace=ns)
-            except Exception:
-                logger.debug("socket disconnect failed for %s", sid, exc_info=True)
+            victims = [(sid, self._sockets.pop(sid)) for sid in list(sids) if sid in self._sockets]
+        self._end(victims)
 
     def start_sweeper(self) -> None:
         if not self.enabled or self._sweeper is not None:
