@@ -52,6 +52,12 @@ class ChannelMessageRepository:
                                (msg_id,)).fetchone()[0]
             self._events.append(conn, 'message.added', 'channel_message', msg_id,
                                 conversation=conversation_for_channel(cid))
+            # Repeats are often heard before the message itself arrives (R12)
+            pkt = kwargs.get('pkt_payload')
+            if pkt and conn.execute("UPDATE echoes SET cm_id = ? WHERE pkt_payload = ? "
+                                    "AND cm_id IS NULL", (msg_id, pkt)).rowcount:
+                self._events.append(conn, 'message.echoes_changed', 'channel_message', msg_id,
+                                    coalesce=True)
             return msg_id
 
     def get_channel_message_by_id(self, msg_id: int) -> Optional[Dict]:

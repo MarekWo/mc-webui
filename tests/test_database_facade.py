@@ -125,6 +125,8 @@ PUBLIC_METHODS = {
     'dm_retry_set_path_rotated', 'dm_retry_finish', 'dm_retry_confirm', 'get_dm_retry',
     'dm_retry_lookup_code', 'dm_retry_oldest_open_for_contact', 'dm_retry_left_over',
     'dm_retry_open_codes',
+    # R12: event log
+    'attach_event_sink', 'read_events', 'event_cursor',
 }
 
 

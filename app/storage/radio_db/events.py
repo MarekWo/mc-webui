@@ -71,10 +71,19 @@ class EventLog:
         row = conn.execute("SELECT value FROM sync_state WHERE key = 'log_id'").fetchone()
         return row[0] if row else ''
 
+    @staticmethod
+    def _pruned(conn) -> int:
+        row = conn.execute("SELECT value FROM sync_state WHERE key = 'pruned_through'").fetchone()
+        return int(row[0]) if row else 0
+
+    def _top(self, conn) -> int:
+        # After a prune that emptied the log, the head stays where it was
+        seq = conn.execute("SELECT COALESCE(MAX(seq), 0) FROM events").fetchone()[0]
+        return max(seq, self._pruned(conn))
+
     def head(self) -> str:
         with self._provider.transaction() as conn:
-            seq = conn.execute("SELECT COALESCE(MAX(seq), 0) FROM events").fetchone()[0]
-            return f'{self._log_id(conn)}.{seq}'
+            return f'{self._log_id(conn)}.{self._top(conn)}'
 
     def read(self, since: Optional[str], limit: int = 500) -> SyncPage:
         """Events after the cursor ``since``, or a resync request.
@@ -84,16 +93,14 @@ class EventLog:
         """
         with self._provider.transaction() as conn:
             log_id = self._log_id(conn)
-            top = conn.execute("SELECT COALESCE(MAX(seq), 0) FROM events").fetchone()[0]
+            top = self._top(conn)
             head = f'{log_id}.{top}'
             try:
                 their_log, their_seq = (since or '').rsplit('.', 1)
                 their_seq = int(their_seq)
             except ValueError:
                 return SyncPage(cursor=head, resync_required=True)
-            pruned = conn.execute(
-                "SELECT value FROM sync_state WHERE key = 'pruned_through'").fetchone()
-            pruned = int(pruned[0]) if pruned else 0
+            pruned = self._pruned(conn)
             if their_log != log_id or their_seq < pruned or their_seq > top:
                 return SyncPage(cursor=head, resync_required=True)
             rows = conn.execute(

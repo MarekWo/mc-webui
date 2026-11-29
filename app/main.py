@@ -412,6 +412,11 @@ def create_app(testing=False, database=None, manager=None, server_database=None)
         db_path = _resolve_db_path()
         db = Database(db_path, backup_dir=Path(config.MC_CONFIG_DIR) / 'backups')
     app.db = db
+    # R12: every committed event-log row is also published live (topic
+    # 'sync.event', not routed to browsers; /api/v1/ws in R16). Delivered on
+    # the writer thread: a subscriber must not wait on the database or the radio.
+    if hasattr(db, 'attach_event_sink'):
+        db.attach_event_sink(lambda event: events.publish('sync.event', event))
 
     # Server-level state that outlives a radio swap (R5). Never re-pointed.
     if server_database is not None:

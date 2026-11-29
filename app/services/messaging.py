@@ -197,6 +197,7 @@ class ChannelMessagingService(RadioService):
             # carries the old one, and only our own packet can match anyway.
             sender_ts = data.get('sender_timestamp')
             txt_type = data.get('txt_type', 0)
+            expected_pkt_payload = None   # stored with the row (R12): its packet hash and echoes
             if sender_ts:
                 try:
                     secret = self._channel_secrets.get(channel_idx)
@@ -233,7 +234,7 @@ class ChannelMessagingService(RadioService):
                 sender_timestamp=data.get('sender_timestamp'),
                 snr=data.get('SNR', data.get('snr')),
                 path_len=path_len_packed,
-                pkt_payload=data.get('pkt_payload'),
+                pkt_payload=data.get('pkt_payload') or expected_pkt_payload,
                 raw_json=json.dumps(data, default=str),
                 txt_type=data.get('txt_type', 0) or 0,
             ))
@@ -451,6 +452,7 @@ class ChannelMessagingService(RadioService):
                 direction=direction,
                 hash_size=hash_size,
                 transport_codes=transport_codes,
+                cm_id=matched['msg_id'] if matched else None,
             )
 
             logger.debug(f"Echo ({direction}): path={path} snr={snr} hash_size={hash_size} "

@@ -110,10 +110,23 @@ class ConnectionProvider:
         """
         if self.writer is not None and self.writer.in_writer_thread():
             conn = self.writer.connection()
+            depth = getattr(self._staged, 'depth', 0)
+            if depth:
+                # Nested (R12): part of the enclosing transaction, which
+                # commits or rolls back everything, events included.
+                self._staged.depth = depth + 1
+                try:
+                    yield conn
+                finally:
+                    self._staged.depth = depth
+                return
+            self._staged.depth = 1
             try:
                 yield conn
+                self._staged.depth = 0
                 conn.commit()
             except Exception:
+                self._staged.depth = 0
                 self._flush_events(False)
                 try:
                     conn.rollback()

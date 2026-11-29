@@ -571,6 +571,8 @@ def _retention_job():
             days_adverts=settings.get('days_adverts'),
             include_diagnostics=settings.get('include_diagnostics', True),
             days_diagnostics=settings.get('days_diagnostics'),
+            # event log window (R12); not in the Settings UI yet, default 30 days
+            days_events=settings.get('days_events'),
         )
 
         total = sum(result.values())

@@ -9,6 +9,7 @@ from typing import Optional, List, Dict
 
 
 from app.storage.connection import ConnectionProvider
+from app.storage.radio_db.events import EventLog
 
 logger = logging.getLogger(__name__)
 
@@ -46,7 +47,18 @@ class EchoRepository:
             return dict(row) if row else None
 
     def insert_echo(self, pkt_payload: str, **kwargs) -> None:
+        """Store a heard repeat, linked to its channel message when it is known.
+
+        cm_id comes from the sender's correlation (our own messages) or from
+        the payload (received ones, R12). A message gets one coalesced
+        'message.echoes_changed' event, not one per repeat (Marek, 2026-11-28).
+        """
         with self._connect() as conn:
+            cm_id = kwargs.get('cm_id')
+            if cm_id is None and pkt_payload:
+                row = conn.execute("SELECT id FROM channel_messages WHERE pkt_payload = ? "
+                                   "ORDER BY id LIMIT 1", (pkt_payload,)).fetchone()
+                cm_id = row[0] if row else None
             conn.execute(
                 """INSERT INTO echoes (pkt_payload, path, snr, direction, cm_id, hash_size,
                                        transport_codes)
@@ -55,10 +67,13 @@ class EchoRepository:
                  kwargs.get('path'),
                  kwargs.get('snr'),
                  kwargs.get('direction', 'incoming'),
-                 kwargs.get('cm_id'),
+                 cm_id,
                  kwargs.get('hash_size', 1),
                  kwargs.get('transport_codes'))
             )
+            if cm_id is not None:
+                EventLog(self._provider).append(conn, 'message.echoes_changed', 'channel_message',
+                                                cm_id, coalesce=True)
 
     def get_echoes_for_message(self, pkt_payload: str) -> List[Dict]:
         with self._connect() as conn:

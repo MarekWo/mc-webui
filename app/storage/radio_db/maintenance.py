@@ -13,6 +13,7 @@ from typing import Optional, List, Dict, Any
 
 from app.storage.backup import is_pre_migrate_backup
 from app.storage.connection import ConnectionProvider, open_connection
+from app.storage.radio_db.events import DEFAULT_RETENTION_DAYS, EventLog
 
 logger = logging.getLogger(__name__)
 
@@ -106,7 +107,8 @@ class MaintenanceRepository:
                              days_dms: Optional[int] = None,
                              days_adverts: Optional[int] = None,
                              include_diagnostics: bool = True,
-                             days_diagnostics: Optional[int] = None) -> dict:
+                             days_diagnostics: Optional[int] = None,
+                             days_events: Optional[int] = None) -> dict:
         """Delete old rows from message + diagnostic tables. Returns counts per table.
 
         - channel_messages, direct_messages, advertisements use unix `timestamp`.
@@ -170,6 +172,16 @@ class MaintenanceRepository:
                 conn.execute(
                     "DELETE FROM dm_retries WHERE state != 'active' AND finished_at < ?",
                     (retry_cutoff,))
+
+            # R12: one 'messages.pruned' event says what retention removed (no
+            # tombstone per row), and the event log keeps its own window
+            # (Marek, 2026-11-28: own setting, 30 days by default).
+            log = EventLog(self._provider)
+            if any(v for v in result.values()):
+                log.append(conn, 'messages.pruned', 'retention', 'messages', coalesce=True,
+                           data={k: v for k, v in result.items() if v})
+            event_days = days_events if days_events is not None else DEFAULT_RETENTION_DAYS
+            log.prune(conn, int((now - timedelta(days=event_days)).timestamp() * 1000))
 
         return result
 

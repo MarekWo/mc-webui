@@ -167,8 +167,23 @@ class AsyncRecorder(Recorder):
 # ----------------------------------------------------------------------------
 
 class TestChannelMessage:
-    @pytest.mark.pinned_bug('new-channel-recv-no-pkt-payload')
+    def test_received_row_stores_its_pkt_payload(self, device, db):
+        # Was pinned_bug new-channel-recv-no-pkt-payload (always None, so no
+        # stored packet hash). R12 stores the payload computed for the
+        # self-echo check; repeats heard before the row are linked to it.
+        from app.domain.packets import compute_pkt_payload
+        secret = 'aa' * 16
+        db.upsert_channel(1, '#test', secret)
+        device.dm._channel_secrets[1] = secret
+        expected = compute_pkt_payload(secret, NOW - 10, 0, 'Kosu: hello mesh')
+        db.insert_echo(pkt_payload=expected, path='ab')         # heard before the message
+        device.receive(channel_msg('Kosu: hello mesh', channel_idx=1))
+        row = rows(db, 'channel_messages')[0]
+        assert row['pkt_payload'] == expected and row['channel_id'] is not None
+        assert rows(db, 'echoes')[0]['cm_id'] == row['id']
+
     def test_golden_row_and_emit(self, device, db):
+        # No channel secret is known here, so no pkt_payload can be computed.
         event = channel_msg('Kosu: hello mesh', channel_idx=1)
         before = counts(db)
         device.receive(event)

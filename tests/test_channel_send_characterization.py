@@ -596,10 +596,9 @@ class TestEchoEndToEnd:
                       'direction': 'sent', 'hash_size': 1, 'msg_id': msg_id}, '/chat'),
         ]
 
-    @pytest.mark.pinned_bug('audit-8-echo-cm-id-unused')
-    def test_echo_row_has_no_message_link(self, radio, db):
-        # audit section 8: echoes.cm_id is never populated; the link to the
-        # message is only the shared pkt_payload. Stage 3 may fill it.
+    def test_echo_row_links_its_message(self, radio, db):
+        # Was pinned_bug audit-8-echo-cm-id-unused (cm_id never filled, the
+        # link was only the shared pkt_payload). R12 fills it.
         msg_id = radio.dm.send_channel_message(IDX, 'hello')['id']
         raw = db.get_channel_message_by_id(msg_id)['raw_packet']
 
@@ -608,7 +607,7 @@ class TestEchoEndToEnd:
         echoes = echo_rows(db, payload(TS, 'hello'))
         assert [{k: e[k] for k in ('path', 'snr', 'direction', 'cm_id', 'hash_size',
                                    'transport_codes')} for e in echoes] == [
-            {'path': 'ab', 'snr': 6.25, 'direction': 'sent', 'cm_id': None,
+            {'path': 'ab', 'snr': 6.25, 'direction': 'sent', 'cm_id': msg_id,
              'hash_size': 1, 'transport_codes': None}]
 
     def test_scoped_echo_keeps_its_transport_codes(self, radio, db, pl_scope):
