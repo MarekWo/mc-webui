@@ -34,6 +34,10 @@ DM_COLUMNS = """d.id, d.contact_pubkey, d.direction, d.content, d.timestamp, d.s
 
 CM_VISIBLE = f"m.sender NOT IN {BLOCKED_NAMES}"
 DM_VISIBLE = "d.contact_pubkey NOT IN (SELECT public_key FROM blocked_contacts)"
+# Viewers see chats only: a DM with a repeater, room or sensor is an admin
+# channel (a plain text to a repeater is a CLI command, its reply the output)
+CHAT_CONTACT = "EXISTS (SELECT 1 FROM contacts cc WHERE cc.public_key = {pk} AND cc.type = 1)"
+DM_CHAT_ONLY = " AND COALESCE(d.txt_type, 0) = 0 AND " + CHAT_CONTACT.format(pk='d.contact_pubkey')
 
 # The newest DM read marker of the key q.pk: its own and any prefix of it
 DM_READ_TS = """COALESCE((SELECT MAX(rs.last_seen_ts) FROM read_status rs
@@ -79,28 +83,34 @@ class ReadModelRepository:
                 ORDER BY q.idx""", args).fetchall()
             return [dict(r) for r in rows]
 
-    def dm_summaries(self, public_key: Optional[str] = None) -> List[Dict]:
+    def dm_summaries(self, public_key: Optional[str] = None,
+                     chat_only: bool = False) -> List[Dict]:
         """DM conversations (a full contact key with messages) of unblocked
         contacts; with ``public_key`` that one, also when it has no messages
-        yet but is a contact."""
+        yet but is a contact. ``chat_only`` (viewers): chat contacts, plain
+        text messages only."""
+        only = DM_CHAT_ONLY if chat_only else ''
         if public_key:
             inner = """SELECT ? AS pk WHERE (EXISTS (SELECT 1 FROM direct_messages
                            WHERE contact_pubkey = ?) OR EXISTS (SELECT 1 FROM contacts
                            WHERE public_key = ?))
                          AND ? NOT IN (SELECT public_key FROM blocked_contacts)"""
             args = (public_key,) * 4
+            if chat_only:
+                inner += " AND " + CHAT_CONTACT.format(pk='?')
+                args += (public_key,)
         else:
             inner = """SELECT DISTINCT d.contact_pubkey AS pk FROM direct_messages d
                        WHERE d.contact_pubkey IS NOT NULL AND length(d.contact_pubkey) = 64
-                         AND """ + DM_VISIBLE
+                         AND """ + DM_VISIBLE + only
             args = ()
         with self._connect() as conn:
             rows = conn.execute(f"""
                 SELECT q.pk, q.name, q.read_ts,
                   (SELECT COUNT(*) FROM direct_messages d
                     WHERE d.contact_pubkey = q.pk AND d.direction = 'in'
-                      AND d.timestamp > q.read_ts) AS unread_count,
-                  (SELECT d.id FROM direct_messages d WHERE d.contact_pubkey = q.pk
+                      AND d.timestamp > q.read_ts{only}) AS unread_count,
+                  (SELECT d.id FROM direct_messages d WHERE d.contact_pubkey = q.pk{only}
                     ORDER BY d.timestamp DESC, d.id DESC LIMIT 1) AS last_id
                 FROM (SELECT q.pk, c.name, {DM_READ_TS} AS read_ts
                       FROM ({inner}) q LEFT JOIN contacts c ON c.public_key = q.pk) q
@@ -138,10 +148,12 @@ class ReadModelRepository:
                               [channel_id], before, after, limit, 'm')
 
     def dm_page(self, public_key: str, before: Optional[Key] = None,
-                after: Optional[Key] = None, limit: int = 50) -> Tuple[List[Dict], bool]:
+                after: Optional[Key] = None, limit: int = 50,
+                chat_only: bool = False) -> Tuple[List[Dict], bool]:
+        only = DM_CHAT_ONLY if chat_only else ''
         with self._connect() as conn:
             return self._page(conn, f"SELECT {DM_COLUMNS} FROM direct_messages d "
-                                    f"WHERE d.contact_pubkey = ? AND {DM_VISIBLE}",
+                                    f"WHERE d.contact_pubkey = ? AND {DM_VISIBLE}{only}",
                               [public_key], before, after, limit, 'd')
 
     # -- by id ---------------------------------------------------------------
@@ -155,14 +167,15 @@ class ReadModelRepository:
                                 f"WHERE m.id IN ({marks}) AND {CM_VISIBLE}", ids).fetchall()
             return {r['id']: dict(r) for r in rows}
 
-    def direct_messages_by_ids(self, ids: List[int]) -> Dict[int, Dict]:
+    def direct_messages_by_ids(self, ids: List[int], chat_only: bool = False) -> Dict[int, Dict]:
         if not ids:
             return {}
         marks = ','.join('?' * len(ids))
+        only = DM_CHAT_ONLY if chat_only else ''
         with self._connect() as conn:
             rows = conn.execute(
                 f"SELECT {DM_COLUMNS} FROM direct_messages d WHERE d.id IN ({marks}) "
-                f"AND (d.contact_pubkey IS NULL OR {DM_VISIBLE})", ids).fetchall()
+                f"AND (d.contact_pubkey IS NULL OR {DM_VISIBLE}){only}", ids).fetchall()
             return {r['id']: dict(r) for r in rows}
 
     def newest_message_ts(self, kind: str, key: str) -> int:

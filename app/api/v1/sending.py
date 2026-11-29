@@ -15,13 +15,16 @@ radio, 404 an unknown recipient, 400 a bad text.
 from flask import current_app, jsonify, request
 
 from app.api.v1 import api_v1_bp, dto
+from app.api.v1.errors import error
+from app.auth.guard import current_role
 from app.domain.messages import check_text
 from app.radio.commands import NotConnected, RadioRejected, RadioTimeout
-from app.services.conversations import ConversationService, parse_conversation
+from app.services.conversations import (DM_OWNER_ONLY, ConversationService, may_dm,
+                                        parse_conversation, recipient_type)
 
 
 def _service() -> ConversationService:
-    return ConversationService(lambda: current_app.db)
+    return ConversationService(lambda: current_app.db, chat_only=current_role() != 'owner')
 
 
 def _body() -> dict:
@@ -49,7 +52,8 @@ def _raise_for(result: dict) -> None:
 
 @api_v1_bp.route('/conversations/<conversation_id>/messages', methods=['POST'])
 def send_message(conversation_id):
-    service = _service()
+    # Unfiltered on purpose: a viewer's DM to a repeater is a 403, not a 404
+    service = ConversationService(lambda: current_app.db)
     service.get(conversation_id)                       # 404 for unknown or blocked
     text = check_text(_body().get('text'))
     kind, key = parse_conversation(conversation_id)
@@ -63,6 +67,8 @@ def send_message(conversation_id):
         result = manager.send_channel_message(slot, text)
         space = 'cm'
     else:
+        if not may_dm(current_role(), recipient_type(current_app.db, manager, key)):
+            return error('forbidden', 403, DM_OWNER_ONLY, required_role='owner')
         result = manager.send_dm(key, text)
         space = 'dm'
     if not result.get('success'):

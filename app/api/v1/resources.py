@@ -10,11 +10,13 @@ messages oldest first. Without ``before``/``after`` the newest ones;
 from flask import current_app, jsonify, request
 
 from app.api.v1 import api_v1_bp, dto
+from app.auth.guard import current_role
 from app.services.conversations import ConversationService, is_channel_id, is_public_key
 
 
 def _service() -> ConversationService:
-    return ConversationService(lambda: current_app.db)
+    # Viewers see chat DMs only (no repeater/room/sensor admin traffic)
+    return ConversationService(lambda: current_app.db, chat_only=current_role() != 'owner')
 
 
 # -- conversations and messages -------------------------------------------------------

@@ -52,9 +52,39 @@ def is_public_key(value) -> bool:
     return isinstance(value, str) and bool(_PUBLIC_KEY.match(value))
 
 
+def recipient_type(db, manager, key) -> Optional[int]:
+    """Node type of a DM recipient (1 chat, 2 repeater, 3 room, 4 sensor):
+    the radio's own contact when the key or prefix names exactly one, else
+    the stored contact; None when unknown."""
+    key = (key or '').strip().lower()
+    match = getattr(manager, '_match_contact_key', None)
+    if match is not None:
+        try:
+            found = match(key)
+        except Exception:
+            found = []
+        if len(found) == 1:
+            return int(found[0].get('type') or 0)
+    row = None
+    if key:
+        row = db.get_contact(key) if len(key) == 64 else db.get_contact_by_prefix(key)
+    return int(row.get('type') or 0) if row else None
+
+
+def may_dm(role: Optional[str], contact_type: Optional[int]) -> bool:
+    """Owners DM anyone; others only chat contacts. A plain text from an
+    admin client is a CLI command on a repeater (MyMesh.cpp, legacy CLI), and
+    this radio is an admin after a login."""
+    return role in (None, 'owner') or contact_type == 1
+
+
+DM_OWNER_ONLY = 'DMs to repeaters, rooms and sensors are owner-only'
+
+
 class ConversationService:
-    def __init__(self, db: Callable):
+    def __init__(self, db: Callable, chat_only: bool = False):
         self._db = db          # callable -> Database
+        self._chat_only = chat_only     # viewers: chat DMs only
 
     # -- conversations -------------------------------------------------------
 
@@ -62,7 +92,8 @@ class ConversationService:
         """Attach ``last_message`` rows (two batch reads for the whole list)."""
         db = self._db()
         cms = db.channel_messages_by_ids([c['last_id'] for c in channels if c['last_id']])
-        dms_rows = db.direct_messages_by_ids([d['last_id'] for d in dms if d['last_id']])
+        dms_rows = db.direct_messages_by_ids([d['last_id'] for d in dms if d['last_id']],
+                                             chat_only=self._chat_only)
         out = []
         for c in channels:
             out.append({'kind': 'c', **c, 'last': cms.get(c['last_id'])})
@@ -72,7 +103,7 @@ class ConversationService:
 
     def list(self) -> List[Dict]:
         db = self._db()
-        return self._with_last(db.channel_summaries(), db.dm_summaries())
+        return self._with_last(db.channel_summaries(), db.dm_summaries(chat_only=self._chat_only))
 
     def get(self, conversation_id: str) -> Dict:
         kind, key = parse_conversation(conversation_id)
@@ -80,7 +111,7 @@ class ConversationService:
         if kind == 'c':
             rows = self._with_last(db.channel_summaries(key), [])
         else:
-            rows = self._with_last([], db.dm_summaries(key))
+            rows = self._with_last([], db.dm_summaries(key, chat_only=self._chat_only))
         if not rows:
             raise LookupError(f'No conversation {conversation_id}')
         return rows[0]
@@ -112,14 +143,15 @@ class ConversationService:
         if kind == 'c':
             rows, more = db.channel_page(key, before=b, after=a, limit=limit)
         else:
-            rows, more = db.dm_page(key, before=b, after=a, limit=limit)
+            rows, more = db.dm_page(key, before=b, after=a, limit=limit,
+                                    chat_only=self._chat_only)
         return {'kind': conv['kind'], 'rows': rows, 'has_more': more}
 
     def _row(self, space: str, row_id: int) -> Optional[Dict]:
         db = self._db()
         if space == 'cm':
             return db.channel_messages_by_ids([row_id]).get(row_id)
-        return db.direct_messages_by_ids([row_id]).get(row_id)
+        return db.direct_messages_by_ids([row_id], chat_only=self._chat_only).get(row_id)
 
     @staticmethod
     def _conversation_of(space: str, row: Dict) -> Optional[Tuple[str, str]]:
@@ -145,7 +177,8 @@ class ConversationService:
             raise ValueError(f'At most {MAX_IDS} ids')
         db = self._db()
         cms = db.channel_messages_by_ids(sorted({i for s, i in refs if s == 'cm'}))
-        dms = db.direct_messages_by_ids(sorted({i for s, i in refs if s == 'dm'}))
+        dms = db.direct_messages_by_ids(sorted({i for s, i in refs if s == 'dm'}),
+                                        chat_only=self._chat_only)
         out, seen = [], set()
         for space, row_id in refs:
             row = (cms if space == 'cm' else dms).get(row_id)

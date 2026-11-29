@@ -2876,6 +2876,21 @@ def send_dm_message():
         if too_long:
             return jsonify({'success': False, 'error': too_long}), 400
 
+        # A viewer DMs chat contacts only: a plain text to a repeater is a CLI
+        # command there (R16 security review)
+        from app.auth.guard import current_principal
+        from app.services.conversations import DM_OWNER_ONLY, may_dm, recipient_type
+        principal = current_principal()
+        if principal is not None and not principal.is_owner:
+            try:
+                dm = _dm_or_raise()
+                ctype = recipient_type(dm.db, dm, dm.contacts.resolve_recipient(recipient))
+            except Exception:
+                ctype = None
+            if not may_dm(principal.role, ctype):
+                return jsonify({'success': False, 'error': 'forbidden',
+                                'message': DM_OWNER_ONLY, 'required_role': 'owner'}), 403
+
         # Send via CLI
         success, result = _send_dm(recipient, text)
 

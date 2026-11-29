@@ -400,7 +400,8 @@ op('POST', f'{V1}/conversations/{{conversation_id}}/messages', 'sendMessage',
    errors=(400, 404, 502, 503, 504), params=CONV_ID, body='SendRequest',
    description='201 once the radio took it. 504: no answer from the radio, the message '
                'may still have gone out. A DM is then retried in the background; follow '
-               'message.updated events and delivery. Viewers only with viewer_can_send.')
+               'message.updated events and delivery. Viewers only with viewer_can_send, '
+               'and only to chat contacts (403 for repeaters, rooms, sensors).')
 op('POST', f'{V1}/conversations/{{conversation_id}}/read', 'markConversationRead',
    'Move the read marker', tag='conversations', role='viewer_send',
    ok=(200, 'ConversationEnvelope'), errors=(400, 404), params=CONV_ID, body='ReadRequest')
