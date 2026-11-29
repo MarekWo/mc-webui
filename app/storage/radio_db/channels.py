@@ -8,7 +8,9 @@ import logging
 from typing import List, Dict
 
 
+from app.domain.ids import channel_id, conversation_for_channel
 from app.storage.connection import ConnectionProvider
+from app.storage.radio_db.events import EventLog
 
 logger = logging.getLogger(__name__)
 
@@ -16,6 +18,7 @@ logger = logging.getLogger(__name__)
 class ChannelRepository:
     def __init__(self, provider: ConnectionProvider):
         self._provider = provider
+        self._events = EventLog(provider)
 
     def _connect(self):
         return self._provider.transaction()
@@ -25,16 +28,51 @@ class ChannelRepository:
         return self._provider.path
 
     def upsert_channel(self, idx: int, name: str, secret: str = None) -> None:
+        """Store a slot's channel; events only for a real change (R12).
+
+        A slot whose channel changed (another key, or another name for a slot
+        without a key) is a different channel: the old one is removed, and the
+        slot's read marker, mute, favourite, profile and region scope go with
+        it, so the new channel does not inherit them (Marek, 2026-11-28).
+        """
         with self._connect() as conn:
+            old = conn.execute("SELECT name, secret, channel_id FROM channels WHERE idx = ?",
+                               (idx,)).fetchone()
+            kept_secret = secret or (old['secret'] if old else None)
+            cid = channel_id(kept_secret, name)
+            if not secret and old and old['channel_id'] and old['name'] == name:
+                cid = old['channel_id']
             conn.execute(
-                """INSERT INTO channels (idx, name, secret)
-                   VALUES (?, ?, ?)
+                """INSERT INTO channels (idx, name, secret, channel_id)
+                   VALUES (?, ?, ?, ?)
                    ON CONFLICT(idx) DO UPDATE SET
                        name = excluded.name,
                        secret = COALESCE(excluded.secret, channels.secret),
+                       channel_id = excluded.channel_id,
                        updated_at = datetime('now')""",
-                (idx, name, secret)
+                (idx, name, secret, cid)
             )
+            if old is None or old['channel_id'] is None:
+                if old is None or cid:
+                    self._events.append(conn, 'channel.added', 'channel', cid,
+                                        conversation=conversation_for_channel(cid),
+                                        data={'slot': idx})
+            elif old['channel_id'] != cid:
+                self._forget_slot(conn, idx)
+                self._events.append(conn, 'channel.removed', 'channel', old['channel_id'],
+                                    data={'slot': idx})
+                self._events.append(conn, 'channel.added', 'channel', cid,
+                                    conversation=conversation_for_channel(cid),
+                                    data={'slot': idx})
+            elif old['name'] != name:
+                self._events.append(conn, 'channel.changed', 'channel', cid,
+                                    data={'slot': idx}, coalesce=True)
+
+    @staticmethod
+    def _forget_slot(conn, idx: int) -> None:
+        """The per-slot state that belongs to the channel, not to the slot."""
+        conn.execute("DELETE FROM read_status WHERE key = ?", (f'chan_{idx}',))
+        conn.execute("DELETE FROM channel_scopes WHERE channel_idx = ?", (idx,))
 
     def get_channels(self) -> List[Dict]:
         with self._connect() as conn:
@@ -45,5 +83,11 @@ class ChannelRepository:
 
     def delete_channel(self, idx: int) -> bool:
         with self._connect() as conn:
+            old = conn.execute("SELECT channel_id FROM channels WHERE idx = ?", (idx,)).fetchone()
             cursor = conn.execute("DELETE FROM channels WHERE idx = ?", (idx,))
+            if cursor.rowcount > 0:
+                self._forget_slot(conn, idx)
+                if old and old['channel_id']:
+                    self._events.append(conn, 'channel.removed', 'channel', old['channel_id'],
+                                        data={'slot': idx})
             return cursor.rowcount > 0

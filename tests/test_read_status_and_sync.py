@@ -85,8 +85,10 @@ class TestMarkReadDatabase:
 
     # read markers are keyed by device slot: a deleted channel's marker, mute and
     # favourite stay and are inherited by whatever channel takes the slot next
-    @pytest.mark.pinned_bug('audit-8-channel-slot-identity')
-    def test_marker_and_mute_survive_channel_delete_and_slot_reuse(self, db):
+    def test_marker_and_mute_do_not_pass_to_the_next_channel_in_the_slot(self, db):
+        # Was pinned_bug audit-8-channel-slot-identity (the next channel in the
+        # slot inherited marker, mute and favourite). R12: they go with the
+        # channel (Marek, 2026-11-28).
         db.upsert_channel(3, '#old', 'aa' * 16)
         db.mark_read('chan_3', 1764000000)
         db.set_channel_muted(3, True)
@@ -94,9 +96,17 @@ class TestMarkReadDatabase:
         db.delete_channel(3)
         db.delete_channel_messages(3)
         db.upsert_channel(3, '#brand-new', 'bb' * 16)
-        row = db.get_read_status()['chan_3']
-        assert (row['last_seen_ts'], row['is_muted'], row['is_favorite']) == (1764000000, 1, 1)
+        assert 'chan_3' not in db.get_read_status()
+        assert db.get_muted_channels() == []
+
+    def test_a_different_channel_upserted_into_a_slot_starts_clean(self, db):
+        db.upsert_channel(3, '#old', 'aa' * 16)
+        db.mark_read('chan_3', 1764000000)
+        db.set_channel_muted(3, True)
+        db.upsert_channel(3, '#old', 'aa' * 16)          # same channel again: kept
         assert db.get_muted_channels() == [3]
+        db.upsert_channel(3, '#other', 'bb' * 16)        # another key in the slot
+        assert 'chan_3' not in db.get_read_status()
 
     @pytest.mark.pinned_bug('new-read-marker-outlives-contact')
     def test_marker_survives_hard_contact_delete(self, db):

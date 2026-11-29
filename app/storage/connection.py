@@ -8,6 +8,7 @@ replaces that with a single writer connection without changing callers.
 import asyncio
 import logging
 import sqlite3
+import threading
 import traceback
 from contextlib import contextmanager
 from pathlib import Path
@@ -64,6 +65,30 @@ class ConnectionProvider:
         self._path_getter = path_getter
         # app.storage.writer.DatabaseWriter, or None (every call opens its own)
         self.writer = writer
+        # R12: events appended in an open transaction wait here (per thread)
+        # and go to the sink after its commit; a rollback drops them.
+        self.event_sink = None        # callable(event dict), or None
+        self._staged = threading.local()
+
+    def stage_event(self, event: dict) -> None:
+        staged = getattr(self._staged, 'events', None)
+        if staged is None:
+            staged = self._staged.events = []
+        staged.append(event)
+
+    def _flush_events(self, committed: bool) -> None:
+        staged = getattr(self._staged, 'events', None)
+        if not staged:
+            return
+        self._staged.events = []
+        sink = self.event_sink
+        if not committed or sink is None:
+            return
+        for event in staged:
+            try:
+                sink(event)
+            except Exception as e:
+                logger.warning(f"Event sink failed on {event.get('type')}: {e}")
 
     @property
     def path(self) -> Path:
@@ -89,21 +114,25 @@ class ConnectionProvider:
                 yield conn
                 conn.commit()
             except Exception:
+                self._flush_events(False)
                 try:
                     conn.rollback()
                 except Exception:
                     self.writer.drop_connection()
                 raise
+            self._flush_events(True)
             return
         conn = self.open()
         try:
             yield conn
             conn.commit()
         except Exception:
+            self._flush_events(False)
             conn.rollback()
             raise
         finally:
             conn.close()
+        self._flush_events(True)
 
     def reset(self) -> None:
         """Close the writer's connection, e.g. before the file is renamed or re-pointed."""

@@ -75,6 +75,9 @@ def _run_migrations(conn):
         conn.execute("ALTER TABLE channel_messages ADD COLUMN raw_packet TEXT")
         logger.info("Migration: added channel_messages.raw_packet column")
 
+    # Stable channel ids (R12): columns, index, one-time backfill
+    _add_channel_ids(conn)
+
     # Configured paths used to allow exact duplicates - the same route
     # could be added twice from the Add Path dialog or imported again
     # from the device, in Contacts and in My Repeaters alike.
@@ -131,3 +134,43 @@ def _dedupe_contact_paths(conn):
     except sqlite3.DatabaseError as e:
         # The application-level check still guards every caller
         logger.warning(f"Could not create contact_paths unique index: {e}")
+
+
+def _add_channel_ids(conn):
+    """channels.channel_id and channel_messages.channel_id (stage 3, R12).
+
+    The backfill runs once per file (marker in sync_state): a message gets the
+    id of the channel its slot holds now, which is the best a file without
+    history of slot changes can say.
+    """
+    from app.domain.ids import channel_id
+
+    ch_cols = {r[1] for r in conn.execute("PRAGMA table_info(channels)").fetchall()}
+    if 'channel_id' not in ch_cols:
+        conn.execute("ALTER TABLE channels ADD COLUMN channel_id TEXT")
+        logger.info("Migration: added channels.channel_id column")
+    cm_cols = {r[1] for r in conn.execute("PRAGMA table_info(channel_messages)").fetchall()}
+    if 'channel_id' not in cm_cols:
+        conn.execute("ALTER TABLE channel_messages ADD COLUMN channel_id TEXT")
+        logger.info("Migration: added channel_messages.channel_id column")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_cm_channel_id "
+                 "ON channel_messages(channel_id, timestamp)")
+
+    # The event log's id (R12): a cursor names the file it came from
+    conn.execute("INSERT OR IGNORE INTO sync_state (key, value) "
+                 "VALUES ('log_id', lower(hex(randomblob(8))))")
+
+    done = conn.execute("SELECT 1 FROM sync_state WHERE key = 'channel_ids_backfilled'").fetchone()
+    if done:
+        return
+    for idx, name, secret in conn.execute(
+            "SELECT idx, name, secret FROM channels WHERE channel_id IS NULL").fetchall():
+        conn.execute("UPDATE channels SET channel_id = ? WHERE idx = ?",
+                     (channel_id(secret, name), idx))
+    updated = conn.execute(
+        """UPDATE channel_messages SET channel_id =
+               (SELECT channel_id FROM channels WHERE channels.idx = channel_messages.channel_idx)
+           WHERE channel_id IS NULL""").rowcount
+    conn.execute("INSERT OR REPLACE INTO sync_state (key, value) VALUES ('channel_ids_backfilled', '1')")
+    if updated:
+        logger.info(f"Migration: channel ids on {updated} channel messages")

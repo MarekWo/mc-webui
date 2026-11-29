@@ -9,7 +9,9 @@ from datetime import datetime, timedelta
 from typing import Optional, List, Dict
 
 
+from app.domain.ids import conversation_for_channel
 from app.storage.connection import ConnectionProvider
+from app.storage.radio_db.events import EventLog
 
 logger = logging.getLogger(__name__)
 
@@ -17,6 +19,7 @@ logger = logging.getLogger(__name__)
 class ChannelMessageRepository:
     def __init__(self, provider: ConnectionProvider):
         self._provider = provider
+        self._events = EventLog(provider)
 
     def _connect(self):
         return self._provider.transaction()
@@ -31,8 +34,9 @@ class ChannelMessageRepository:
             cursor = conn.execute(
                 """INSERT INTO channel_messages
                    (channel_idx, sender, content, timestamp, sender_timestamp,
-                    is_own, txt_type, snr, path_len, pkt_payload, raw_json)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    is_own, txt_type, snr, path_len, pkt_payload, raw_json, channel_id)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                           (SELECT channel_id FROM channels WHERE idx = ?))""",
                 (channel_idx, sender, content, timestamp,
                  kwargs.get('sender_timestamp'),
                  1 if kwargs.get('is_own') else 0,
@@ -40,9 +44,15 @@ class ChannelMessageRepository:
                  kwargs.get('snr'),
                  kwargs.get('path_len'),
                  kwargs.get('pkt_payload'),
-                 kwargs.get('raw_json'))
+                 kwargs.get('raw_json'),
+                 channel_idx)
             )
-            return cursor.lastrowid
+            msg_id = cursor.lastrowid
+            cid = conn.execute("SELECT channel_id FROM channel_messages WHERE id = ?",
+                               (msg_id,)).fetchone()[0]
+            self._events.append(conn, 'message.added', 'channel_message', msg_id,
+                                conversation=conversation_for_channel(cid))
+            return msg_id
 
     def get_channel_message_by_id(self, msg_id: int) -> Optional[Dict]:
         with self._connect() as conn:

@@ -41,7 +41,8 @@ CREATE TABLE IF NOT EXISTS channels (
     idx         INTEGER PRIMARY KEY,        -- channel index (0-7)
     name        TEXT NOT NULL DEFAULT '',
     secret      TEXT,                       -- channel secret/key (hex)
-    updated_at  TEXT NOT NULL DEFAULT (datetime('now'))
+    updated_at  TEXT NOT NULL DEFAULT (datetime('now')),
+    channel_id  TEXT                        -- stable id (app.domain.ids), R12
 );
 
 -- Region registry (user-curated MeshCore flood scopes)
@@ -105,7 +106,8 @@ CREATE TABLE IF NOT EXISTS channel_messages (
     pkt_payload         TEXT,                               -- for echo matching
     raw_packet          TEXT,                               -- full hex packet (header+codes+path_len+payload) for raw resend; NULL for received/legacy rows
     raw_json            TEXT,                               -- original JSON line
-    created_at          TEXT NOT NULL DEFAULT (datetime('now'))
+    created_at          TEXT NOT NULL DEFAULT (datetime('now')),
+    channel_id          TEXT                                -- stable channel id at the time (R12)
 );
 
 -- Direct messages (replaces PRIV/SENT_MSG from .msgs)
@@ -176,6 +178,26 @@ CREATE TABLE IF NOT EXISTS dm_ack_codes (
     sent_at         INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_dm_ack_codes_dm ON dm_ack_codes(dm_id);
+
+-- Event log (v3, R12): every change a client must learn about, in commit
+-- order. seq is the cursor; rows older than the retention window are pruned
+-- and sync_state.pruned_through says up to where.
+CREATE TABLE IF NOT EXISTS events (
+    seq             INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts              INTEGER NOT NULL,       -- unix ms
+    type            TEXT NOT NULL,          -- 'message.added', 'contact.changed', ...
+    entity_kind     TEXT NOT NULL,
+    entity_id       TEXT NOT NULL,
+    conversation    TEXT,                   -- 'c:<channel_id>' | 'd:<public key>'
+    data            TEXT                    -- small JSON, never secrets
+);
+CREATE INDEX IF NOT EXISTS idx_events_entity ON events(entity_kind, entity_id, type);
+CREATE INDEX IF NOT EXISTS idx_events_ts ON events(ts);
+
+CREATE TABLE IF NOT EXISTS sync_state (
+    key             TEXT PRIMARY KEY,
+    value           TEXT NOT NULL
+);
 
 -- Echo tracking (replaces .echoes.jsonl)
 CREATE TABLE IF NOT EXISTS echoes (

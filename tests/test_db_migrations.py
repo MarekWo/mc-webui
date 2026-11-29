@@ -247,7 +247,8 @@ class TestUpgradedSchema:
         if 'read_status' in differs:
             assert got['read_status'][-1] == 'notify_profile'
         if 'channel_messages' in differs:
-            assert got['channel_messages'][-1] == 'raw_packet'
+            # raw_packet (2.x) then channel_id (R12) were appended
+            assert got['channel_messages'][-2:] == ['raw_packet', 'channel_id']
 
     def test_latest_release_open_is_a_schema_no_op(self, tmp_path):
         """Opening a file of the newest fixture changes nothing: it is the current schema."""
@@ -284,6 +285,8 @@ class TestDataSurvives:
         # tables the old schema did not have come in empty
         for table in set(after) - set(before):
             expected[table] = 0
+        # R12: the log id and the channel-id backfill marker
+        expected['sync_state'] = 2
         if has_seed(label, SEED_DUP):
             expected['contact_paths'] -= 1  # the duplicate route is collapsed
         assert after == expected
@@ -568,7 +571,8 @@ class TestMigrationMechanism:
         b, l = shape(base), shape(latest)
         assert b['columns'] == l['columns'], (
             'the baseline schema changed since the newest fixture: update or add a fixture')
-        assert set(b['indexes']) - {'idx_cp_unique'} == set(l['indexes']) - {'idx_cp_unique'}
+        made_by_code = {'idx_cp_unique', 'idx_cm_channel_id'}   # m0001, after its ALTERs
+        assert set(b['indexes']) - made_by_code == set(l['indexes']) - made_by_code
         assert RADIO_MIGRATIONS[-1].version == 1, (
             'a migration was added after the baseline: add a fixture for the last released shape')
 

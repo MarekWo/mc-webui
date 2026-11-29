@@ -183,6 +183,7 @@ class TestChannelMessage:
             # the library never sends pkt_payload on receive
             'pkt_payload': None, 'raw_packet': None,
             'raw_json': json.dumps(event.payload, default=str),
+            'channel_id': None,     # R12: no channels row for slot 1 in this test
         }
         assert emits(device) == [('new_message', '/chat', {
             'type': 'channel', 'channel_idx': 1, 'sender': 'Kosu',
