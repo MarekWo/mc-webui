@@ -579,8 +579,7 @@ class DeviceManager:
             self.mc.auto_update_contacts = False
 
             # Fetch initial contacts from device
-            await self.mc.ensure_contacts()
-            (await self._db(self._sync_contacts_to_db, dict(self.mc.contacts or {})))
+            await self._load_initial_contacts()
 
             # Close DM retries a previous process left behind (R11)
             try:
@@ -657,6 +656,58 @@ class DeviceManager:
     def resend_channel_message(self, msg_id: int):
         return self.messaging.resend_channel_message(msg_id)
 
+    # The startup contact fetch. meshcore's get_contacts() stops waiting at the
+    # first ERROR event or after 5 s without a contact frame. Seen on the BLE
+    # demo after a restart: it returned with nothing while the radio was still
+    # streaming the list, and a second CMD_GET_CONTACTS during that stream only
+    # gets ERR_CODE_BAD_STATE (companion MyMesh.cpp: iterator busy). So the
+    # app waits for the list that is already on its way before asking again.
+    _INITIAL_CONTACTS_WAIT = 30      # seconds to wait for a list in flight
+    _INITIAL_CONTACTS_TIMEOUT = 15   # timeout of the one fresh request after it
+
+    async def _load_initial_contacts(self):
+        """Load the device's contacts at connect time and sync them to the DB.
+
+        If they are still missing afterwards, the DB is synced when the list
+        finally arrives (_on_contacts_list) rather than on the next restart.
+        """
+        from meshcore.events import EventType
+
+        self._contacts_sync_pending = False
+        await self.mc.ensure_contacts()
+        if not self.mc.contacts:
+            logger.warning("No contacts from the first fetch; waiting for the "
+                           "device's contact list")
+            try:
+                await self.mc.wait_for_event(EventType.CONTACTS,
+                                             timeout=self._INITIAL_CONTACTS_WAIT)
+            except Exception as e:
+                logger.warning(f"Waiting for contacts failed: {e}")
+            await asyncio.sleep(0)   # let meshcore's own CONTACTS handler run
+        if not self.mc.contacts:
+            try:
+                await self.mc.commands.get_contacts(
+                    lastmod=0, timeout=self._INITIAL_CONTACTS_TIMEOUT)
+            except Exception as e:
+                logger.warning(f"Contacts fetch failed: {e}")
+            await asyncio.sleep(0)
+        if self.mc.contacts:
+            await self._db(self._sync_contacts_to_db, dict(self.mc.contacts))
+        else:
+            self._contacts_sync_pending = True
+            logger.warning("Device returned no contacts at startup; they are "
+                           "synced to the database when the list arrives")
+
+    async def _on_contacts_list(self, event):
+        """A full contact list arrived: sync the DB if startup could not."""
+        if not getattr(self, '_contacts_sync_pending', False):
+            return
+        await asyncio.sleep(0)       # meshcore merges the list in its own handler
+        if self.mc and self.mc.contacts:
+            self._contacts_sync_pending = False
+            logger.info("Contacts arrived from device after startup")
+            await self._db(self._sync_contacts_to_db, dict(self.mc.contacts))
+
     async def _db(self, fn, *args, **kwargs):
         """Run database work as a job on the writer thread and await it (R6).
 
@@ -713,6 +764,7 @@ class DeviceManager:
             (EventType.NEW_CONTACT, self._on_new_contact),
             (EventType.RX_LOG_DATA, self._on_rx_log_data),
             (EventType.DISCONNECTED, self._on_disconnected),
+            (EventType.CONTACTS, self._on_contacts_list),
         ]
 
         for event_type, handler in handlers:

@@ -322,7 +322,10 @@ def get_contacts_detailed_cached(force_refresh=False):
     logger.debug("Fetching fresh contacts from meshcli (4 USB calls)")
     success, contacts, error = _device_contacts()
 
-    if success:
+    # An empty list is not cached: right after a (re)connect the device's
+    # contacts may not be loaded yet, and caching that would show an empty
+    # contacts page for the whole TTL. Reading mc.contacts again is cheap.
+    if success and contacts:
         _contacts_detailed_cache = contacts
         _contacts_detailed_cache_timestamp = current_time
         logger.debug(f"Contacts cached ({len(contacts)} contacts)")
