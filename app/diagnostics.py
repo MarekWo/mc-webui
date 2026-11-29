@@ -43,6 +43,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from app import version as app_version  # resolved on first use, not at import
+from app.redact import scrub_log_message
+from app.storage.secretbox import LABEL_UPLOAD_TOKEN
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +53,87 @@ logger = logging.getLogger(__name__)
 # this repository is public, so a baked-in write token would let anyone upload
 # anything. The user pastes a token the maintainer hands them out-of-band.
 DEFAULT_UPLOAD_URL = 'https://share.marwoj.net/api/upload'
+
+# Where a capture may be uploaded (R14, server-side request forgery): the
+# project's own Zipline host, plus exact host[:port] entries from the
+# MC_DIAG_UPLOAD_HOSTS environment variable. The list is not a setting:
+# whoever can write settings must not be able to point the server at an
+# internal address and have it POST there with the stored token.
+BUILTIN_UPLOAD_HOSTS = frozenset({'share.marwoj.net'})
+
+
+def _host_entries(raw: str) -> dict:
+    """'host[:port],...' -> {host: port or None}."""
+    out = {}
+    for chunk in (raw or '').split(','):
+        chunk = chunk.strip().lower().rstrip('.')
+        if not chunk:
+            continue
+        host, port = chunk, None
+        if chunk.startswith('['):                       # [v6]:port
+            end = chunk.find(']')
+            host, rest = chunk[1:end], chunk[end + 1:]
+            port = int(rest[1:]) if rest.startswith(':') and rest[1:].isdigit() else None
+        elif chunk.count(':') == 1:
+            host, p = chunk.split(':')
+            port = int(p) if p.isdigit() else None
+        try:
+            host = host.encode('idna').decode('ascii')
+        except UnicodeError:
+            continue
+        out[host] = port
+    return out
+
+
+def check_upload_url(url, extra_hosts: str = '', resolve=None, dns: bool = True):
+    """None when ``url`` may receive uploads, else the reason it may not.
+
+    https only (http only for a host listed in MC_DIAG_UPLOAD_HOSTS); no user
+    info; the host must be the built-in one or listed; IP literals only when
+    listed. With ``dns``, the built-in host must resolve to public addresses
+    only (a listed host may be on the LAN: the operator chose it).
+    """
+    import ipaddress
+    import socket
+    from urllib.parse import urlsplit
+
+    try:
+        parts = urlsplit(url or '')
+        host = (parts.hostname or '').rstrip('.')
+        port = parts.port
+    except ValueError:
+        return 'Upload URL is not valid'
+    if parts.scheme not in ('http', 'https') or not host:
+        return 'Upload URL must start with https://'
+    if parts.username or parts.password:
+        return 'Upload URL must not contain a user name or password'
+    try:
+        host = host.encode('idna').decode('ascii')
+    except UnicodeError:
+        return 'Upload URL host is not valid'
+    listed = _host_entries(extra_hosts)
+    if host in listed:
+        want = listed[host]
+        if want is not None and (port or (443 if parts.scheme == 'https' else 80)) != want:
+            return f'Upload port is not allowed for {host} (MC_DIAG_UPLOAD_HOSTS)'
+        return None
+    if host not in BUILTIN_UPLOAD_HOSTS:
+        return f'Upload host {host} is not allowed (MC_DIAG_UPLOAD_HOSTS)'
+    if parts.scheme != 'https':
+        return 'Upload URL must start with https://'
+    if port not in (None, 443):
+        return f'Upload port is not allowed for {host} (MC_DIAG_UPLOAD_HOSTS)'
+    if dns:
+        resolve = resolve or socket.getaddrinfo
+        try:
+            infos = resolve(host, 443, proto=socket.IPPROTO_TCP)
+        except OSError as e:
+            return f'Upload host {host} does not resolve: {e}'
+        for info in infos:
+            addr = ipaddress.ip_address(info[4][0].split('%')[0])
+            if not addr.is_global:
+                return f'Upload host {host} resolves to a non-public address'
+    return None
 
 SETTINGS_KEY = 'diagnostics_upload'
 UPLOADS_KEY = 'diagnostics_uploads'   # {capture_id: shared_url}
@@ -132,7 +215,7 @@ class _CaptureLogHandler(logging.Handler):
                         or '/api/diagnostics/' in msg):
                     return
             manager.record('log', lvl=record.levelname, src=record.name,
-                           msg=record.getMessage())
+                           msg=scrub_log_message(record.getMessage()))
         except Exception:
             pass  # a capture must never break the thing it is observing
 
@@ -551,27 +634,42 @@ class DiagnosticsManager:
     # Upload (Zipline)
     # ------------------------------------------------------------------
 
+    def _allowed_hosts(self) -> str:
+        return getattr(self.config, 'MC_DIAG_UPLOAD_HOSTS', '') or ''
+
+    def _codec(self):
+        # Database.secrets (R14); test doubles without it store plaintext.
+        return getattr(self.db, 'secrets', None)
+
     def get_upload_settings(self, include_token=False) -> dict:
         raw = self.db.get_setting_json(SETTINGS_KEY, {}) or {}
+        token = raw.get('token') or ''
+        codec = self._codec()
+        if codec is not None:
+            token = codec.reveal(token, LABEL_UPLOAD_TOKEN) or ''
         out = {
             'url': raw.get('url') or DEFAULT_UPLOAD_URL,
-            'has_token': bool(raw.get('token')),
+            'has_token': bool(token),
         }
         if include_token:
-            out['token'] = raw.get('token') or ''
+            out['token'] = token
         return out
 
     def save_upload_settings(self, url=None, token=None) -> dict:
         raw = self.db.get_setting_json(SETTINGS_KEY, {}) or {}
         if url is not None:
             url = (url or '').strip() or DEFAULT_UPLOAD_URL
-            if not url.startswith(('http://', 'https://')):
-                return {'success': False, 'error': 'Upload URL must start with http:// or https://'}
+            problem = check_upload_url(url, self._allowed_hosts(), dns=False)
+            if problem:
+                return {'success': False, 'error': problem}
             raw['url'] = url
         if token is not None:
             # An empty string clears the token; the API never returns it, so
             # the form cannot round-trip it the way it does other fields.
             raw['token'] = (token or '').strip()
+            codec = self._codec()
+            if codec is not None:
+                raw['token'] = codec.seal_input(raw['token'], LABEL_UPLOAD_TOKEN)
         self.db.set_setting_json(SETTINGS_KEY, raw)
         return {'success': True, 'settings': self.get_upload_settings()}
 
@@ -593,6 +691,10 @@ class DiagnosticsManager:
         token = settings.get('token')
         if not token:
             return {'success': False, 'error': 'No upload token configured'}
+        problem = check_upload_url(settings['url'], self._allowed_hosts())
+        if problem:
+            logger.warning(f"Diagnostics upload refused: {problem}")
+            return {'success': False, 'error': problem}
 
         try:
             with open(path, 'rb') as fh:
@@ -604,11 +706,16 @@ class DiagnosticsManager:
                     },
                     files={'file': (path.name, fh, 'application/zip')},
                     timeout=180,
+                    # A redirect would carry the token to a host nobody checked.
+                    allow_redirects=False,
                 )
         except requests.RequestException as e:
             logger.error(f"Diagnostics upload failed: {e}")
             return {'success': False, 'error': f'Upload failed: {e}'}
 
+        if 300 <= resp.status_code < 400:
+            return {'success': False,
+                    'error': f'Upload refused: the server redirected (HTTP {resp.status_code})'}
         if resp.status_code >= 400:
             detail = (resp.text or '').strip()[:200]
             return {'success': False,

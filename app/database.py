@@ -21,6 +21,7 @@ from app.storage.radio_db.contact_paths import ContactPathRepository
 from app.storage.radio_db.contacts import ContactRepository
 from app.storage.radio_db.read_status import ReadStatusRepository
 from app.storage.radio_db.repeaters import RepeaterRepository
+from app.storage.secretbox import LABEL_UPLOAD_TOKEN, SecretCodec
 from app.storage.radio_db.observer_brokers import ObserverBrokerRepository
 from app.storage.radio_db.analyzers import AnalyzerRepository
 from app.storage.radio_db.regions import RegionRepository
@@ -59,8 +60,10 @@ class Database:
         self.contact_path_repo = ContactPathRepository(self._provider)
         self.contact_repo = ContactRepository(self._provider)
         self.read_status_repo = ReadStatusRepository(self._provider)
-        self.repeater_repo = RepeaterRepository(self._provider)
-        self.observer_broker_repo = ObserverBrokerRepository(self._provider)
+        # Stored passwords are sealed once create_app attaches the key (R14).
+        self.secrets = SecretCodec()
+        self.repeater_repo = RepeaterRepository(self._provider, self.secrets)
+        self.observer_broker_repo = ObserverBrokerRepository(self._provider, self.secrets)
         self.analyzer_repo = AnalyzerRepository(self._provider)
         self.region_repo = RegionRepository(self._provider)
         self.channel_repo = ChannelRepository(self._provider)
@@ -131,6 +134,50 @@ class Database:
         result = migrate(self.db_path, RADIO_MIGRATIONS, backup_dir=self.backup_dir)
         self.schema_version = result.to_version
         logger.info(f"Database initialized: {self.db_path}")
+        if getattr(self, 'secrets', None) is not None and self.secrets.box is not None:
+            try:
+                self.seal_stored_secrets()
+            except Exception as e:
+                logger.error(f"Encrypting stored passwords failed, carrying on: {e}")
+
+    # -- secrets at rest (R14) -----------------------------------------------
+
+    def attach_secret_box(self, box) -> dict:
+        """Seal stored passwords with ``box`` from now on, and seal the
+        plaintext ones already in the file."""
+        self.secrets.box = box
+        return self.seal_stored_secrets()
+
+    def seal_stored_secrets(self) -> dict:
+        """One job: seal 2.x plaintext repeater/MQTT passwords and the upload
+        token. Idempotent; no events (nothing observable changes)."""
+        def job():
+            with self._provider.transaction() as conn:
+                conn.execute('PRAGMA secure_delete = ON')
+                s1, u1 = self.repeater_repo.seal_plaintext(conn)
+                s2, u2 = self.observer_broker_repo.seal_plaintext(conn)
+                s3, u3 = self.settings_repo.seal_json_field(
+                    conn, 'diagnostics_upload', 'token', self.secrets, LABEL_UPLOAD_TOKEN)
+            sealed, unreadable = s1 + s2 + s3, u1 + u2 + u3
+            if sealed:
+                # Rewrite the file so no freed page or WAL frame still holds a
+                # 2.x plaintext (backups copy pages as they are). One-time:
+                # later passes seal nothing.
+                try:
+                    conn = self._writer.connection()
+                    conn.execute('PRAGMA wal_checkpoint(TRUNCATE)')
+                    conn.execute('VACUUM')
+                    conn.execute('PRAGMA wal_checkpoint(TRUNCATE)')
+                except Exception as e:
+                    logger.warning(f"Could not compact the database after encrypting: {e}")
+            return {'sealed': sealed, 'unreadable': unreadable}
+        result = self._writer.call(job)
+        if result['sealed']:
+            logger.info("Encrypted %d stored password(s) at rest", result['sealed'])
+        if result['unreadable']:
+            logger.warning("%d saved password(s) cannot be read: server/instance.key differs "
+                           "from the one that wrote them. Re-enter them.", result['unreadable'])
+        return result
 
     def _connect(self):
         """Yield a connection with auto-commit/rollback (one transaction)."""

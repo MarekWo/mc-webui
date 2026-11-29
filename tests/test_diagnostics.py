@@ -241,12 +241,14 @@ class TestUploadSettings:
         assert manager.get_upload_settings() == {'url': DEFAULT_UPLOAD_URL, 'has_token': True}
         assert manager.get_upload_settings(include_token=True)['token'] == 'secret-token'
 
-    def test_url_must_be_http(self, manager):
-        result = manager.save_upload_settings(url='ftp://example.com')
-        assert result['success'] is False
+    def test_url_must_be_https(self, manager):
+        assert manager.save_upload_settings(url='ftp://example.com')['success'] is False
+        assert manager.save_upload_settings(url='http://share.marwoj.net/x')['success'] is False
 
     def test_blank_url_restores_the_default(self, manager):
+        manager.config.MC_DIAG_UPLOAD_HOSTS = 'example.com'
         manager.save_upload_settings(url='https://example.com/api/upload')
+        assert manager.get_upload_settings()['url'] == 'https://example.com/api/upload'
         manager.save_upload_settings(url='')
         assert manager.get_upload_settings()['url'] == DEFAULT_UPLOAD_URL
 

@@ -170,6 +170,20 @@ class SecretLogFilter(logging.Filter):
         return message
 
 
+# The one-time setup code (R13) is printed in the log on purpose, for the
+# operator; it must not travel in a diagnostics bundle.
+_SETUP_CODE_RE = re.compile(r'(SETUP CODE:\s*)\S+')
+
+
+def scrub_log_message(message: str) -> str:
+    """A log line fit to leave the machine (diagnostics captures): library
+    secrets masked whatever logger they came from, setup codes masked."""
+    if not isinstance(message, str):
+        return message
+    message = SecretLogFilter.clean(message)
+    return _SETUP_CODE_RE.sub(lambda m: m.group(1) + MASK, message)
+
+
 def install_library_log_filter() -> None:
     """Attach SecretLogFilter to the meshcore logger (idempotent)."""
     lib_logger = logging.getLogger('meshcore')

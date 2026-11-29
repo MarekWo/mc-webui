@@ -127,6 +127,8 @@ PUBLIC_METHODS = {
     'dm_retry_open_codes',
     # R12: event log
     'attach_event_sink', 'read_events', 'event_cursor',
+    # R14: secrets at rest
+    'attach_secret_box', 'seal_stored_secrets',
 }
 
 

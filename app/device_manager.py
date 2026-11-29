@@ -900,7 +900,8 @@ class DeviceManager:
                 # The companion hands these over only when it refused to run
                 # them, so this is someone trying to drive our node remotely.
                 logger.warning(f"DM #{dm_id}: remote CLI command from "
-                               f"{sender_name or sender_key[:12]} (not executed): {content!r}")
+                               f"{sender_name or sender_key[:12]} (not executed): "
+                               f"{redact_command(content)!r}")
             else:
                 logger.info(f"DM #{dm_id} from {sender_name or sender_key[:12]}")
 

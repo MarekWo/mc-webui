@@ -44,6 +44,7 @@ services:
       - MC_OWNER_PASSWORD=${MC_OWNER_PASSWORD:-}
       - MC_PUBLIC_URL=${MC_PUBLIC_URL:-}
       - MC_TLS_FINGERPRINT=${MC_TLS_FINGERPRINT:-}
+      - MC_DIAG_UPLOAD_HOSTS=${MC_DIAG_UPLOAD_HOSTS:-}
       - TZ=${TZ:-UTC}
     env_file:
       - path: .env

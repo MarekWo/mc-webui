@@ -441,6 +441,14 @@ def create_app(testing=False, database=None, manager=None, server_database=None,
     keys = InstanceKeys(load_instance_secret(Path(server_db.path).parent / 'instance.key'))
     app.config['SECRET_KEY'] = keys.flask_secret_key
     app.instance_keys = keys
+    # R14: stored repeater/MQTT passwords and the upload token are sealed with
+    # the instance key; plaintext rows from 2.x are sealed here.
+    if hasattr(db, 'attach_secret_box'):
+        from app.storage.secretbox import SecretBox
+        try:
+            db.attach_secret_box(SecretBox(keys.at_rest_key))
+        except Exception as e:
+            logger.error(f"Encrypting stored passwords failed, carrying on: {e}")
     setup_code_path = (Path(server_db.path).parent if testing
                        else Path(config.MC_CONFIG_DIR)) / 'setup-code.txt'
     auth_service = AuthService(server_db.auth, keys, setup_code_path,
@@ -649,7 +657,13 @@ def _socket_auth(namespace: str, auth) -> None:
         return
     ok, reason = guard.socket_connect(namespace, auth, flask_request.sid)
     if not ok:
-        logger.info("Refused %s socket connection: %s", namespace, reason)
+        if reason == 'bad_origin':
+            logger.warning("Refused %s socket connection from Origin %s (Host %s): set "
+                           "MC_PUBLIC_URL to the address browsers use if this is your own page",
+                           namespace, (flask_request.headers.get('Origin') or '')[:100],
+                           flask_request.host)
+        else:
+            logger.info("Refused %s socket connection: %s", namespace, reason)
         raise ConnectionRefusedError(reason)
 
 

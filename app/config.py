@@ -87,6 +87,10 @@ class Config:
         # SHA-256 fingerprint of a self-signed TLS certificate in front of the
         # server, put in the pairing QR so the app can pin it. Optional.
         self.MC_TLS_FINGERPRINT = env.get('MC_TLS_FINGERPRINT', '')
+        # Extra hosts a diagnostics capture may be uploaded to, as exact
+        # "host" or "host:port" entries, comma-separated (R14). The built-in
+        # share.marwoj.net is always allowed.
+        self.MC_DIAG_UPLOAD_HOSTS = env.get('MC_DIAG_UPLOAD_HOSTS', '')
 
         # Flask server configuration
         self.FLASK_HOST = env.get('FLASK_HOST', '0.0.0.0')

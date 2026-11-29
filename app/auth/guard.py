@@ -57,6 +57,14 @@ def safe_next(target) -> str:
     return target
 
 
+def _norm_netloc(netloc: str) -> str:
+    netloc = (netloc or '').strip().lower()
+    for default in (':443', ':80'):
+        if netloc.endswith(default):
+            return netloc[:-len(default)]
+    return netloc
+
+
 def request_is_https() -> bool:
     """HTTPS as the browser sees it. The forwarded header only ever adds the
     Secure flag, so trusting it without MC_TRUST_PROXY cannot weaken anything."""
@@ -189,8 +197,31 @@ class AuthGuard:
 
     # ------------------------------------------------------------ Socket.IO
 
+    @staticmethod
+    def origin_allowed() -> bool:
+        """A browser's Socket.IO connect must come from a page of this server
+        (audit 10.7 item 6). Compared by host, not scheme: behind a TLS proxy
+        that sends no X-Forwarded-Proto the page is https and we see http.
+        Native clients send no Origin."""
+        origin = request.headers.get('Origin')
+        if not origin:
+            return True
+        try:
+            origin_host = _norm_netloc(urlsplit(origin).netloc)
+        except ValueError:
+            return False
+        # request.host only: ProxyFix rewrites it from X-Forwarded-Host when
+        # MC_TRUST_PROXY is on; the raw header is the client's to forge.
+        hosts = {_norm_netloc(request.host)}
+        from app.config import config
+        if config.MC_PUBLIC_URL:
+            hosts.add(_norm_netloc(urlsplit(config.MC_PUBLIC_URL).netloc))
+        return origin_host in hosts
+
     def socket_connect(self, namespace: str, auth, sid: str) -> Tuple[bool, str]:
         """Called from a connect handler. (accepted, reason)."""
+        if not self.origin_allowed():
+            return False, 'bad_origin'
         if not self.enabled:
             return True, ''
         auth = auth if isinstance(auth, dict) else {}

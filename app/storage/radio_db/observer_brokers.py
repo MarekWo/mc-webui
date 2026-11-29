@@ -9,13 +9,22 @@ from typing import Optional, List, Dict, Any
 
 
 from app.storage.connection import ConnectionProvider
+from app.storage.secretbox import LABEL_BROKER_PASSWORD, SecretCodec
 
 logger = logging.getLogger(__name__)
 
 
 class ObserverBrokerRepository:
-    def __init__(self, provider: ConnectionProvider):
+    def __init__(self, provider: ConnectionProvider, secrets: Optional[SecretCodec] = None):
         self._provider = provider
+        # Stored passwords are sealed at rest (R14); readers get plaintext.
+        self._secrets = secrets or SecretCodec()
+
+    def _reveal(self, row):
+        row = dict(row)
+        if 'password' in row:
+            row['password'] = self._secrets.reveal(row['password'], LABEL_BROKER_PASSWORD)
+        return row
 
     def _connect(self):
         return self._provider.transaction()
@@ -33,7 +42,7 @@ class ObserverBrokerRepository:
                 """INSERT INTO observer_brokers
                        (name, host, port, username, password, use_tls, tls_verify)
                    VALUES (?, ?, ?, ?, ?, ?, ?)""",
-                (name, host, port, username, password,
+                (name, host, port, username, self._secrets.seal_input(password, LABEL_BROKER_PASSWORD),
                  1 if use_tls else 0, 1 if tls_verify else 0)
             )
             return cursor.lastrowid
@@ -43,14 +52,14 @@ class ObserverBrokerRepository:
             rows = conn.execute(
                 "SELECT * FROM observer_brokers ORDER BY name COLLATE NOCASE"
             ).fetchall()
-            return [dict(r) for r in rows]
+            return [self._reveal(r) for r in rows]
 
     def get_observer_broker(self, broker_id: int) -> Optional[Dict]:
         with self._connect() as conn:
             row = conn.execute(
                 "SELECT * FROM observer_brokers WHERE id = ?", (broker_id,)
             ).fetchone()
-            return dict(row) if row else None
+            return self._reveal(row) if row else None
 
     def update_observer_broker(self, broker_id: int, name: Optional[str] = None,
                                host: Optional[str] = None, port: Optional[int] = None,
@@ -61,6 +70,8 @@ class ObserverBrokerRepository:
         """Update fields on an observer broker. Pass None to leave a field unchanged."""
         sets = []
         params: List[Any] = []
+        if password is not None:
+            password = self._secrets.seal_input(password, LABEL_BROKER_PASSWORD)
         for column, value in (("name", name), ("host", host), ("port", port),
                               ("username", username), ("password", password)):
             if value is not None:
@@ -86,3 +97,19 @@ class ObserverBrokerRepository:
         with self._connect() as conn:
             cursor = conn.execute("DELETE FROM observer_brokers WHERE id = ?", (broker_id,))
             return cursor.rowcount > 0
+
+    def seal_plaintext(self, conn) -> tuple:
+        """Seal 2.x plaintext passwords in place. (sealed, unreadable)."""
+        sealed = unreadable = 0
+        for row in conn.execute("SELECT id, password FROM observer_brokers "
+                                "WHERE password IS NOT NULL AND password <> ''").fetchall():
+            value = row['password']
+            if not self._secrets.readable(value, LABEL_BROKER_PASSWORD):
+                unreadable += 1
+                continue
+            new = self._secrets.seal(value, LABEL_BROKER_PASSWORD)
+            if new != value:
+                conn.execute("UPDATE observer_brokers SET password = ? WHERE id = ?",
+                             (new, row['id']))
+                sealed += 1
+        return sealed, unreadable

@@ -9,13 +9,22 @@ from typing import Optional, List, Dict
 
 
 from app.storage.connection import ConnectionProvider
+from app.storage.secretbox import LABEL_REPEATER_PASSWORD, SecretCodec
 
 logger = logging.getLogger(__name__)
 
 
 class RepeaterRepository:
-    def __init__(self, provider: ConnectionProvider):
+    def __init__(self, provider: ConnectionProvider, secrets: Optional[SecretCodec] = None):
         self._provider = provider
+        # Stored passwords are sealed at rest (R14); readers get plaintext.
+        self._secrets = secrets or SecretCodec()
+
+    def _reveal(self, row):
+        row = dict(row)
+        if 'password' in row:
+            row['password'] = self._secrets.reveal(row['password'], LABEL_REPEATER_PASSWORD)
+        return row
 
     def _connect(self):
         return self._provider.transaction()
@@ -29,14 +38,14 @@ class RepeaterRepository:
             rows = conn.execute(
                 "SELECT * FROM repeaters ORDER BY added_at"
             ).fetchall()
-            return [dict(r) for r in rows]
+            return [self._reveal(r) for r in rows]
 
     def get_repeater(self, public_key: str) -> Optional[Dict]:
         with self._connect() as conn:
             row = conn.execute(
                 "SELECT * FROM repeaters WHERE public_key = ?", (public_key,)
             ).fetchone()
-            return dict(row) if row else None
+            return self._reveal(row) if row else None
 
     def add_repeater(self, public_key: str) -> bool:
         """Add a repeater entry. Returns False if it already exists."""
@@ -51,7 +60,7 @@ class RepeaterRepository:
         with self._connect() as conn:
             cursor = conn.execute(
                 "UPDATE repeaters SET password = ? WHERE public_key = ?",
-                (password, public_key)
+                (self._secrets.seal_input(password, LABEL_REPEATER_PASSWORD), public_key)
             )
             return cursor.rowcount > 0
 
@@ -68,3 +77,19 @@ class RepeaterRepository:
         with self._connect() as conn:
             cursor = conn.execute("DELETE FROM repeaters WHERE public_key = ?", (public_key,))
             return cursor.rowcount > 0
+
+    def seal_plaintext(self, conn) -> tuple:
+        """Seal 2.x plaintext passwords in place. (sealed, unreadable)."""
+        sealed = unreadable = 0
+        for row in conn.execute("SELECT public_key, password FROM repeaters "
+                                "WHERE password IS NOT NULL AND password <> ''").fetchall():
+            value = row['password']
+            if not self._secrets.readable(value, LABEL_REPEATER_PASSWORD):
+                unreadable += 1
+                continue
+            new = self._secrets.seal(value, LABEL_REPEATER_PASSWORD)
+            if new != value:
+                conn.execute("UPDATE repeaters SET password = ? WHERE public_key = ?",
+                             (new, row['public_key']))
+                sealed += 1
+        return sealed, unreadable

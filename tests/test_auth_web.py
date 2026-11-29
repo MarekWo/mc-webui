@@ -556,3 +556,30 @@ def test_parallel_failures_are_all_counted(auth_app):
     [t.join() for t in threads]
     assert errors.count('invalid_password') <= 6
     assert 'too_many_attempts' in errors
+
+
+def test_socket_from_another_origin_is_refused(make_app):
+    app = make_app(auth='off')
+    from app.main import socketio
+    with app.test_client() as c:
+        bad = socketio.test_client(app, namespace='/chat', flask_test_client=c,
+                                   headers={'Origin': 'https://evil.example'})
+        assert not bad.is_connected('/chat')
+        good = socketio.test_client(app, namespace='/chat', flask_test_client=c,
+                                    headers={'Origin': 'https://localhost'})
+        assert good.is_connected('/chat')
+        good.disconnect(namespace='/chat')
+
+
+def test_forwarded_host_does_not_widen_the_socket_origin(make_app):
+    app = make_app(auth='off')
+    from app.main import socketio
+    with app.test_client() as c:
+        sc = socketio.test_client(app, namespace='/chat', flask_test_client=c,
+                                  headers={'Origin': 'https://evil.example',
+                                           'X-Forwarded-Host': 'evil.example'})
+        assert not sc.is_connected('/chat')
+        ok = socketio.test_client(app, namespace='/chat', flask_test_client=c,
+                                  headers={'Origin': 'https://localhost:443'})
+        assert ok.is_connected('/chat')
+        ok.disconnect(namespace='/chat')

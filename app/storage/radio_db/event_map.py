@@ -207,6 +207,7 @@ IN_REPOSITORY = {
 # Writes that are not part of the sync feed
 EXEMPT = {
     'insert_advertisement': 'diagnostic history; the contact effect is contact.changed',
+    'seal_stored_secrets': 're-encodes stored passwords at rest (R14); no domain change',
     'insert_path': 'diagnostic history (paths table)',
     'update_message_raw_packet': 'internal resend data',
     'dm_retry_add_code': 'internal retry state',

@@ -59,3 +59,27 @@ class SettingsRepository:
         """Set a setting, JSON-encoding the value."""
         import json
         self.set_setting(key, json.dumps(value, ensure_ascii=False))
+
+    def seal_json_field(self, conn, key: str, field: str, codec, label: str) -> tuple:
+        """Seal one string field of a JSON setting in place (R14).
+        (sealed, unreadable)."""
+        import json
+        row = conn.execute("SELECT value FROM app_settings WHERE key = ?", (key,)).fetchone()
+        if row is None:
+            return 0, 0
+        try:
+            data = json.loads(row['value'])
+        except (json.JSONDecodeError, TypeError):
+            return 0, 0
+        value = data.get(field) if isinstance(data, dict) else None
+        if not isinstance(value, str) or not value:
+            return 0, 0
+        if not codec.readable(value, label):
+            return 0, 1
+        sealed = codec.seal(value, label)
+        if sealed == value:
+            return 0, 0
+        data[field] = sealed
+        conn.execute("UPDATE app_settings SET value = ? WHERE key = ?",
+                     (json.dumps(data, ensure_ascii=False), key))
+        return 1, 0
