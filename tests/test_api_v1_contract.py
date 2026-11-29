@@ -294,6 +294,27 @@ def _viewers_send(ctx):
     ctx.app.auth.set_viewer_can_send(True)
 
 
+def _operation(cancellable=False, finished=False):
+    """An operation in the registry: still running (until 3 s pass) or done."""
+    import threading
+
+    def setup(ctx):
+        gate = threading.Event()
+        ops = ctx.app.device_manager.operations
+        op = ops.submit('path.trace', '01', lambda o: {'hops': 1} if finished else gate.wait(3),
+                        cancellable=cancellable)
+        if finished:
+            ops.wait(op.id, 5)
+        ctx.vars['op'] = op.id
+    return setup
+
+
+def _radio_answers(ctx):
+    dm = ctx.device.dm
+    dm.probes.trace = lambda path, op: {'path': path}
+    dm.telemetry.self_telemetry = lambda: {'lpp': []}
+
+
 CASES = [
     # -- server -----------------------------------------------------------------
     Case('GET', f'{V1}/server', 200, 'anon',
@@ -442,6 +463,40 @@ CASES = [
          setup=_conversations, url=f'{V1}/conversations/{{conv}}/read', json={'ts': True}),
     Case('POST', f'{V1}/conversations/{{conversation_id}}/read', 404, 'owner',
          url=f'{V1}/conversations/d:{"0" * 64}/read', json={'ts': 1}),
+    # -- operations -------------------------------------------------------------
+    Case('GET', f'{V1}/capabilities', 200, 'owner',
+         check=lambda ctx, b: {'kind': 'device.cli', 'cancellable': False, 'sensitive': True,
+                               'owner_only': True, 'quick': True} in b['capabilities']),
+    Case('GET', f'{V1}/operations', 200, 'owner', setup=_operation(),
+         url=f'{V1}/operations?state=running',
+         check=lambda ctx, b: [o['id'] for o in b['operations']] == [ctx.vars['op']]),
+    Case('GET', f'{V1}/operations', 400, 'owner', url=f'{V1}/operations?state=bogus'),
+    Case('GET', f'{V1}/operations/{{op_id}}', 200, 'owner', setup=_operation(finished=True),
+         url=f'{V1}/operations/{{op}}',
+         check=lambda ctx, b: b['operation']['state'] == 'succeeded'
+         and b['operation']['result'] == {'hops': 1}),
+    Case('GET', f'{V1}/operations/{{op_id}}', 404, 'owner', url=f'{V1}/operations/1-nope'),
+    Case('POST', f'{V1}/operations', 202, 'owner', radio=True, setup=_radio_answers,
+         json={'kind': 'path.trace', 'params': {'path': '5e,d1'}},
+         check=lambda ctx, b: b['operation']['kind'] == 'path.trace'
+         and ctx.app.device_manager.operations.operation(b['operation']['id']).started_by
+         .startswith('session:')),
+    Case('POST', f'{V1}/operations', 200, 'owner_token', radio=True, setup=_radio_answers,
+         json={'kind': 'device.telemetry'}, name='quick',
+         check=lambda ctx, b: b['operation']['state'] == 'succeeded'
+         and b['operation']['result'] == {'lpp': []}
+         and ctx.app.device_manager.operations.operation(b['operation']['id']).started_by
+         .startswith('device:')),
+    Case('POST', f'{V1}/operations', 400, 'owner', json={'kind': 'nope'}),
+    Case('POST', f'{V1}/operations', 400, 'owner', radio=True, name='bad params',
+         json={'kind': 'path.trace', 'params': {'path': 'zz'}}),
+    Case('POST', f'{V1}/operations', 503, 'owner', json={'kind': 'device.telemetry'}),
+    Case('POST', f'{V1}/operations/{{op_id}}/cancel', 200, 'owner',
+         setup=_operation(cancellable=True), url=f'{V1}/operations/{{op}}/cancel'),
+    Case('POST', f'{V1}/operations/{{op_id}}/cancel', 404, 'owner',
+         url=f'{V1}/operations/1-nope/cancel'),
+    Case('POST', f'{V1}/operations/{{op_id}}/cancel', 409, 'owner', setup=_operation(),
+         url=f'{V1}/operations/{{op}}/cancel'),
 ]
 
 # (operationId, status): why no case drives it
@@ -449,6 +504,7 @@ NOT_COVERED = {
     ('pairWithCode', '429'): 'rate limit, tests/test_auth_web.py',
     ('issueToken', '429'): 'rate limit, tests/test_auth_web.py',
     ('changePassword', '429'): 'rate limit, tests/test_auth.py',
+    ('startOperation', '429'): 'operation caps, tests/test_operations.py',
 }
 
 

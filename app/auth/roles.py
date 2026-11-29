@@ -137,6 +137,10 @@ OWNER_READ = frozenset({
     'GET /api/v1/auth/devices',
     'GET /api/v1/auth/pairing-codes/current',
     'GET /api/v1/auth/settings',
+    # R16: operations transmit or change the radio; results may hold CLI replies
+    'GET /api/v1/operations',
+    'GET /api/v1/operations/<op_id>',
+    'GET /api/v1/capabilities',
 }) | OWNER_PAGES
 
 # Writes a viewer may make when the server allows viewers to send.

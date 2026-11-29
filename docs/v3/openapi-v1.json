@@ -51,6 +51,49 @@
         ],
         "type": "object"
       },
+      "Capability": {
+        "properties": {
+          "cancellable": {
+            "type": "boolean"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "owner_only": {
+            "type": "boolean"
+          },
+          "quick": {
+            "description": "POST waits up to 5 s for it",
+            "type": "boolean"
+          },
+          "sensitive": {
+            "description": "Result is never pushed; read it with GET",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "cancellable",
+          "kind",
+          "owner_only",
+          "quick",
+          "sensitive"
+        ],
+        "type": "object"
+      },
+      "CapabilityList": {
+        "properties": {
+          "capabilities": {
+            "items": {
+              "$ref": "#/components/schemas/Capability"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "capabilities"
+        ],
+        "type": "object"
+      },
       "Channel": {
         "properties": {
           "conversation": {
@@ -643,6 +686,176 @@
           "openapi",
           "info",
           "paths"
+        ],
+        "type": "object"
+      },
+      "Operation": {
+        "properties": {
+          "cancellable": {
+            "type": "boolean"
+          },
+          "created_at": {
+            "description": "Unix seconds",
+            "type": "number"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "error_type": {
+            "description": "Exception class name, e.g. RadioTimeout",
+            "nullable": true,
+            "type": "string"
+          },
+          "finished_at": {
+            "nullable": true,
+            "type": "number"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "running",
+              "succeeded",
+              "failed",
+              "cancelled"
+            ],
+            "type": "string"
+          },
+          "target": {
+            "description": "What it acts on (a contact, a path...)",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "cancellable",
+          "created_at",
+          "error",
+          "error_type",
+          "finished_at",
+          "id",
+          "kind",
+          "state",
+          "target"
+        ],
+        "type": "object"
+      },
+      "OperationEnvelope": {
+        "properties": {
+          "operation": {
+            "$ref": "#/components/schemas/Operation"
+          }
+        },
+        "required": [
+          "operation"
+        ],
+        "type": "object"
+      },
+      "OperationList": {
+        "properties": {
+          "operations": {
+            "description": "Newest first",
+            "items": {
+              "$ref": "#/components/schemas/Operation"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "operations"
+        ],
+        "type": "object"
+      },
+      "OperationRequest": {
+        "properties": {
+          "kind": {
+            "description": "One of GET /capabilities",
+            "type": "string"
+          },
+          "params": {
+            "additionalProperties": true,
+            "type": "object"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "type": "object"
+      },
+      "OperationResultEnvelope": {
+        "properties": {
+          "operation": {
+            "$ref": "#/components/schemas/OperationWithResult"
+          }
+        },
+        "required": [
+          "operation"
+        ],
+        "type": "object"
+      },
+      "OperationWithResult": {
+        "properties": {
+          "cancellable": {
+            "type": "boolean"
+          },
+          "created_at": {
+            "description": "Unix seconds",
+            "type": "number"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "error_type": {
+            "description": "Exception class name, e.g. RadioTimeout",
+            "nullable": true,
+            "type": "string"
+          },
+          "finished_at": {
+            "nullable": true,
+            "type": "number"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "result": {
+            "description": "Kind-specific; null unless succeeded",
+            "nullable": true
+          },
+          "state": {
+            "enum": [
+              "running",
+              "succeeded",
+              "failed",
+              "cancelled"
+            ],
+            "type": "string"
+          },
+          "target": {
+            "description": "What it acts on (a contact, a path...)",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "cancellable",
+          "created_at",
+          "error",
+          "error_type",
+          "finished_at",
+          "id",
+          "kind",
+          "result",
+          "state",
+          "target"
         ],
         "type": "object"
       },
@@ -1714,6 +1927,37 @@
         "x-mc-role": "public"
       }
     },
+    "/api/v1/capabilities": {
+      "get": {
+        "operationId": "listCapabilities",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CapabilityList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Operation kinds this server runs",
+        "tags": [
+          "operations"
+        ],
+        "x-mc-role": "owner"
+      }
+    },
     "/api/v1/channels": {
       "get": {
         "operationId": "listChannels",
@@ -2261,6 +2505,218 @@
         "x-mc-role": "public"
       }
     },
+    "/api/v1/operations": {
+      "get": {
+        "operationId": "listOperations",
+        "parameters": [
+          {
+            "description": "Only this kind",
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only this state",
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "enum": [
+                "running",
+                "succeeded",
+                "failed",
+                "cancelled"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OperationList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Operations of the last hour",
+        "tags": [
+          "operations"
+        ],
+        "x-mc-role": "owner"
+      },
+      "post": {
+        "description": "Validates first (400 starts nothing). 202 with the running operation; a quick kind finished within 5 s is answered 200 with its outcome, succeeded or failed. Follow operation.* events or poll GET.",
+        "operationId": "startOperation",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OperationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OperationResultEnvelope"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OperationEnvelope"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Start an operation",
+        "tags": [
+          "operations"
+        ],
+        "x-mc-role": "owner"
+      }
+    },
+    "/api/v1/operations/{op_id}": {
+      "get": {
+        "description": "404 also after a restart: operations live in memory, an hour after they finish.",
+        "operationId": "getOperation",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "op_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OperationResultEnvelope"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "An operation and its result",
+        "tags": [
+          "operations"
+        ],
+        "x-mc-role": "owner"
+      }
+    },
+    "/api/v1/operations/{op_id}/cancel": {
+      "post": {
+        "description": "A finished operation answers its state as is; 409 when the kind cannot be cancelled.",
+        "operationId": "cancelOperation",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "op_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OperationEnvelope"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Ask an operation to stop",
+        "tags": [
+          "operations"
+        ],
+        "x-mc-role": "owner"
+      }
+    },
     "/api/v1/server": {
       "get": {
         "description": "The first call of a client: features and auth setup, no credentials needed.",
@@ -2366,6 +2822,9 @@
     },
     {
       "name": "device"
+    },
+    {
+      "name": "operations"
     },
     {
       "name": "server"

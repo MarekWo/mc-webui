@@ -65,6 +65,21 @@ AUTH_OFF = Principal(role='owner', kind='auth_off')
 ANONYMOUS_VIEWER = Principal(role='viewer', kind='anonymous')
 
 
+def principal_key(p: Optional[Principal]) -> str:
+    """Who started something, as a short stable string (R16): ``device:<id>``
+    for a token, ``session:<16 hex of the session hash>`` for a browser,
+    ``auth_off`` or ``anonymous``. Never a credential."""
+    if p is None:
+        return 'anonymous'
+    if p.kind == 'token' and p.device_id is not None:
+        return f'device:{p.device_id}'
+    if p.kind == 'session' and p.session_hash:
+        return f'session:{p.session_hash[:16]}'
+    if p.kind == 'auth_off':
+        return 'auth_off'
+    return 'anonymous'
+
+
 def clean_name(name, default='Device') -> str:
     if not isinstance(name, str):
         return default

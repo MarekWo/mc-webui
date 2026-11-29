@@ -57,6 +57,17 @@ def array(items: dict) -> dict:
     return {'type': 'array', 'items': items}
 
 
+OPERATION_FIELDS = {
+    'id': S, 'kind': S,
+    'target': {**NS, 'description': 'What it acts on (a contact, a path...)'},
+    'state': {'type': 'string', 'enum': ['running', 'succeeded', 'failed', 'cancelled']},
+    'created_at': {'type': 'number', 'description': 'Unix seconds'},
+    'finished_at': NN,
+    'error': NS,
+    'error_type': {**NS, 'description': 'Exception class name, e.g. RadioTimeout'},
+    'cancellable': B,
+}
+
 SCHEMAS = {
     'Error': obj({'error': obj({
         'code': {'type': 'string', 'description': 'Stable machine-readable code, snake_case'},
@@ -226,6 +237,24 @@ SCHEMAS = {
         'message_id': {'type': 'string', 'description': 'Read up to this message of the '
                        'conversation'},
     }, required=[], description='One of ts or message_id. A marker never moves back'),
+    # -- operations (R16) ----------------------------------------------------------
+    'Operation': obj(OPERATION_FIELDS),
+    'OperationWithResult': obj({**OPERATION_FIELDS, 'result': {
+        'nullable': True, 'description': 'Kind-specific; null unless succeeded'}}),
+    'OperationEnvelope': obj({'operation': ref('Operation')}),
+    'OperationResultEnvelope': obj({'operation': ref('OperationWithResult')}),
+    'OperationList': obj({'operations': {**array(ref('Operation')), 'description': 'Newest first'}}),
+    'OperationRequest': obj({
+        'kind': {'type': 'string', 'description': 'One of GET /capabilities'},
+        'params': {'type': 'object', 'additionalProperties': True},
+    }, required=['kind']),
+    'Capability': obj({
+        'kind': S, 'cancellable': B,
+        'sensitive': {'type': 'boolean', 'description': 'Result is never pushed; read it with GET'},
+        'owner_only': B,
+        'quick': {'type': 'boolean', 'description': 'POST waits up to 5 s for it'},
+    }),
+    'CapabilityList': obj({'capabilities': array(ref('Capability'))}),
 }
 
 ERROR_RESPONSE = {'$ref': '#/components/responses/Error'}
@@ -375,6 +404,30 @@ op('POST', f'{V1}/conversations/{{conversation_id}}/messages', 'sendMessage',
 op('POST', f'{V1}/conversations/{{conversation_id}}/read', 'markConversationRead',
    'Move the read marker', tag='conversations', role='viewer_send',
    ok=(200, 'ConversationEnvelope'), errors=(400, 404), params=CONV_ID, body='ReadRequest')
+
+# -- operations (R16) ----------------------------------------------------------------------
+OP_ID = {'op_id': {'type': 'string'}}
+op('GET', f'{V1}/capabilities', 'listCapabilities', 'Operation kinds this server runs',
+   tag='operations', role='owner', ok=(200, 'CapabilityList'))
+op('GET', f'{V1}/operations', 'listOperations', 'Operations of the last hour',
+   tag='operations', role='owner', ok=(200, 'OperationList'), errors=(400,),
+   query={'kind': ({'type': 'string'}, 'Only this kind'),
+          'state': ({'type': 'string', 'enum': ['running', 'succeeded', 'failed', 'cancelled']},
+                    'Only this state')})
+op('GET', f'{V1}/operations/{{op_id}}', 'getOperation', 'An operation and its result',
+   tag='operations', role='owner', ok=(200, 'OperationResultEnvelope'), errors=(404,),
+   params=OP_ID, description='404 also after a restart: operations live in memory, an '
+   'hour after they finish.')
+op('POST', f'{V1}/operations', 'startOperation', 'Start an operation', tag='operations',
+   role='owner', ok=[(200, 'OperationResultEnvelope'), (202, 'OperationEnvelope')],
+   errors=(400, 429, 503), body='OperationRequest',
+   description='Validates first (400 starts nothing). 202 with the running operation; '
+               'a quick kind finished within 5 s is answered 200 with its outcome, '
+               'succeeded or failed. Follow operation.* events or poll GET.')
+op('POST', f'{V1}/operations/{{op_id}}/cancel', 'cancelOperation', 'Ask an operation to stop',
+   tag='operations', role='owner', ok=(200, 'OperationEnvelope'), errors=(404, 409),
+   params=OP_ID, description='A finished operation answers its state as is; 409 when the '
+   'kind cannot be cancelled.')
 
 
 def build() -> dict:
