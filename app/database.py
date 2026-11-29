@@ -22,6 +22,7 @@ from app.storage.radio_db.contacts import ContactRepository
 from app.storage.radio_db.read_model import ReadModelRepository
 from app.storage.radio_db.read_status import ReadStatusRepository
 from app.storage.radio_db.repeaters import RepeaterRepository
+from app.storage.radio_db.rooms import RoomRepository
 from app.storage.secretbox import LABEL_UPLOAD_TOKEN, SecretCodec
 from app.storage.radio_db.observer_brokers import ObserverBrokerRepository
 from app.storage.radio_db.analyzers import AnalyzerRepository
@@ -65,6 +66,7 @@ class Database:
         # Stored passwords are sealed once create_app attaches the key (R14).
         self.secrets = SecretCodec()
         self.repeater_repo = RepeaterRepository(self._provider, self.secrets)
+        self.room_repo = RoomRepository(self._provider, self.secrets)     # R18
         self.observer_broker_repo = ObserverBrokerRepository(self._provider, self.secrets)
         self.analyzer_repo = AnalyzerRepository(self._provider)
         self.region_repo = RegionRepository(self._provider)
@@ -151,7 +153,8 @@ class Database:
         return self.seal_stored_secrets()
 
     def seal_stored_secrets(self) -> dict:
-        """One job: seal 2.x plaintext repeater/MQTT passwords and the upload
+        """One job: seal 2.x plaintext repeater/MQTT passwords (and room passwords
+        saved before the key was attached) and the upload
         token. Idempotent; no events (nothing observable changes)."""
         def job():
             with self._provider.transaction() as conn:
@@ -160,7 +163,8 @@ class Database:
                 s2, u2 = self.observer_broker_repo.seal_plaintext(conn)
                 s3, u3 = self.settings_repo.seal_json_field(
                     conn, 'diagnostics_upload', 'token', self.secrets, LABEL_UPLOAD_TOKEN)
-            sealed, unreadable = s1 + s2 + s3, u1 + u2 + u3
+                s4, u4 = self.room_repo.seal_plaintext(conn)
+            sealed, unreadable = s1 + s2 + s3 + s4, u1 + u2 + u3 + u4
             if sealed:
                 # Rewrite the file so no freed page or WAL frame still holds a
                 # 2.x plaintext (backups copy pages as they are). One-time:
@@ -484,6 +488,28 @@ class Database:
 
     def delete_repeater(self, *args, **kwargs):
         return self._evwrite('delete_repeater', self.repeater_repo.delete_repeater, args, kwargs)
+
+    # ================================================================
+    # Room servers (R18): per-room settings; the password stays server-side
+    # ================================================================
+
+    def get_rooms(self, *args, **kwargs):
+        return self.room_repo.get_rooms(*args, **kwargs)
+
+    def get_room(self, *args, **kwargs):
+        return self.room_repo.get_room(*args, **kwargs)
+
+    def get_room_password(self, *args, **kwargs):
+        return self.room_repo.get_room_password(*args, **kwargs)
+
+    def save_room_settings(self, *args, **kwargs):
+        return self._evwrite('save_room_settings', self.room_repo.save_room_settings, args, kwargs)
+
+    def set_room_password(self, *args, **kwargs):
+        return self._evwrite('set_room_password', self.room_repo.set_room_password, args, kwargs)
+
+    def update_room_login(self, *args, **kwargs):
+        return self._evwrite('update_room_login', self.room_repo.update_room_login, args, kwargs)
 
     def set_channel_scope(self, *args, **kwargs):
         return self._evwrite('set_channel_scope', self.region_repo.set_channel_scope, args, kwargs)

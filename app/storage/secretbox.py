@@ -1,6 +1,6 @@
 """Stored secrets encrypted at rest (R14, audit section 13 answer 5).
 
-Repeater admin passwords, MQTT broker passwords and the diagnostics upload
+Repeater admin passwords, room server passwords, MQTT broker passwords and the diagnostics upload
 token are sealed with AES-256-GCM under a key derived from the per-instance
 secret file (``server/instance.key``), which lives next to the databases but
 never inside them. That protects backups and diagnostic bundles, not a
@@ -31,6 +31,7 @@ NONCE_BYTES = 12
 TAG_BYTES = 16
 
 LABEL_REPEATER_PASSWORD = 'repeaters.password'
+LABEL_ROOM_PASSWORD = 'rooms.password'
 LABEL_BROKER_PASSWORD = 'observer_brokers.password'
 LABEL_UPLOAD_TOKEN = 'app_settings.diagnostics_upload.token'
 

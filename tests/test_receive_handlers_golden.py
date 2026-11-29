@@ -280,6 +280,7 @@ class TestDirectMessage:
             'delivery_status': None, 'delivery_attempt': None,
             'delivery_max_attempts': None, 'delivery_path': None,
             'delivery_path_hash_size': 1,  # column default
+            'author_prefix': None,         # R18: room posts only
         }
         # Was pinned_bug new-dm-sender-reads-name (fixed on dev, 34d0550 and
         # b870dc4): the name comes from the device contact's 'adv_name', and

@@ -59,6 +59,10 @@ ERAS = {
 LABELS = list(ERAS)
 OLDEST, LATEST = LABELS[0], LABELS[-1]
 
+#: what the versioned migrations after the baseline add (0002 rooms, R18)
+POST_BASELINE_TABLES = {'rooms'}
+POST_BASELINE_COLUMNS = {('direct_messages', 'author_prefix')}
+
 
 def has_seed(label, seed):
     return seed in ERAS[label]
@@ -250,12 +254,21 @@ class TestUpgradedSchema:
             # raw_packet (2.x) then channel_id (R12) were appended
             assert got['channel_messages'][-2:] == ['raw_packet', 'channel_id']
 
-    def test_latest_release_open_is_a_schema_no_op(self, tmp_path):
-        """Opening a file of the newest fixture changes nothing: it is the current schema."""
+    def test_latest_release_open_adds_only_the_versioned_migrations(self, tmp_path):
+        """Opening a file of the newest fixture (the baseline shape) adds what the
+        migrations after the baseline create, and nothing else."""
         path = build_old_file(tmp_path / 'mc_9cebbd27.db', LATEST)
         before = shape(path)
         Database(path)
-        assert shape(path) == before
+        after = shape(path)
+        assert set(after['tables']) - set(before['tables']) == POST_BASELINE_TABLES
+        added = {(t, c) for t, cols in after['columns'].items() if t in before['columns']
+                 for c in cols if c not in before['columns'][t]}
+        assert added == POST_BASELINE_COLUMNS
+        assert {n: i for n, i in after['indexes'].items()
+                if i[0] not in POST_BASELINE_TABLES} == before['indexes']
+        for key in ('index_sql', 'triggers', 'views'):
+            assert after[key] == before[key]
 
     def test_second_open_changes_nothing(self, upgraded):
         _, db, before = upgraded
@@ -517,10 +530,11 @@ class TestMigrationMechanism:
     # schema_version table is left as it was.
     def test_upgrade_sets_user_version(self, upgraded):
         _, db, _ = upgraded
+        latest = RADIO_MIGRATIONS[-1].version
         assert [r['version'] for r in query(db.db_path, "SELECT version FROM schema_version")] == [1]
         with contextlib.closing(sqlite3.connect(db.db_path)) as conn:
-            assert conn.execute("PRAGMA user_version").fetchone()[0] == 1
-        assert db.schema_version == 1
+            assert conn.execute("PRAGMA user_version").fetchone()[0] == latest
+        assert db.schema_version == latest == 2
 
     # Was pinned_bug audit-10.6-no-backup-before-migrate: the first open by a
     # versioned build backs the old file up first (R4, app/storage/backup.py)
@@ -532,11 +546,11 @@ class TestMigrationMechanism:
             'mc_9cebbd27.db', 'mc_9cebbd27.db-wal', 'mc_9cebbd27.db-shm'}
         assert leftovers == {'backups'}
         [backup] = list((tmp_path / 'backups').iterdir())
-        assert backup.name.startswith('mc_9cebbd27.') and backup.name.endswith('.pre-v0001.db')
+        assert backup.name.startswith('mc_9cebbd27.') and backup.name.endswith('.pre-v0002.db')
         with contextlib.closing(sqlite3.connect(backup)) as conn:
             assert conn.execute("PRAGMA user_version").fetchone()[0] == 0
             assert conn.execute("SELECT count(*) FROM contacts").fetchone()[0] == before
-        Database(path)                     # already at v1: no second backup
+        Database(path)                     # already current: no second backup
         assert len(list((tmp_path / 'backups').iterdir())) == 1
 
     # Was pinned_bug audit-8-columns-only-in-code: six columns existed only as
@@ -548,8 +562,9 @@ class TestMigrationMechanism:
             conn.executescript(SCHEMA_FILE.read_text(encoding='utf-8'))
         got = shape(path)['columns']
         missing = {(t, c) for t, cols in fresh_shape['columns'].items()
+                   if t not in POST_BASELINE_TABLES
                    for c in cols if c not in got.get(t, {})}
-        assert missing == set()
+        assert missing == POST_BASELINE_COLUMNS
         assert 'idx_cp_unique' not in shape(path)['indexes']
 
     def test_journal_mode_becomes_wal(self, tmp_path):
@@ -573,8 +588,73 @@ class TestMigrationMechanism:
             'the baseline schema changed since the newest fixture: update or add a fixture')
         made_by_code = {'idx_cp_unique', 'idx_cm_channel_id'}   # m0001, after its ALTERs
         assert set(b['indexes']) - made_by_code == set(l['indexes']) - made_by_code
-        assert RADIO_MIGRATIONS[-1].version == 1, (
-            'a migration was added after the baseline: add a fixture for the last released shape')
+        # 0002 (rooms, R18) is unreleased v3 work on top of the baseline, which
+        # is still the last released shape; TestRoomsMigration covers it.
+        assert RADIO_MIGRATIONS[-1].version == 2, (
+            'a migration was added after 0002: add a fixture for the last released shape')
+
+
+# ----------------------------------------------------------------------------
+# 0002 rooms (R18)
+# ----------------------------------------------------------------------------
+
+class TestRoomsMigration:
+    ROOM = 'e448c6c57203' + '00' * 26
+
+    def at_baseline(self, tmp_path):
+        """A file at schema version 1 (the previous version) with room posts in it."""
+        from app.storage.migrations.runner import migrate
+        path = build_old_file(tmp_path / 'mc_9cebbd27.db', LATEST)
+        migrate(path, RADIO_MIGRATIONS[:1])
+        rows = [
+            (2, json.dumps({'txt_type': 2, 'signature': 'A1B2C3D4', 'text': 'post'})),
+            (2, None),                                    # no raw_json kept
+            (2, '{not json'),
+            (2, json.dumps({'txt_type': 2})),             # no signature
+            (0, json.dumps({'txt_type': 0, 'signature': 'deadbeef'})),
+        ]
+        with contextlib.closing(sqlite3.connect(path)) as conn:
+            assert conn.execute("PRAGMA user_version").fetchone()[0] == 1
+            for i, (txt_type, raw) in enumerate(rows):
+                conn.execute(
+                    "INSERT INTO direct_messages (id, contact_pubkey, direction, content, "
+                    "timestamp, txt_type, raw_json) VALUES (?, NULL, 'in', ?, ?, ?, ?)",
+                    (100 + i, f'room {i}', 1764000000 + i, txt_type, raw))
+            conn.commit()
+        return path
+
+    def test_author_prefix_is_backfilled_from_raw_json(self, tmp_path):
+        path = self.at_baseline(tmp_path)
+        db = Database(path)
+        assert db.schema_version == 2
+        got = {r['id']: r['author_prefix'] for r in query(
+            path, "SELECT id, author_prefix FROM direct_messages WHERE id >= 100")}
+        assert got == {100: 'a1b2c3d4', 101: None, 102: None, 103: None, 104: None}
+        # seeded 2.x rows are untouched
+        assert query(path, "SELECT count(*) AS n FROM direct_messages "
+                           "WHERE id < 100 AND author_prefix IS NOT NULL")[0]['n'] == 0
+
+    def test_rooms_table_defaults_and_checks(self, tmp_path):
+        path = self.at_baseline(tmp_path)
+        Database(path)
+        with contextlib.closing(sqlite3.connect(path)) as conn:
+            conn.execute("INSERT INTO rooms (public_key) VALUES (?)", (self.ROOM,))
+            row = conn.execute("SELECT auto_login, viewers, muted, password, created_at "
+                               "FROM rooms").fetchone()
+            assert row[:4] == (0, 'hidden', 0, None) and isinstance(row[4], int)
+            for bad in [("INSERT INTO rooms (public_key) VALUES (?)", (self.ROOM.upper(),)),
+                        ("INSERT INTO rooms (public_key) VALUES (?)", ('ab' * 6,)),
+                        ("UPDATE rooms SET viewers = 'all'", ()),
+                        ("UPDATE rooms SET auto_login = 2", ())]:
+                with pytest.raises(sqlite3.IntegrityError):
+                    conn.execute(*bad)
+
+    def test_reopen_is_a_no_op(self, tmp_path):
+        path = self.at_baseline(tmp_path)
+        Database(path)
+        first = shape(path)
+        Database(path)
+        assert shape(path) == first
 
 
 # ----------------------------------------------------------------------------

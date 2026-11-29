@@ -24,7 +24,8 @@ PART_SEPARATOR = '~'
 DEFAULT_LIMIT = 500
 MAX_LIMIT = 1000
 
-HIDDEN_FROM_VIEWERS = ('operation.', 'observer_broker.', 'repeater.', 'analyzer.')
+# room.: owner settings (R18); viewers learn about rooms from the rooms API
+HIDDEN_FROM_VIEWERS = ('operation.', 'observer_broker.', 'repeater.', 'analyzer.', 'room.')
 
 _RADIO_CURSOR = re.compile(r'^[0-9A-Za-z_-]{1,64}\.\d{1,19}$')
 

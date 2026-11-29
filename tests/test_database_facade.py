@@ -131,6 +131,9 @@ PUBLIC_METHODS = {
     'attach_secret_box', 'seal_stored_secrets',
     # R15
     'set_contact_flags', 'record_operation_finished',
+    # R18: room servers
+    'get_rooms', 'get_room', 'get_room_password', 'save_room_settings', 'set_room_password',
+    'update_room_login',
     # R16: /api/v1 read model
     'channel_summaries', 'dm_summaries', 'unread_channel_texts', 'channel_page', 'dm_page',
     'channel_messages_by_ids', 'direct_messages_by_ids', 'newest_message_ts', 'slot_of_channel',
