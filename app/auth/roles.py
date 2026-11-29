@@ -146,6 +146,8 @@ VIEWER_SEND = frozenset({
     'POST /api/dm/messages',
     'POST /api/read_status/mark_read',
     'POST /api/read_status/mark_all_read',
+    'POST /api/v1/conversations/<conversation_id>/messages',
+    'POST /api/v1/conversations/<conversation_id>/read',
 })
 
 # GETs that transmit on the radio. SameSite=Lax still sends the cookie on a

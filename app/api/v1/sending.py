@@ -1,0 +1,81 @@
+"""Sending and read markers on /api/v1 (R16).
+
+``POST /conversations/{id}/messages {text}`` sends on the radio and answers
+201 with the stored message once the radio took it (channel sends are
+synchronous today; a DM's delivery is followed through message.updated
+events and ``delivery``). ``POST /conversations/{id}/read {ts | message_id}``
+moves the read marker forward, never back. Viewers may do both only when the
+owner allows viewers to send (``viewer_can_send``).
+
+A failed send raises what app/api/v1/errors.py maps: 503 not connected,
+504 no answer (the message may still have gone out), 502 refused by the
+radio, 404 an unknown recipient, 400 a bad text.
+"""
+
+from flask import current_app, jsonify, request
+
+from app.api.v1 import api_v1_bp, dto
+from app.domain.messages import check_text
+from app.radio.commands import NotConnected, RadioRejected, RadioTimeout
+from app.services.conversations import ConversationService, parse_conversation
+
+
+def _service() -> ConversationService:
+    return ConversationService(lambda: current_app.db)
+
+
+def _body() -> dict:
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        raise ValueError('The body must be a JSON object')
+    return body
+
+
+def _raise_for(result: dict) -> None:
+    kind = result.get('error_kind')
+    error = result.get('error') or 'Send failed'
+    if kind == 'not_connected':
+        raise NotConnected(error)
+    if kind == 'timeout':
+        raise RadioTimeout(error)
+    if kind == 'device':
+        raise RadioRejected(error)
+    if kind == 'not_found':
+        raise LookupError(error)
+    if kind in ('ambiguous', 'invalid'):
+        raise ValueError(error)
+    raise RuntimeError(error)             # 500 internal_error, text not shown
+
+
+@api_v1_bp.route('/conversations/<conversation_id>/messages', methods=['POST'])
+def send_message(conversation_id):
+    service = _service()
+    service.get(conversation_id)                       # 404 for unknown or blocked
+    text = check_text(_body().get('text'))
+    kind, key = parse_conversation(conversation_id)
+    manager = current_app.device_manager
+    if not getattr(manager, 'is_connected', False):
+        raise NotConnected('the radio is not connected')
+    if kind == 'c':
+        slot = current_app.db.slot_of_channel(key)
+        if slot is None:
+            raise LookupError(f'No conversation {conversation_id}')
+        result = manager.send_channel_message(slot, text)
+        space = 'cm'
+    else:
+        result = manager.send_dm(key, text)
+        space = 'dm'
+    if not result.get('success'):
+        _raise_for(result)
+    space, row = service.message(f"{space}:{result['id']}")
+    return jsonify({'message': dto.message(space, row)}), 201
+
+
+@api_v1_bp.route('/conversations/<conversation_id>/read', methods=['POST'])
+def mark_conversation_read(conversation_id):
+    body = _body()
+    service = _service()
+    key, ts = service.read_marker_target(conversation_id, ts=body.get('ts'),
+                                         message_id=body.get('message_id'))
+    current_app.db.mark_read(key, ts)
+    return jsonify({'conversation': dto.conversation(service.get(conversation_id))})

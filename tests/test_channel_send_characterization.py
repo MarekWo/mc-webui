@@ -331,7 +331,8 @@ class TestNotConnected:
 
         result = radio.dm.send_channel_message(IDX, 'hello')
 
-        assert result == {'success': False, 'error': 'Device not connected'}
+        assert result == {'success': False, 'error_kind': 'not_connected',
+                          'error': 'Device not connected'}
         assert radio.commands.calls == []
         assert own_rows(db) == []
         assert radio.socketio.emits == []
@@ -355,7 +356,7 @@ class TestScopeFailures:
 
         result = radio.dm.send_channel_message(IDX, 'hello')
 
-        assert result == {'success': False, 'error': (
+        assert result == {'success': False, 'error_kind': 'device', 'error': (
             'Could not set region scope (pl): '
             'Device refused the region scope: ERR_CODE_NOT_FOUND')}
         assert radio.commands.names() == ['set_flood_scope']
@@ -377,7 +378,7 @@ class TestScopeFailures:
 
         result = radio.dm.send_channel_message(IDX, 'hello')
 
-        assert result == {'success': False, 'error': (
+        assert result == {'success': False, 'error_kind': 'device', 'error': (
             'Could not set region scope (bad): '
             'Scope key must be 16 bytes (32 hex chars)')}
         assert radio.commands.calls == []
@@ -389,7 +390,7 @@ class TestScopeFailures:
 
         result = radio.dm.send_channel_message(IDX, 'hello')
 
-        assert result == {'success': False,
+        assert result == {'success': False, 'error_kind': 'device',
                           'error': 'Could not set region scope (none): serial write failed'}
         assert reconnects == []
         assert radio.commands.names() == ['set_flood_scope']
@@ -403,7 +404,7 @@ class TestScopeFailures:
 
         result = radio.dm.send_channel_message(IDX, 'hello')
 
-        assert result == {'success': False, 'error': (
+        assert result == {'success': False, 'error_kind': 'timeout', 'error': (
             'Could not set region scope (none): Device not responding (timeout)')}
         assert reconnects == [1]
         assert radio.commands.names() == ['set_flood_scope']
@@ -430,7 +431,7 @@ class TestScopeFailures:
 
         result = radio.dm.send_channel_message(IDX, 'hello')
 
-        assert result == {'success': False, 'error': (
+        assert result == {'success': False, 'error_kind': 'timeout', 'error': (
             'Could not set region scope (none): Device not responding (timeout)')}
         assert radio.commands.names() == ['set_flood_scope', 'set_flood_scope']
         assert_nothing_sent(radio, db)
@@ -441,18 +442,18 @@ class TestScopeFailures:
 # ============================================================================
 
 class TestSendFailures:
-    @pytest.mark.parametrize('reply, reason', [
-        (LOST, 'no_event_received'),
-        (REFUSED, 'ERR_CODE_NOT_FOUND'),
-        (Event(EventType.ERROR, {'error_code': 6}), 'error_code=6'),
-        (None, 'no reply'),
+    @pytest.mark.parametrize('reply, reason, kind', [
+        (LOST, 'no_event_received', 'timeout'),
+        (REFUSED, 'ERR_CODE_NOT_FOUND', 'device'),
+        (Event(EventType.ERROR, {'error_code': 6}), 'error_code=6', 'device'),
+        (None, 'no reply', 'timeout'),
     ], ids=['lost', 'refused', 'bare_code', 'none'])
-    def test_failed_reply(self, radio, db, reply, reason):
+    def test_failed_reply(self, radio, db, reply, reason, kind):
         radio.commands.reply('send_chan_msg', reply)
 
         result = radio.dm.send_channel_message(IDX, 'hello')
 
-        assert result == {'success': False,
+        assert result == {'success': False, 'error_kind': kind,
                           'error': f'Device did not accept the message: {reason}'}
         # no channel re-read after a failed send
         assert radio.commands.names() == ['set_flood_scope', 'send_chan_msg']
@@ -463,7 +464,7 @@ class TestSendFailures:
 
         result = radio.dm.send_channel_message(IDX, 'hello')
 
-        assert result == {'success': False, 'error': 'serial gone'}
+        assert result == {'success': False, 'error_kind': 'exception', 'error': 'serial gone'}
         assert_nothing_sent_after_send(radio, db)
 
     def test_timed_out_send_names_the_timeout(self, radio, db):
@@ -474,7 +475,7 @@ class TestSendFailures:
 
         result = radio.dm.send_channel_message(IDX, 'hello')
 
-        assert result == {'success': False, 'timed_out': True,
+        assert result == {'success': False, 'timed_out': True, 'error_kind': 'timeout',
                           'error': 'No reply from the device (timeout); '
                                    'the message may still have gone out'}
         assert_nothing_sent_after_send(radio, db)

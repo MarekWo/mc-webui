@@ -260,6 +260,9 @@ def _issued_code(ctx):
     ctx.vars['code'] = ctx.app.auth.create_pairing_code('viewer', 'phone')['code']
 
 
+from tests.fakes import LOST, REFUSED  # noqa: E402
+
+
 CONTACT_PK = 'c1' * 32
 
 
@@ -277,6 +280,18 @@ def _conversations(ctx):
     db.set_device_info('ee' * 32, 'MarWoj', '{"adv_lat": 52.0, "adv_lon": 21.0, "tx_power": 22}')
     ctx.vars.update(cid=cid, conv=f'c:{cid}', pk=CONTACT_PK, dconv=f'd:{CONTACT_PK}',
                     cm=f'cm:{first}', cm2=f'cm:{second}', dm=f'dm:{dm_in}')
+
+
+def _radio_replies(reply):
+    def setup(ctx):
+        _conversations(ctx)
+        ctx.device.commands.reply('send_chan_msg', reply)
+    return setup
+
+
+def _viewers_send(ctx):
+    _conversations(ctx)
+    ctx.app.auth.set_viewer_can_send(True)
 
 
 CASES = [
@@ -393,6 +408,40 @@ CASES = [
          and b['device']['connected'] is False),
     Case('GET', f'{V1}/device', 200, 'auth_off', name='empty',
          check=lambda ctx, b: b['device']['public_key'] is None),
+    # -- sending ----------------------------------------------------------------
+    Case('POST', f'{V1}/conversations/{{conversation_id}}/messages', 201, 'owner', radio=True,
+         setup=_conversations, url=f'{V1}/conversations/{{conv}}/messages',
+         json={'text': '  hello mesh  '},
+         check=lambda ctx, b: b['message']['own'] and b['message']['text'] == 'hello mesh'
+         and b['message']['conversation'] == ctx.vars['conv']),
+    Case('POST', f'{V1}/conversations/{{conversation_id}}/messages', 201, 'viewer', radio=True,
+         setup=_viewers_send, url=f'{V1}/conversations/{{conv}}/messages', name='viewer may send',
+         json={'text': 'hi'}),
+    Case('POST', f'{V1}/conversations/{{conversation_id}}/messages', 400, 'owner',
+         setup=_conversations, url=f'{V1}/conversations/{{conv}}/messages',
+         json={'text': 'ż' * 101}),
+    Case('POST', f'{V1}/conversations/{{conversation_id}}/messages', 404, 'owner',
+         url=f'{V1}/conversations/c:k0000000000000000/messages', json={'text': 'hi'}),
+    Case('POST', f'{V1}/conversations/{{conversation_id}}/messages', 503, 'owner',
+         setup=_conversations, url=f'{V1}/conversations/{{conv}}/messages', json={'text': 'hi'}),
+    Case('POST', f'{V1}/conversations/{{conversation_id}}/messages', 502, 'owner', radio=True,
+         setup=_radio_replies(REFUSED), url=f'{V1}/conversations/{{conv}}/messages',
+         json={'text': 'hi'}),
+    Case('POST', f'{V1}/conversations/{{conversation_id}}/messages', 504, 'owner', radio=True,
+         setup=_radio_replies(LOST), url=f'{V1}/conversations/{{conv}}/messages',
+         json={'text': 'hi'}),
+    Case('POST', f'{V1}/conversations/{{conversation_id}}/read', 200, 'viewer',
+         setup=_viewers_send, url=f'{V1}/conversations/{{conv}}/read',
+         json=lambda ctx: {'message_id': ctx.vars['cm2']},
+         check=lambda ctx, b: b['conversation']['read_ts'] == 1001
+         and b['conversation']['unread_count'] == 0),
+    Case('POST', f'{V1}/conversations/{{conversation_id}}/read', 200, 'owner', name='ts clamped',
+         setup=_conversations, url=f'{V1}/conversations/{{dconv}}/read', json={'ts': 10 ** 12},
+         check=lambda ctx, b: b['conversation']['read_ts'] == 1003),
+    Case('POST', f'{V1}/conversations/{{conversation_id}}/read', 400, 'owner',
+         setup=_conversations, url=f'{V1}/conversations/{{conv}}/read', json={'ts': True}),
+    Case('POST', f'{V1}/conversations/{{conversation_id}}/read', 404, 'owner',
+         url=f'{V1}/conversations/d:{"0" * 64}/read', json={'ts': 1}),
 ]
 
 # (operationId, status): why no case drives it

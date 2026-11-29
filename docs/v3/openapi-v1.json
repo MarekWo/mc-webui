@@ -879,6 +879,21 @@
         ],
         "type": "object"
       },
+      "ReadRequest": {
+        "description": "One of ts or message_id. A marker never moves back",
+        "properties": {
+          "message_id": {
+            "description": "Read up to this message of the conversation",
+            "type": "string"
+          },
+          "ts": {
+            "description": "Read up to (unix seconds); clamped to the newest message",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
       "Revoked": {
         "properties": {
           "revoked": {
@@ -887,6 +902,18 @@
         },
         "required": [
           "revoked"
+        ],
+        "type": "object"
+      },
+      "SendRequest": {
+        "properties": {
+          "text": {
+            "description": "At most 200 bytes of UTF-8 once trimmed",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
         ],
         "type": "object"
       },
@@ -1970,6 +1997,130 @@
           "conversations"
         ],
         "x-mc-role": "viewer"
+      },
+      "post": {
+        "description": "201 once the radio took it. 504: no answer from the radio, the message may still have gone out. A DM is then retried in the background; follow message.updated events and delivery. Viewers only with viewer_can_send.",
+        "operationId": "sendMessage",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "conversation_id",
+            "required": true,
+            "schema": {
+              "description": "c:<channel id> | d:<public key>",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SendRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageEnvelope"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          },
+          "504": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Send a message",
+        "tags": [
+          "conversations"
+        ],
+        "x-mc-role": "viewer_send"
+      }
+    },
+    "/api/v1/conversations/{conversation_id}/read": {
+      "post": {
+        "operationId": "markConversationRead",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "conversation_id",
+            "required": true,
+            "schema": {
+              "description": "c:<channel id> | d:<public key>",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationEnvelope"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Move the read marker",
+        "tags": [
+          "conversations"
+        ],
+        "x-mc-role": "viewer_send"
       }
     },
     "/api/v1/device": {

@@ -485,9 +485,14 @@ class ChannelMessagingService(RadioService):
         other's send_scope at an await boundary. Channels without a mapping
         get an all-zero key so a previously-set scope doesn't leak across
         channels (firmware's send_scope is sticky until overwritten).
+
+        A failure carries ``error_kind`` as send_dm() does (R16): 'not_connected',
+        'timeout' (the message may still have gone out), 'device' (the radio
+        refused the scope or the message), 'exception'.
         """
         if not self._radio.is_connected:
-            return {'success': False, 'error': 'Device not connected'}
+            return {'success': False, 'error_kind': 'not_connected',
+                    'error': 'Device not connected'}
 
         # Look up scope outside the lock — DB is thread-safe and fast.
         try:
@@ -512,6 +517,7 @@ class ChannelMessagingService(RadioService):
                     scope_name = scope['name'] if scope else 'none'
                     return {
                         'success': False,
+                        'error_kind': 'timeout' if scope_res.get('timed_out') else 'device',
                         'error': f"Could not set region scope ({scope_name}): {scope_res.get('error')}",
                     }
                 try:
@@ -519,7 +525,7 @@ class ChannelMessagingService(RadioService):
                 except FuturesTimeoutError:
                     # The bridge gave up waiting; the coroutine may still send.
                     logger.error(f"send_chan_msg on channel {channel_idx} timed out")
-                    return {'success': False, 'timed_out': True,
+                    return {'success': False, 'timed_out': True, 'error_kind': 'timeout',
                             'error': 'No reply from the device (timeout); '
                                      'the message may still have gone out'}
                 # The name the firmware just put in front of the text. A rename
@@ -533,7 +539,8 @@ class ChannelMessagingService(RadioService):
             except RadioError as e:
                 reason = str(e)
                 logger.error(f"send_chan_msg on channel {channel_idx} failed: {reason}")
-                return {'success': False,
+                kind = 'timeout' if isinstance(e, RadioTimeout) else 'device'
+                return {'success': False, 'error_kind': kind,
                         'error': f'Device did not accept the message: {reason}'}
 
             # Store the sent message in database
@@ -618,7 +625,7 @@ class ChannelMessagingService(RadioService):
 
         except Exception as e:
             logger.error(f"Failed to send channel message: {e}")
-            return {'success': False, 'error': str(e)}
+            return {'success': False, 'error_kind': 'exception', 'error': str(e)}
 
     def resend_channel_message(self, msg_id: int) -> Dict:
         """Re-broadcast an own channel message verbatim so repeaters can dedupe.

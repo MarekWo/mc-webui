@@ -35,6 +35,7 @@ from app.domain.packets import (
     decode_path_len,
     transport_codes_from_raw_packet,
 )
+from app.domain.messages import too_long_error
 from app.archiver import manager as archive_manager
 from app.contacts_cache import get_all_names, get_all_contacts
 from app.geo import sanitize_latlon, scrub_geo
@@ -1000,14 +1001,10 @@ def send_message():
                 'error': 'Message text cannot be empty'
             }), 400
 
-        # MeshCore message length limit (~180-200 bytes for LoRa)
-        # Count UTF-8 bytes, not Unicode characters
-        byte_length = len(text.encode('utf-8'))
-        if byte_length > 200:
-            return jsonify({
-                'success': False,
-                'error': f'Message too long ({byte_length} bytes). Maximum 200 bytes allowed due to LoRa constraints.'
-            }), 400
+        # MeshCore message length limit, in UTF-8 bytes (app/domain/messages.py)
+        too_long = too_long_error(text)
+        if too_long:
+            return jsonify({'success': False, 'error': too_long}), 400
 
         reply_to = data.get('reply_to')
         channel_idx = data.get('channel_idx', 0)
@@ -2874,13 +2871,10 @@ def send_dm_message():
                 'error': 'Missing required field: text'
             }), 400
 
-        # MeshCore message length limit
-        byte_length = len(text.encode('utf-8'))
-        if byte_length > 200:
-            return jsonify({
-                'success': False,
-                'error': f'Message too long ({byte_length} bytes). Maximum 200 bytes allowed.'
-            }), 400
+        # MeshCore message length limit, in UTF-8 bytes (app/domain/messages.py)
+        too_long = too_long_error(text)
+        if too_long:
+            return jsonify({'success': False, 'error': too_long}), 400
 
         # Send via CLI
         success, result = _send_dm(recipient, text)

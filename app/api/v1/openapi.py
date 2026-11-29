@@ -217,6 +217,15 @@ SCHEMAS = {
         'radio_sf': NN, 'radio_cr': NN,
     }, description='The radio this server drives'),
     'RadioEnvelope': obj({'device': ref('Radio')}),
+    # -- sending (R16) -------------------------------------------------------------
+    'SendRequest': obj({'text': {'type': 'string',
+                                 'description': 'At most 200 bytes of UTF-8 once trimmed'}}),
+    'ReadRequest': obj({
+        'ts': {'type': 'integer', 'minimum': 0, 'description': 'Read up to (unix seconds); '
+               'clamped to the newest message'},
+        'message_id': {'type': 'string', 'description': 'Read up to this message of the '
+                       'conversation'},
+    }, required=[], description='One of ts or message_id. A marker never moves back'),
 }
 
 ERROR_RESPONSE = {'$ref': '#/components/responses/Error'}
@@ -355,6 +364,17 @@ op('GET', f'{V1}/channels/{{channel_id}}', 'getChannel', 'One channel', tag='cha
    params={'channel_id': {'type': 'string'}})
 op('GET', f'{V1}/device', 'getDevice', 'The radio', tag='device', role='viewer',
    ok=(200, 'RadioEnvelope'))
+
+# -- sending (R16) -------------------------------------------------------------------------
+op('POST', f'{V1}/conversations/{{conversation_id}}/messages', 'sendMessage',
+   'Send a message', tag='conversations', role='viewer_send', ok=(201, 'MessageEnvelope'),
+   errors=(400, 404, 502, 503, 504), params=CONV_ID, body='SendRequest',
+   description='201 once the radio took it. 504: no answer from the radio, the message '
+               'may still have gone out. A DM is then retried in the background; follow '
+               'message.updated events and delivery. Viewers only with viewer_can_send.')
+op('POST', f'{V1}/conversations/{{conversation_id}}/read', 'markConversationRead',
+   'Move the read marker', tag='conversations', role='viewer_send',
+   ok=(200, 'ConversationEnvelope'), errors=(400, 404), params=CONV_ID, body='ReadRequest')
 
 
 def build() -> dict:
