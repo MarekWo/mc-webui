@@ -139,6 +139,50 @@ _LIB_PATTERNS = (
 )
 
 
+# meshcore's Commands.send() logs every frame it writes to the radio, before
+# sending: "Sending raw data: <hex>" for bytes, the repr for a bytearray. Two
+# frames carry a secret in their tail:
+# - CMD_SEND_LOGIN (0x1a): 0x1a, 32-byte key, then the password (repeater and
+#   room logins);
+# - CMD_SEND_TXT_MSG (0x02) with txt_type 1 (CLI_DATA) or 3 (CLI command):
+#   0x02, txt_type, attempt, 4-byte timestamp, 6-byte key prefix, then the
+#   CLI text (which may be `password <new>`).
+_RAW_DATA_RE = re.compile(r'^(Sending raw data: )(.*)$', re.S)
+_HEX_RE = re.compile(r'^[0-9a-fA-F]*$')
+_LOGIN_HEAD = 1 + 32                     # bytes kept of a login frame
+_CLI_HEAD = 1 + 1 + 1 + 4 + 6            # bytes kept of a CLI text frame
+
+
+def _raw_frame(text: str) -> Optional[bytes]:
+    """The frame of a "Sending raw data" line: hex, or a bytes/bytearray repr."""
+    if _HEX_RE.match(text):
+        try:
+            return bytes.fromhex(text)
+        except ValueError:
+            return None
+    m = re.match(r"^(?:bytearray\()?(b(['\"]).*\2)\)?$", text, re.S)
+    if not m:
+        return None
+    import ast
+    try:
+        value = ast.literal_eval(m.group(1))
+    except (ValueError, SyntaxError):
+        return None
+    return bytes(value) if isinstance(value, (bytes, bytearray)) else None
+
+
+def _clean_raw_frame(text: str) -> str:
+    frame = _raw_frame(text)
+    if frame is None:
+        # Not a frame we can read: mask it whole if it might be a secret one
+        return MASK if text.startswith(('1a', '1A', 'bytearray(b\'\\x1a', 'b\'\\x1a')) else text
+    if frame[:1] == b'\x1a' and len(frame) > _LOGIN_HEAD:
+        return frame[:_LOGIN_HEAD].hex() + MASK
+    if frame[:1] == b'\x02' and frame[1:2] in (b'\x01', b'\x03') and len(frame) > _CLI_HEAD:
+        return frame[:_CLI_HEAD].hex() + MASK
+    return text
+
+
 class SecretLogFilter(logging.Filter):
     """Masks secrets in the meshcore library's own DEBUG lines."""
 
@@ -155,6 +199,9 @@ class SecretLogFilter(logging.Filter):
 
     @staticmethod
     def clean(message: str) -> str:
+        raw = _RAW_DATA_RE.match(message)
+        if raw:
+            return raw.group(1) + _clean_raw_frame(raw.group(2))
         for pattern, kind in _LIB_PATTERNS:
             match = pattern.match(message)
             if not match:

@@ -190,3 +190,62 @@ def test_existing_transcript_is_scrubbed_when_read(client):
     assert 'n3w' not in (client.data_dir / 'console_output_history.json').read_text(encoding='utf-8')
     assert stored_json(client, 'console_output_history.json')['entries'][0]['text'] == \
         'cmd Hilltop password ***'
+
+
+# ---------------------------------------------------------------- raw frames (R18 review M1)
+
+KEY = 'e448c6c57203' + 'ab' * 26
+
+
+def _frame_line(data):
+    """The line meshcore 2.3.19 Commands.send() logs (commands/base.py)."""
+    return f"Sending raw data: {data.hex() if isinstance(data, bytes) else data}"
+
+
+def test_login_frame_password_is_masked():
+    frame = b'\x1a' + bytes.fromhex(KEY) + 'hunter2 pw'.encode()
+    cleaned = SecretLogFilter.clean(_frame_line(frame))
+    assert cleaned == 'Sending raw data: 1a' + KEY + '***'
+    assert 'hunter2 pw'.encode().hex() not in cleaned
+
+
+def test_blank_login_frame_is_left_alone():
+    frame = b'\x1a' + bytes.fromhex(KEY)
+    assert SecretLogFilter.clean(_frame_line(frame)) == _frame_line(frame)
+
+
+@pytest.mark.parametrize('txt_type', [1, 3])
+def test_cli_frame_text_is_masked_also_as_a_bytearray_repr(txt_type):
+    frame = bytearray([0x02, txt_type, 0]) + (1764000000).to_bytes(4, 'little') \
+        + bytes.fromhex(KEY[:12]) + b'password n3w'
+    cleaned = SecretLogFilter.clean(_frame_line(frame))
+    assert 'n3w' not in cleaned and cleaned.endswith('***')
+    assert cleaned.startswith('Sending raw data: 02')
+
+
+def test_plain_message_and_other_frames_are_left_alone():
+    plain = b'\x02\x00\x00' + (1).to_bytes(4, 'little') + bytes.fromhex(KEY[:12]) + b'hello'
+    assert SecretLogFilter.clean(_frame_line(plain)) == _frame_line(plain)
+    assert SecretLogFilter.clean(_frame_line(b'\x16')) == _frame_line(b'\x16')
+    assert SecretLogFilter.clean('Sending raw data: bytearray(b"x")') == \
+        'Sending raw data: bytearray(b"x")'
+
+
+def test_login_frame_through_the_logger_ring_and_diagnostics(caplog):
+    from app.log_handler import MemoryLogHandler
+    from app.redact import scrub_log_message
+    install_library_log_filter()
+    ring = MemoryLogHandler()
+    lib_logger = logging.getLogger('meshcore')
+    lib_logger.addHandler(ring)
+    secret = 'RoomSecret-1'.encode().hex()
+    try:
+        with caplog.at_level(logging.DEBUG, logger='meshcore'):
+            lib_logger.debug(_frame_line(b'\x1a' + bytes.fromhex(KEY) + b'RoomSecret-1'))
+    finally:
+        lib_logger.removeHandler(ring)
+    assert secret not in caplog.text
+    assert secret not in str(ring.get_entries() if hasattr(ring, 'get_entries') else
+                             list(getattr(ring, 'buffer', getattr(ring, '_buffer', []))))
+    line = _frame_line(b'\x1a' + bytes.fromhex(KEY) + b'RoomSecret-1')
+    assert secret not in scrub_log_message(line)
