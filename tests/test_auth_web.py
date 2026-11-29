@@ -362,6 +362,8 @@ def _fill(rule: str, ids=None) -> str:
     path = rule.split(' ', 1)[1]
     if rule in V1_QUERIES:
         return path + V1_QUERIES[rule].format(**ids)
+    if rule in V1_ROOM_RULES:
+        return path.replace('<public_key>', ROOM_KEY)
     path = re.sub(r'<int:[a-z_]+>', '1', path)
     path = re.sub(r'<(pubkey|public_key)>', REPEATER_KEY, path)
     for name in ('conversation_id', 'message_id', 'channel_id'):
@@ -376,7 +378,11 @@ V1_SECRETS = {
     'raw packet': 'RawPacketSentinel-75',
     'dm raw json': 'DmRawJsonSentinel-76',
     'seeded channel key': CHANNEL_KEY,
+    'room password': 'RoomSecret-77',
 }
+# A room shared with viewers (R18): its saved password must never show
+ROOM_KEY = 'e4' * 32
+V1_ROOM_RULES = {'GET /api/v1/rooms/<public_key>'}
 V1_QUERIES = {'GET /api/v1/messages': '?ids={message_id},{dm_id}'}
 
 
@@ -391,6 +397,11 @@ def _seed_v1(db) -> dict:
     db.upsert_contact(REPEATER_KEY, 'Rep', type=2)
     dm = db.insert_direct_message(REPEATER_KEY, 'in', 'psst', 1001,
                                   raw_json='{"s": "DmRawJsonSentinel-76"}')
+    db.upsert_contact(ROOM_KEY, 'Room', type=3)
+    db.save_room_settings(ROOM_KEY, viewers='read', auto_login=True)
+    db.set_room_password(ROOM_KEY, 'RoomSecret-77')
+    db.insert_direct_message(ROOM_KEY, 'in', 'a post', 1002, txt_type=2,
+                             raw_json='{"s": "DmRawJsonSentinel-76"}', author_prefix='abababab')
     return {'conversation_id': f'c:{cid}', 'message_id': f'cm:{cm}', 'channel_id': cid,
             'dm_id': f'dm:{dm}'}
 

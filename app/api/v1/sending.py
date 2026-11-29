@@ -9,7 +9,9 @@ owner allows viewers to send (``viewer_can_send``).
 
 A failed send raises what app/api/v1/errors.py maps: 503 not connected,
 504 no answer (the message may still have gone out), 502 refused by the
-radio, 404 an unknown recipient, 400 a bad text.
+radio, 404 an unknown recipient, 400 a bad text. A room post (R18) is 409
+login_required without a session and 409 read_only for a role that cannot
+post, both before anything is sent.
 """
 
 from flask import current_app, jsonify, request
@@ -20,8 +22,10 @@ from app.api.v1.rooms import room_view
 from app.auth.guard import current_role
 from app.domain.messages import check_text
 from app.radio.commands import NotConnected, RadioRejected, RadioTimeout
-from app.services.conversations import (DM_OWNER_ONLY, ConversationService, may_dm,
+from app.services.conversations import (DM_OWNER_ONLY, ROOM_TYPE, ConversationService, may_dm,
                                         parse_conversation, recipient_type)
+
+ROOM_NOT_SHARED = 'Posting in this room is owner-only'
 
 
 def _service() -> ConversationService:
@@ -70,9 +74,23 @@ def send_message(conversation_id):
         result = manager.send_channel_message(slot, text)
         space = 'cm'
     else:
-        if not may_dm(current_role(), recipient_type(current_app.db, manager, key)):
-            return error('forbidden', 403, DM_OWNER_ONLY, required_role='owner')
-        result = manager.send_dm(key, text)
+        peer_type = recipient_type(current_app.db, manager, key)
+        if peer_type == ROOM_TYPE:
+            # A room post (R18): owners always; viewers only to a room shared
+            # with viewers 'post' (viewer_can_send is the guard's VIEWER_SEND
+            # check). Refused before the session state is looked at.
+            if current_role() != 'owner':
+                room = current_app.db.get_room(key) or {}
+                if room.get('viewers') != 'post':
+                    return error('forbidden', 403, ROOM_NOT_SHARED, required_role='owner')
+            rooms = getattr(manager, 'rooms', None)
+            if rooms is None:
+                raise NotConnected('the radio is not connected')
+            result = rooms.post(key, text)        # 409 login_required / read_only
+        else:
+            if not may_dm(current_role(), peer_type):
+                return error('forbidden', 403, DM_OWNER_ONLY, required_role='owner')
+            result = manager.send_dm(key, text)
         space = 'dm'
     if not result.get('success'):
         _raise_for(result)

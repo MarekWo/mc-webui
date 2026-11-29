@@ -263,6 +263,7 @@ def _issued_code(ctx):
 
 
 from tests.fakes import LOST, REFUSED  # noqa: E402
+from tests.fakes import contact as fake_contact  # noqa: E402
 
 
 CONTACT_PK = 'c1' * 32
@@ -318,6 +319,44 @@ def _operation(cancellable=False, finished=False):
             ops.wait(op.id, 5)
         ctx.vars['op'] = op.id
     return setup
+
+
+ROOM_PK = 'e448c6c57203' + 'ab' * 26
+HIDDEN_PK = 'e5' * 32
+
+
+def _rooms(ctx):
+    """_conversations plus a room shared with viewers (read, a saved password,
+    one post by Kosu) and a hidden one."""
+    _conversations(ctx)
+    db = ctx.db
+    db.upsert_contact(ROOM_PK, 'Room', type=3)
+    db.upsert_contact(HIDDEN_PK, 'Hidden', type=3)
+    db.save_room_settings(ROOM_PK, viewers='read')
+    db.set_room_password(ROOM_PK, 'room secret')
+    post = db.insert_direct_message(ROOM_PK, 'in', 'hello room', 1010, txt_type=2,
+                                    author_prefix=CONTACT_PK[:8])
+    ctx.vars.update(room=ROOM_PK, hidden=HIDDEN_PK, rconv=f'd:{ROOM_PK}', post=f'dm:{post}')
+
+
+def _room_radio(viewers='read', acl=None, viewer_send=False):
+    """_rooms with the room on the fake radio; ``acl``: a session with that role."""
+    def setup(ctx):
+        _rooms(ctx)
+        ctx.db.save_room_settings(ROOM_PK, viewers=viewers)
+        ctx.device.mc.add(fake_contact(ROOM_PK, 'Room', type=3))
+        if acl is not None:
+            ctx.device.dm.repeaters.sessions[ROOM_PK] = {'permissions': 0, 'acl_permissions': acl}
+        if viewer_send:
+            ctx.app.auth.set_viewer_can_send(True)
+    return setup
+
+
+def _login_finished(ctx, b):
+    ops = ctx.app.device_manager.operations
+    op = ops.wait(b['operation']['id'], 10)
+    return b['operation']['kind'] == 'room.login' and b['operation']['target'] == ROOM_PK \
+        and op.state == 'failed' and 'room secret' not in str(ops.result(op.id))
 
 
 def _radio_answers(ctx):
@@ -518,6 +557,85 @@ CASES = [
          setup=_conversations, url=f'{V1}/conversations/{{conv}}/read', json={'ts': True}),
     Case('POST', f'{V1}/conversations/{{conversation_id}}/read', 404, 'owner',
          url=f'{V1}/conversations/d:{"0" * 64}/read', json={'ts': 1}),
+    # -- room servers (R18) -------------------------------------------------------
+    Case('GET', f'{V1}/rooms', 200, 'owner', setup=_rooms,
+         check=lambda ctx, b: [r['name'] for r in b['rooms']] == ['Hidden', 'Room']
+         and b['rooms'][1]['has_password'] and b['rooms'][1]['session']['logged_in'] is False
+         and b['rooms'][1]['conversation'] == ctx.vars['rconv']),
+    Case('GET', f'{V1}/rooms', 200, 'viewer', setup=_rooms, name='viewer',
+         check=lambda ctx, b: b['rooms'] == [{
+             'public_key': ROOM_PK, 'name': 'Room', 'conversation': ctx.vars['rconv'],
+             'viewers': 'read', 'can_post': False}]),
+    Case('GET', f'{V1}/rooms/{{public_key}}', 200, 'viewer', setup=_rooms,
+         url=f'{V1}/rooms/{{room}}', check=lambda ctx, b: 'has_password' not in b['room']),
+    Case('GET', f'{V1}/rooms/{{public_key}}', 404, 'viewer', setup=_rooms,
+         url=f'{V1}/rooms/{{hidden}}'),
+    Case('GET', f'{V1}/rooms/{{public_key}}', 404, 'owner', setup=_rooms, name='a chat contact',
+         url=f'{V1}/rooms/{CONTACT_PK}'),
+    Case('PATCH', f'{V1}/rooms/{{public_key}}', 200, 'owner', setup=_rooms,
+         url=f'{V1}/rooms/{{hidden}}',
+         json={'viewers': 'post', 'auto_login': True, 'muted': True, 'password': 'pw'},
+         check=lambda ctx, b: (b['room']['viewers'], b['room']['auto_login'], b['room']['muted'],
+                               b['room']['has_password']) == ('post', True, True, True)
+         and ctx.db.get_room_password(HIDDEN_PK) == 'pw' and 'pw' not in str(b)),
+    Case('PATCH', f'{V1}/rooms/{{public_key}}', 200, 'owner', setup=_rooms, name='forget',
+         url=f'{V1}/rooms/{{room}}', json={'password': None},
+         check=lambda ctx, b: b['room']['has_password'] is False),
+    Case('PATCH', f'{V1}/rooms/{{public_key}}', 400, 'owner', setup=_rooms,
+         url=f'{V1}/rooms/{{room}}', json={'viewers': 'all'}),
+    Case('PATCH', f'{V1}/rooms/{{public_key}}', 400, 'owner', setup=_rooms, name='empty',
+         url=f'{V1}/rooms/{{room}}', json={}),
+    Case('PATCH', f'{V1}/rooms/{{public_key}}', 404, 'owner', setup=_rooms,
+         url=f'{V1}/rooms/{CONTACT_PK}', json={'muted': True},
+         check=lambda ctx, b: ctx.db.get_room(CONTACT_PK) is None),
+    Case('POST', f'{V1}/rooms/{{public_key}}/login', 202, 'owner', radio=True,
+         setup=_room_radio(), url=f'{V1}/rooms/{{room}}/login', json={},
+         check=_login_finished),
+    Case('POST', f'{V1}/rooms/{{public_key}}/login', 400, 'owner', radio=True,
+         setup=_room_radio(), url=f'{V1}/rooms/{{room}}/login', json={'password': 5}),
+    Case('POST', f'{V1}/rooms/{{public_key}}/login', 404, 'owner', radio=True,
+         setup=_room_radio(), url=f'{V1}/rooms/{CONTACT_PK}/login', json={}),
+    Case('POST', f'{V1}/rooms/{{public_key}}/login', 503, 'owner', setup=_rooms,
+         url=f'{V1}/rooms/{{room}}/login', json={'password': 'x'}),
+    Case('POST', f'{V1}/rooms/{{public_key}}/logout', 200, 'owner', radio=True,
+         setup=_room_radio(acl=2), url=f'{V1}/rooms/{{room}}/logout',
+         check=lambda ctx, b: b['room']['session']['logged_in'] is False
+         and b['room']['auto_login'] is False),
+    Case('POST', f'{V1}/rooms/{{public_key}}/logout', 404, 'owner', setup=_rooms,
+         url=f'{V1}/rooms/{{hidden}}0/logout'),
+    Case('GET', f'{V1}/conversations/{{conversation_id}}', 200, 'viewer', setup=_rooms,
+         url=f'{V1}/conversations/{{rconv}}', name='room',
+         check=lambda ctx, b: b['conversation']['kind'] == 'room'
+         and b['conversation']['room'] == {'can_post': False}
+         and b['conversation']['last_message']['author'] == {
+             'prefix': CONTACT_PK[:8], 'public_key': CONTACT_PK, 'name': 'Kosu'}),
+    Case('GET', f'{V1}/conversations/{{conversation_id}}', 200, 'owner', radio=True,
+         setup=_room_radio(acl=0), url=f'{V1}/conversations/{{rconv}}', name='room owner',
+         check=lambda ctx, b: b['conversation']['room'] == {
+             'can_post': False, 'logged_in': True, 'role': 'guest', 'viewers': 'read'}),
+    Case('POST', f'{V1}/conversations/{{conversation_id}}/messages', 201, 'owner', radio=True,
+         setup=_room_radio(acl=2), url=f'{V1}/conversations/{{rconv}}/messages', name='room',
+         json={'text': 'a post'},
+         check=lambda ctx, b: b['message']['own'] and b['message']['conversation']
+         == ctx.vars['rconv']),
+    Case('POST', f'{V1}/conversations/{{conversation_id}}/messages', 409, 'owner', radio=True,
+         setup=_room_radio(), url=f'{V1}/conversations/{{rconv}}/messages',
+         json={'text': 'hi'}, check=lambda ctx, b: b['error']['code'] == 'login_required'
+         and ctx.device.commands.called('send_msg') == []),
+    Case('POST', f'{V1}/conversations/{{conversation_id}}/messages', 409, 'owner', radio=True,
+         setup=_room_radio(acl=0), url=f'{V1}/conversations/{{rconv}}/messages',
+         name='guest', json={'text': 'hi'},
+         check=lambda ctx, b: b['error']['code'] == 'read_only'),
+    Case('POST', f'{V1}/conversations/{{conversation_id}}/messages', 201, 'viewer', radio=True,
+         setup=_room_radio('post', acl=2, viewer_send=True), name='viewer room post',
+         url=f'{V1}/conversations/{{rconv}}/messages', json={'text': 'hi'}),
+    Case('POST', f'{V1}/conversations/{{conversation_id}}/messages', 403, 'viewer', radio=True,
+         setup=_room_radio('read', acl=2, viewer_send=True), name='viewer read-only room',
+         url=f'{V1}/conversations/{{rconv}}/messages', json={'text': 'hi'},
+         check=lambda ctx, b: ctx.device.commands.called('send_msg') == []),
+    Case('POST', f'{V1}/conversations/{{conversation_id}}/messages', 403, 'viewer', radio=True,
+         setup=_room_radio('hidden', viewer_send=True), name='viewer hidden room',
+         url=f'{V1}/conversations/{{rconv}}/messages', json={'text': 'hi'}),
     # -- operations -------------------------------------------------------------
     Case('GET', f'{V1}/capabilities', 200, 'owner',
          check=lambda ctx, b: {'kind': 'device.cli', 'cancellable': False, 'sensitive': True,
@@ -560,6 +678,7 @@ NOT_COVERED = {
     ('issueToken', '429'): 'rate limit, tests/test_auth_web.py',
     ('changePassword', '429'): 'rate limit, tests/test_auth.py',
     ('startOperation', '429'): 'operation caps, tests/test_operations.py',
+    ('loginRoom', '429'): 'operation caps, tests/test_operations.py',
     ('openEventStream', '101'): 'a WebSocket, tests/test_ws_live.py',
 }
 

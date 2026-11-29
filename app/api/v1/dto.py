@@ -226,3 +226,39 @@ def device(row: Optional[Dict], connected: bool, owner: bool = False) -> Dict:
     for key in DEVICE_RADIO:
         out[key] = _num(info.get(key))
     return out
+
+
+# -- room servers (R18) ---------------------------------------------------------------
+
+def room(row: Dict, state: Dict, owner: bool, viewer_send: Optional[bool] = None) -> Dict:
+    """A room_summaries row and the radio's session with it. Viewers get an
+    allow-list of their own (never has_password, auto_login, the session)."""
+    from app.domain.rooms import can_post as role_can_post
+    pk = (row.get('public_key') or '').lower()
+    viewers = row.get('viewers') or 'hidden'
+    state = state or {}
+    may = bool(state.get('logged_in')) and role_can_post(state.get('role'))
+    out = {
+        'public_key': pk,
+        'name': row.get('name') or pk[:12],
+        'conversation': conversation_for_dm(pk),
+        'viewers': viewers,
+        'can_post': may if owner else (may and viewers == 'post' and bool(viewer_send)),
+    }
+    if not owner:
+        return out
+    out.update({
+        'has_password': bool(row.get('has_password')),
+        'auto_login': bool(row.get('auto_login')),
+        'muted': bool(row.get('muted')),
+        'last_login_at': _int(row.get('last_login_at')),
+        'last_login_role': row.get('last_login_role') or None,
+        'session': {
+            'logged_in': bool(state.get('logged_in')),
+            'role': state.get('role') or None,
+            'logged_in_at': _num(state.get('logged_in_at')),
+            'last_heard': _num(state.get('last_heard')),
+            'stale': bool(state.get('stale')),
+        },
+    })
+    return out

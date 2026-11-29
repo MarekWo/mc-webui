@@ -1415,6 +1415,181 @@
         ],
         "type": "object"
       },
+      "Room": {
+        "description": "A room server contact (type 3)",
+        "properties": {
+          "auto_login": {
+            "description": "Owners only: logged in again after a connect and periodically (needs a saved password)",
+            "type": "boolean"
+          },
+          "can_post": {
+            "description": "The caller may post now",
+            "type": "boolean"
+          },
+          "conversation": {
+            "description": "d:<public key>: its posts",
+            "type": "string"
+          },
+          "has_password": {
+            "description": "Owners only: a password is saved",
+            "type": "boolean"
+          },
+          "last_login_at": {
+            "description": "Owners only",
+            "nullable": true,
+            "type": "integer"
+          },
+          "last_login_role": {
+            "description": "Owners only",
+            "enum": [
+              "admin",
+              "read_write",
+              "read_only",
+              "guest"
+            ],
+            "nullable": true,
+            "type": "string"
+          },
+          "muted": {
+            "description": "Owners only: posts do not notify",
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "public_key": {
+            "type": "string"
+          },
+          "session": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/RoomSession"
+              }
+            ],
+            "description": "Owners only"
+          },
+          "viewers": {
+            "description": "What viewers may do: hidden (nothing), read, post",
+            "enum": [
+              "hidden",
+              "read",
+              "post"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "can_post",
+          "conversation",
+          "name",
+          "public_key",
+          "viewers"
+        ],
+        "type": "object"
+      },
+      "RoomEnvelope": {
+        "properties": {
+          "room": {
+            "$ref": "#/components/schemas/Room"
+          }
+        },
+        "required": [
+          "room"
+        ],
+        "type": "object"
+      },
+      "RoomList": {
+        "properties": {
+          "rooms": {
+            "items": {
+              "$ref": "#/components/schemas/Room"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "rooms"
+        ],
+        "type": "object"
+      },
+      "RoomLogin": {
+        "properties": {
+          "password": {
+            "description": "Absent: the saved one (none saved: blank, which resumes an existing ACL entry); empty: blank",
+            "type": "string"
+          },
+          "save": {
+            "description": "Keep the given password (sealed) for re-logins",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "RoomSession": {
+        "description": "The radio's session with the room (in memory; a restart forgets it)",
+        "properties": {
+          "last_heard": {
+            "description": "Last text from the room (unix seconds)",
+            "nullable": true,
+            "type": "number"
+          },
+          "logged_in": {
+            "type": "boolean"
+          },
+          "logged_in_at": {
+            "description": "Unix seconds",
+            "nullable": true,
+            "type": "number"
+          },
+          "role": {
+            "description": "guest cannot post (the room drops it without an ACK)",
+            "enum": [
+              "admin",
+              "read_write",
+              "read_only",
+              "guest"
+            ],
+            "nullable": true,
+            "type": "string"
+          },
+          "stale": {
+            "description": "The radio reconnected since the login: the room may have stopped pushing posts; log in again",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "last_heard",
+          "logged_in",
+          "logged_in_at",
+          "role",
+          "stale"
+        ],
+        "type": "object"
+      },
+      "RoomUpdate": {
+        "properties": {
+          "auto_login": {
+            "type": "boolean"
+          },
+          "muted": {
+            "type": "boolean"
+          },
+          "password": {
+            "description": "Write-only; null or empty forgets the saved one",
+            "nullable": true,
+            "type": "string"
+          },
+          "viewers": {
+            "enum": [
+              "hidden",
+              "read",
+              "post"
+            ],
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "SendRequest": {
         "properties": {
           "text": {
@@ -2595,7 +2770,7 @@
         "x-mc-role": "viewer"
       },
       "post": {
-        "description": "201 once the radio took it. 504: no answer from the radio, the message may still have gone out. A DM is then retried in the background; follow message.updated events and delivery. Viewers only with viewer_can_send, and only to chat contacts (403 for repeaters, rooms, sensors).",
+        "description": "201 once the radio took it. 504: no answer from the radio, the message may still have gone out. A DM is then retried in the background; follow message.updated events and delivery. Viewers only with viewer_can_send, and only to chat contacts and to rooms shared with viewers post (403 for repeaters, sensors and other rooms). A room post: 409 login_required without a session, 409 read_only for the guest role, before anything is sent.",
         "operationId": "sendMessage",
         "parameters": [
           {
@@ -2639,6 +2814,9 @@
             "$ref": "#/components/responses/Error"
           },
           "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
             "$ref": "#/components/responses/Error"
           },
           "502": {
@@ -3171,6 +3349,245 @@
         "x-mc-role": "owner"
       }
     },
+    "/api/v1/rooms": {
+      "get": {
+        "description": "Owners: every room server contact. Viewers: the rooms shared with them, without the owner-only fields.",
+        "operationId": "listRooms",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoomList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Room servers",
+        "tags": [
+          "rooms"
+        ],
+        "x-mc-role": "viewer"
+      }
+    },
+    "/api/v1/rooms/{public_key}": {
+      "get": {
+        "description": "404 also for a room not shared with viewers.",
+        "operationId": "getRoom",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "public_key",
+            "required": true,
+            "schema": {
+              "description": "64 hex",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoomEnvelope"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "One room server",
+        "tags": [
+          "rooms"
+        ],
+        "x-mc-role": "viewer"
+      },
+      "patch": {
+        "operationId": "updateRoom",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "public_key",
+            "required": true,
+            "schema": {
+              "description": "64 hex",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoomUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoomEnvelope"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Saved password, auto-login, what viewers may do, mute",
+        "tags": [
+          "rooms"
+        ],
+        "x-mc-role": "owner"
+      }
+    },
+    "/api/v1/rooms/{public_key}/login": {
+      "post": {
+        "description": "Starts a room.login operation; follow it like any other. A wrong password and an unreachable room both fail with RadioTimeout; a room with read-only access may grant the guest role to any password.",
+        "operationId": "loginRoom",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "public_key",
+            "required": true,
+            "schema": {
+              "description": "64 hex",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoomLogin"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OperationEnvelope"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Log in to a room",
+        "tags": [
+          "rooms"
+        ],
+        "x-mc-role": "owner"
+      }
+    },
+    "/api/v1/rooms/{public_key}/logout": {
+      "post": {
+        "description": "Local: the room keeps the login and may still push posts (they are stored). Turns auto_login off.",
+        "operationId": "logoutRoom",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "public_key",
+            "required": true,
+            "schema": {
+              "description": "64 hex",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoomEnvelope"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Log out of a room",
+        "tags": [
+          "rooms"
+        ],
+        "x-mc-role": "owner"
+      }
+    },
     "/api/v1/server": {
       "get": {
         "description": "The first call of a client: features and auth setup, no credentials needed.",
@@ -3303,6 +3720,9 @@
     },
     {
       "name": "operations"
+    },
+    {
+      "name": "rooms"
     },
     {
       "name": "server"

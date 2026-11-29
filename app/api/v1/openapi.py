@@ -51,6 +51,8 @@ NS = nullable(S)
 NI = nullable(I)
 NN = nullable({'type': 'number'})
 ROLE = {'type': 'string', 'enum': ['owner', 'viewer']}
+ROOM_ROLES = ('admin', 'read_write', 'read_only', 'guest')
+VIEWER_MODES_DOC = ('hidden', 'read', 'post')
 
 
 def array(items: dict) -> dict:
@@ -308,6 +310,45 @@ SCHEMAS = {
         'quick': {'type': 'boolean', 'description': 'POST waits up to 5 s for it'},
     }),
     'CapabilityList': obj({'capabilities': array(ref('Capability'))}),
+    # -- room servers (R18) --------------------------------------------------------
+    'RoomSession': obj({
+        'logged_in': B,
+        'role': {**nullable({'type': 'string', 'enum': list(ROOM_ROLES)}),
+                 'description': 'guest cannot post (the room drops it without an ACK)'},
+        'logged_in_at': {**NN, 'description': 'Unix seconds'},
+        'last_heard': {**NN, 'description': 'Last text from the room (unix seconds)'},
+        'stale': {'type': 'boolean', 'description': 'The radio reconnected since the '
+                  'login: the room may have stopped pushing posts; log in again'},
+    }, description="The radio's session with the room (in memory; a restart forgets it)"),
+    'Room': obj({
+        'public_key': S, 'name': S,
+        'conversation': {**S, 'description': 'd:<public key>: its posts'},
+        'viewers': {'type': 'string', 'enum': list(VIEWER_MODES_DOC),
+                    'description': 'What viewers may do: hidden (nothing), read, post'},
+        'can_post': {'type': 'boolean', 'description': 'The caller may post now'},
+        'has_password': {**B, 'description': 'Owners only: a password is saved'},
+        'auto_login': {**B, 'description': 'Owners only: logged in again after a connect '
+                       'and periodically (needs a saved password)'},
+        'muted': {**B, 'description': 'Owners only: posts do not notify'},
+        'last_login_at': {**NI, 'description': 'Owners only'},
+        'last_login_role': {**nullable({'type': 'string', 'enum': list(ROOM_ROLES)}),
+                            'description': 'Owners only'},
+        'session': {'allOf': [ref('RoomSession')], 'description': 'Owners only'},
+    }, required=['public_key', 'name', 'conversation', 'viewers', 'can_post'],
+       description='A room server contact (type 3)'),
+    'RoomEnvelope': obj({'room': ref('Room')}),
+    'RoomList': obj({'rooms': array(ref('Room'))}),
+    'RoomUpdate': obj({
+        'password': {**NS, 'description': 'Write-only; null or empty forgets the saved one'},
+        'auto_login': B,
+        'viewers': {'type': 'string', 'enum': list(VIEWER_MODES_DOC)},
+        'muted': B,
+    }, required=[]),
+    'RoomLogin': obj({
+        'password': {**S, 'description': 'Absent: the saved one (none saved: blank, which '
+                     'resumes an existing ACL entry); empty: blank'},
+        'save': {**B, 'description': 'Keep the given password (sealed) for re-logins'},
+    }, required=[]),
 }
 
 ERROR_RESPONSE = {'$ref': '#/components/responses/Error'}
@@ -469,11 +510,13 @@ op('GET', f'{V1}/notification-profiles', 'listNotificationProfiles',
 # -- sending (R16) -------------------------------------------------------------------------
 op('POST', f'{V1}/conversations/{{conversation_id}}/messages', 'sendMessage',
    'Send a message', tag='conversations', role='viewer_send', ok=(201, 'MessageEnvelope'),
-   errors=(400, 404, 502, 503, 504), params=CONV_ID, body='SendRequest',
+   errors=(400, 404, 409, 502, 503, 504), params=CONV_ID, body='SendRequest',
    description='201 once the radio took it. 504: no answer from the radio, the message '
                'may still have gone out. A DM is then retried in the background; follow '
                'message.updated events and delivery. Viewers only with viewer_can_send, '
-               'and only to chat contacts (403 for repeaters, rooms, sensors).')
+               'and only to chat contacts and to rooms shared with viewers post (403 for '
+               'repeaters, sensors and other rooms). A room post: 409 login_required '
+               'without a session, 409 read_only for the guest role, before anything is sent.')
 op('POST', f'{V1}/conversations/{{conversation_id}}/read', 'markConversationRead',
    'Move the read marker', tag='conversations', role='viewer_send',
    ok=(200, 'ConversationEnvelope'), errors=(400, 404), params=CONV_ID, body='ReadRequest')
@@ -501,6 +544,28 @@ op('POST', f'{V1}/operations/{{op_id}}/cancel', 'cancelOperation', 'Ask an opera
    tag='operations', role='owner', ok=(200, 'OperationEnvelope'), errors=(404, 409),
    params=OP_ID, description='A finished operation answers its state as is; 409 when the '
    'kind cannot be cancelled.')
+
+# -- room servers (R18) ----------------------------------------------------------------------
+ROOM_PK = {'public_key': {'type': 'string', 'description': '64 hex'}}
+op('GET', f'{V1}/rooms', 'listRooms', 'Room servers', tag='rooms', role='viewer',
+   ok=(200, 'RoomList'), description='Owners: every room server contact. Viewers: the '
+   'rooms shared with them, without the owner-only fields.')
+op('GET', f'{V1}/rooms/{{public_key}}', 'getRoom', 'One room server', tag='rooms',
+   role='viewer', ok=(200, 'RoomEnvelope'), errors=(404,), params=ROOM_PK,
+   description='404 also for a room not shared with viewers.')
+op('PATCH', f'{V1}/rooms/{{public_key}}', 'updateRoom',
+   'Saved password, auto-login, what viewers may do, mute', tag='rooms', role='owner',
+   ok=(200, 'RoomEnvelope'), errors=(400, 404), params=ROOM_PK, body='RoomUpdate')
+op('POST', f'{V1}/rooms/{{public_key}}/login', 'loginRoom', 'Log in to a room',
+   tag='rooms', role='owner', ok=(202, 'OperationEnvelope'), errors=(400, 404, 429, 503),
+   params=ROOM_PK, body='RoomLogin',
+   description='Starts a room.login operation; follow it like any other. A wrong password '
+               'and an unreachable room both fail with RadioTimeout; a room with read-only '
+               'access may grant the guest role to any password.')
+op('POST', f'{V1}/rooms/{{public_key}}/logout', 'logoutRoom', 'Log out of a room',
+   tag='rooms', role='owner', ok=(200, 'RoomEnvelope'), errors=(404,), params=ROOM_PK,
+   description='Local: the room keeps the login and may still push posts (they are '
+               'stored). Turns auto_login off.')
 
 # -- live stream (R16) -----------------------------------------------------------------------
 WS_PROTOCOL = '''A WebSocket (JSON text frames). Not callable as plain HTTP (400).
