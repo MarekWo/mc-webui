@@ -11,6 +11,7 @@ from typing import Optional
 
 from app.storage.connection import ConnectionProvider
 from app.storage.migrations.runner import discover, migrate
+from app.storage.server_db.auth import AuthRepository
 from app.storage.server_db.registry import RadioRegistryRepository
 from app.storage.writer import DatabaseWriter
 
@@ -28,6 +29,7 @@ class ServerDatabase:
         self.schema_version = migrate(self.path, SERVER_MIGRATIONS,
                                       backup_dir=self.backup_dir).to_version
         self.radios = RadioRegistryRepository(self._provider)
+        self.auth = AuthRepository(self._provider)
 
     def close(self, timeout: float = 2.0) -> bool:
         return self._writer.stop(timeout)

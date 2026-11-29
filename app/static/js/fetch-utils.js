@@ -67,3 +67,95 @@ async function fetchJson(url, options) {
 }
 
 window.fetchJson = fetchJson;
+
+/*
+ * Auth plumbing (R13). One wrapper around window.fetch, so the ~200 call sites
+ * stay as they are:
+ *
+ * - same-origin writes carry X-CSRF-Token (the browser session's CSRF value,
+ *   rendered into the page by _head_i18n.html);
+ * - a JSON 401 auth_required/setup_required sends the whole window (not just a
+ *   fullscreen iframe) to the login page, and a 403 csrf_failed reloads once
+ *   (the session was replaced in another tab).
+ */
+(function () {
+    if (window.__mcFetchWrapped || typeof window.fetch !== 'function') return;
+    window.__mcFetchWrapped = true;
+    const origFetch = window.fetch.bind(window);
+
+    function csrfValue() {
+        return (window.MC_AUTH && window.MC_AUTH.csrf) || '';
+    }
+
+    function sameOrigin(input) {
+        try {
+            const url = new URL(typeof input === 'string' ? input : (input && input.url) || '',
+                                window.location.href);
+            return url.origin === window.location.origin;
+        } catch (e) {
+            return false;
+        }
+    }
+
+    function goToLogin(setup) {
+        const top = window.top || window;
+        if (setup) { top.location.href = '/setup'; return; }
+        const next = top.location.pathname + top.location.search;
+        top.location.href = '/login' + (next && next !== '/' ? '?next=' + encodeURIComponent(next) : '');
+    }
+
+    window.fetch = async function (input, init) {
+        init = init || {};
+        // Every same-origin request carries it: writes need it, and so do the
+        // few GETs that transmit on the radio (app/auth/roles.py TRANSMITTING_GETS).
+        if (sameOrigin(input) && csrfValue()) {
+            const headers = new Headers(init.headers || (input && input.headers) || undefined);
+            if (!headers.has('X-CSRF-Token')) headers.set('X-CSRF-Token', csrfValue());
+            init = Object.assign({}, init, { headers: headers });
+        }
+        const resp = await origFetch(input, init);
+        if ((resp.status === 401 || resp.status === 403) && sameOrigin(input)
+                && (resp.headers.get('Content-Type') || '').includes('application/json')) {
+            resp.clone().json().then(body => {
+                const err = body && body.error;
+                if (err === 'auth_required' || err === 'invalid_token') goToLogin(false);
+                else if (err === 'setup_required') goToLogin(true);
+                else if (err === 'csrf_failed') {
+                    // At most one reload a minute, so a persistent failure cannot loop.
+                    const last = Number(sessionStorage.getItem('mcCsrfReloadAt') || 0);
+                    if (Date.now() - last > 60000) {
+                        sessionStorage.setItem('mcCsrfReloadAt', String(Date.now()));
+                        window.location.reload();
+                    }
+                }
+            }).catch(() => {});
+        }
+        return resp;
+    };
+
+    // Socket.IO: `auth` as a function is evaluated on every (re)connect.
+    window.mcSocketAuth = function (cb) {
+        cb({ csrf: csrfValue() });
+    };
+    // Settings → "Sign out" (base.html).
+    document.addEventListener('click', (event) => {
+        const btn = event.target && event.target.closest && event.target.closest('#authLogoutBtn');
+        if (!btn) return;
+        btn.disabled = true;
+        origFetch('/logout', { method: 'POST', headers: { 'Accept': 'application/json' } })
+            .finally(() => { (window.top || window).location.href = '/login'; });
+    });
+
+    window.mcWatchSocketAuth = function (socket) {
+        if (!socket || typeof socket.on !== 'function') return;
+        socket.on('connect_error', (err) => {
+            const reason = err && err.message;
+            if (reason === 'auth_required' || reason === 'csrf_failed') {
+                socket.disconnect();
+                goToLogin(false);
+            } else if (reason === 'forbidden') {
+                socket.disconnect();
+            }
+        });
+    };
+})();

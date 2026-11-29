@@ -19,8 +19,11 @@ PAGES = ['/', '/console', '/contacts/add', '/contacts/existing', '/contacts/mana
          '/contacts/pending', '/dm', '/logs', '/path-analyzer', '/repeaters',
          '/repeaters/manage']
 
-COVERED = set(PAGES) | {'/health', '/health/strict', '/i18n/<path:filename>',
-                        '/static/<path:filename>'}
+# The auth pages (R13) are covered by tests/test_auth_web.py.
+AUTH_PAGES = {'/login', '/setup', '/logout', '/devices'}
+
+COVERED = set(PAGES) | AUTH_PAGES | {'/health', '/health/strict', '/i18n/<path:filename>',
+                                     '/static/<path:filename>'}
 
 
 def test_every_non_api_rule_is_covered(app):

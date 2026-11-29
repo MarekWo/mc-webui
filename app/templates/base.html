@@ -54,6 +54,11 @@
     {% block extra_head %}{% endblock %}
 </head>
 <body>
+    {% if auth_mode == 'off' %}
+    <div class="alert alert-warning rounded-0 mb-0 py-1 px-3 small text-center" role="alert" id="authOffBanner">
+        <i class="bi bi-exclamation-triangle"></i> {{ t('auth.off_banner') }}
+    </div>
+    {% endif %}
     <!-- Navbar -->
     <nav class="navbar navbar-dark bg-primary">
         <div class="container-fluid">
@@ -237,6 +242,15 @@
                     <i class="bi bi-cpu" style="font-size: 1.5rem;"></i>
                     <span>{{ t('menu.device_info') }}</span>
                 </button>
+                {% if auth_mode == 'on' and auth_role == 'owner' %}
+                <button id="devicesBtn" class="list-group-item list-group-item-action d-flex align-items-center gap-3" data-bs-toggle="modal" data-bs-target="#devicesModal" data-bs-dismiss="offcanvas">
+                    <i class="bi bi-phone" style="font-size: 1.5rem;"></i>
+                    <div>
+                        <span>{{ t('devices.title') }}</span>
+                        <small class="d-block text-muted">{{ t('menu.devices_desc') }}</small>
+                    </div>
+                </button>
+                {% endif %}
                 <button id="logsBtn" data-demo-lock="hide" class="list-group-item list-group-item-action d-flex align-items-center gap-3" data-bs-toggle="modal" data-bs-target="#logsModal" data-bs-dismiss="offcanvas">
                     <i class="bi bi-journal-text" style="font-size: 1.5rem;"></i>
                     <div>
@@ -1228,29 +1242,24 @@
                         </div>
                     </div>
 
-                    {% if demo_mode and demo_has_unlock_code %}
+                    {% if auth_mode == 'on' %}
                     <div class="demo-unlock-box" data-demo-lock-exempt>
-                        {% if demo_unlocked %}
+                        {% if auth_role == 'owner' %}
                         <div class="d-flex align-items-center justify-content-between gap-2">
                             <div class="small text-success">
-                                <i class="bi bi-shield-check"></i> {{ t('demo.unlocked_state') }}
+                                <i class="bi bi-shield-check"></i> {{ t('auth.signed_in_owner') }}
                             </div>
-                            <button type="button" class="btn btn-outline-secondary btn-sm" id="demoLockBtn">
-                                {{ t('demo.lock_btn') }}
+                            <button type="button" class="btn btn-outline-secondary btn-sm" id="authLogoutBtn">
+                                {{ t('auth.logout') }}
                             </button>
                         </div>
                         {% else %}
-                        <label class="form-label small mb-1" for="demoUnlockInput">
-                            <i class="bi bi-key"></i> {{ t('demo.unlock_label') }}
-                        </label>
-                        <div class="input-group input-group-sm">
-                            <input type="password" class="form-control form-control-sm" id="demoUnlockInput"
-                                   autocomplete="off" placeholder="{{ t('demo.unlock_ph') }}">
-                            <button class="btn btn-primary" type="button" id="demoUnlockBtn">
-                                {{ t('demo.unlock_btn') }}
-                            </button>
+                        <div class="d-flex align-items-center justify-content-between gap-2">
+                            <div class="small">
+                                <i class="bi bi-key"></i> {{ t('auth.viewer_hint') }}
+                            </div>
+                            <a class="btn btn-primary btn-sm" href="/login">{{ t('auth.login.submit') }}</a>
                         </div>
-                        <div class="form-text small" id="demoUnlockHint">{{ t('demo.unlock_hint') }}</div>
                         {% endif %}
                     </div>
                     {% endif %}

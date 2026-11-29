@@ -14,7 +14,7 @@ The expected answers live in tests/snapshots/api_contract.json, keyed
 cases). Values are never stored, so timestamps and ids do not make the
 snapshot host- or Docker-specific; the build info is fixed per test because
 /api/check-update branches on it. The network (``requests``), the observer's
-MQTT reload thread and the 1 s wrong-demo-code delay are stubbed.
+MQTT reload thread is stubbed.
 
 A failure means the HTTP contract the page relies on changed. That may be
 intended (stage 3 rebuilds /api on services), but it has to be a decision.
@@ -43,6 +43,8 @@ from types import SimpleNamespace
 from typing import Callable, Optional, Tuple
 
 import pytest
+
+from tests.conftest import signed_in_client
 
 pytest.importorskip('meshcore', reason='app.main needs the meshcore lib')
 
@@ -493,8 +495,6 @@ CASES = [
     G('/api/updater/status', variant='updater unreachable'),
     P('/api/updater/trigger', variant='updater unreachable'),
     P('/api/i18n/reload'),
-    P('/api/demo/unlock', json={'code': 'wrong'}),
-    P('/api/demo/lock'),
 
     # --- console ------------------------------------------------------------
     G('/api/console/history', setup=_console_history),
@@ -677,7 +677,7 @@ def contract_ctx(request, make_app, db, monkeypatch, offline, no_side_threads):
         app = make_app(manager=device.dm)
     else:
         app = make_app()
-    with app.test_client() as test_client:
+    with signed_in_client(app) as test_client:
         yield SimpleNamespace(client=test_client, app=app, db=db, device=device, ids=ids,
                               monkeypatch=monkeypatch)
 
@@ -711,7 +711,8 @@ def test_contract(case, state, contract_ctx, snapshot):
 def test_every_api_rule_is_pinned_or_excused(app):
     rules = set()
     for rule in app.url_map.iter_rules():
-        if rule.rule.startswith('/api'):
+        # /api/v1 has its own contract (OpenAPI, tests/test_api_v1_*.py).
+        if rule.rule.startswith('/api') and not rule.rule.startswith('/api/v1/'):
             for method in rule.methods - {'HEAD', 'OPTIONS'}:
                 rules.add(f'{method} {rule.rule}')
     pinned = {f'{c.method} {c.rule}' for c in CASES}

@@ -39,12 +39,14 @@ function connectWebSocket() {
     try {
         // Default transports — see the note in app.js connectChatSocket().
         socket = io(wsUrl + '/console', {
+            auth: window.mcSocketAuth,
             reconnection: true,
             reconnectionAttempts: Infinity,
             reconnectionDelay: 1000,
             reconnectionDelayMax: 5000,
             timeout: 20000
         });
+        window.mcWatchSocketAuth(socket);
 
         // Connection events
         socket.on('connect', () => {

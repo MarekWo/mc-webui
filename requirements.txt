@@ -23,6 +23,10 @@ Pillow==10.1.0
 # HTTP Client for MeshCore Bridge communication
 requests==2.31.0
 
+# Owner password hashing (v3 R13, ADR-003: Argon2id). No armv7 wheels for
+# argon2-cffi-bindings/cffi: the image build compiles them (gcc + libffi-dev)
+argon2-cffi==25.1.0
+
 # Cryptography for pkt_payload computation (AES-128-ECB)
 pycryptodome==3.21.0
 

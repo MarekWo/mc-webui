@@ -1,7 +1,8 @@
 /**
- * Demo mode — the visible half of the guard.
+ * Viewer role (demo mode) — the visible half of the guard.
  *
- * The server already refuses these actions (app/demo_guard.py); this file exists
+ * Since 3.0 (R13) a demo visitor is a viewer and the server refuses these
+ * actions (app/auth/roles.py); this file exists
  * so a visitor sees *why* a control does nothing instead of clicking it and
  * getting an error. Greying out rather than hiding is deliberate: the instance
  * is shared to show mc-webui off, and a feature nobody can see is a feature
@@ -25,13 +26,13 @@
 (function () {
     'use strict';
 
-    const CFG = window.MC_DEMO || {};
     const LOCK_CLASS = 'demo-locked';
     const CONTROLS = 'input, select, textarea, button, a.btn, [contenteditable="true"]';
 
-    /** Locked = demo is on and this visitor has not proved they are the operator. */
+    /** Locked = this visitor is a viewer, not the signed-in owner. */
     function isLocked() {
-        return !!CFG.enabled && !CFG.unlocked;
+        const auth = window.MC_AUTH || {};
+        return auth.mode === 'on' && auth.role === 'viewer';
     }
 
     function tr(key, fallback) {
@@ -123,19 +124,21 @@
 
     /**
      * A stale page, an un-marked control or a direct call can still reach a
-     * locked endpoint. The server answers 403 demo_locked; turn that into the
+     * locked endpoint. The server answers 403 forbidden; turn that into the
      * same message rather than whatever "failed" text the caller would show.
+     * Only for writes: a refused background read stays silent.
      */
     function interceptFetch() {
         const original = window.fetch;
         if (!original || original.__demoWrapped) return;
 
         const wrapped = function (input, init) {
+            const method = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();
             return original.call(this, input, init).then(function (response) {
-                if (response.status === 403) {
+                if (response.status === 403 && method !== 'GET' && method !== 'HEAD') {
                     // Peek without consuming: the caller still needs the body.
                     response.clone().json().then(function (body) {
-                        if (body && body.error === 'demo_locked') notifyBlocked();
+                        if (body && body.error === 'forbidden') notifyBlocked();
                     }).catch(function () { /* not JSON — not ours */ });
                 }
                 return response;
@@ -145,93 +148,13 @@
         window.fetch = wrapped;
     }
 
-    // ============================================================
-    // Unlocking
-    // ============================================================
-
-    /** Trade the code for the cookie. Resolves true when the page should reload. */
-    window.demoUnlock = function (code) {
-        return fetch('/api/demo/unlock', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ code: code }),
-        }).then(function (r) { return r.json().catch(function () { return {}; }); })
-          .then(function (data) { return !!(data && data.success); });
-    };
-
-    /** Drop the cookie and go back to being a visitor. */
-    window.demoLock = function () {
-        return fetch('/api/demo/lock', { method: 'POST' })
-            .then(function () { return true; })
-            .catch(function () { return false; });
-    };
-
     window.demoIsLocked = isLocked;
-
-    // ============================================================
-    // The unlock box in Settings
-    // ============================================================
-
-    /**
-     * Wired whenever demo mode is on at all — not only while locked — because
-     * the "lock again" button exists precisely in the unlocked state, which the
-     * lock pass below returns early from.
-     */
-    function wireUnlockBox() {
-        const input = document.getElementById('demoUnlockInput');
-        const unlockBtn = document.getElementById('demoUnlockBtn');
-        const lockBtn = document.getElementById('demoLockBtn');
-        const hint = document.getElementById('demoUnlockHint');
-
-        if (unlockBtn && input) {
-            const submit = function () {
-                const code = input.value.trim();
-                if (!code) return;
-
-                unlockBtn.disabled = true;
-                window.demoUnlock(code).then(function (ok) {
-                    if (ok) {
-                        // Every locked control on every open page was rendered
-                        // for a visitor; a reload is the honest way to redraw.
-                        window.location.reload();
-                        return;
-                    }
-                    unlockBtn.disabled = false;
-                    input.value = '';
-                    input.classList.add('is-invalid');
-                    if (hint) {
-                        hint.textContent = tr('demo.unlock_bad', 'That code was not accepted.');
-                        hint.classList.add('text-danger');
-                    }
-                });
-            };
-
-            unlockBtn.addEventListener('click', submit);
-            input.addEventListener('keydown', function (event) {
-                if (event.key === 'Enter') {
-                    event.preventDefault();
-                    submit();
-                }
-            });
-        }
-
-        if (lockBtn) {
-            lockBtn.addEventListener('click', function () {
-                lockBtn.disabled = true;
-                window.demoLock().then(function () { window.location.reload(); });
-            });
-        }
-    }
 
     // ============================================================
     // Start
     // ============================================================
 
     function start() {
-        if (!CFG.enabled) return;
-
-        wireUnlockBox();
-
         if (!isLocked()) return;
 
         document.documentElement.classList.add('demo-mode-locked');

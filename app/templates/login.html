@@ -1,0 +1,17 @@
+{% extends "_auth_layout.html" %}
+{% block title %}{{ t('auth.login.title') }}{% endblock %}
+{% block heading %}{{ t('auth.login.title') }}{% endblock %}
+{% block content %}
+<form method="post" action="/login" autocomplete="on">
+    <input type="hidden" name="csrf" value="{{ form_csrf }}">
+    <input type="hidden" name="next" value="{{ next }}">
+    <input type="text" name="username" value="owner" autocomplete="username" hidden>
+    <div class="mb-3">
+        <label for="password" class="form-label">{{ t('auth.password') }}</label>
+        <input type="password" class="form-control" id="password" name="password"
+               autocomplete="current-password" required autofocus>
+    </div>
+    <button type="submit" class="btn btn-primary w-100">{{ t('auth.login.submit') }}</button>
+</form>
+<p class="text-muted small mt-3 mb-0">{{ t('auth.login.forgot_hint') }}</p>
+{% endblock %}

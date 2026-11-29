@@ -1,0 +1,7 @@
+{% extends "_auth_layout.html" %}
+{% block title %}{{ t('auth.forbidden.title') }}{% endblock %}
+{% block heading %}{{ t('auth.forbidden.title') }}{% endblock %}
+{% block content %}
+<p>{{ t('auth.forbidden.text') }}</p>
+<a class="btn btn-primary w-100" href="/login?next={{ request.path|urlencode }}">{{ t('auth.login.submit') }}</a>
+{% endblock %}

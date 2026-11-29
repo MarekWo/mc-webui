@@ -34,9 +34,11 @@
     // --- WebSocket ---
     // Default transports — see the note in app.js connectChatSocket().
     const socket = io('/logs', {
+        auth: window.mcSocketAuth,
         reconnection: true,
         reconnectionDelay: 2000,
     });
+    window.mcWatchSocketAuth(socket);
 
     socket.on('connect', () => {
         setStatus('live');

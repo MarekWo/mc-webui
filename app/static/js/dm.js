@@ -156,10 +156,12 @@ function connectChatSocket() {
     const wsUrl = window.location.origin;
     // Default transports — see the note in app.js connectChatSocket().
     chatSocket = io(wsUrl + '/chat', {
+        auth: window.mcSocketAuth,
         reconnection: true,
         reconnectionDelay: 2000,
         reconnectionDelayMax: 10000,
     });
+    window.mcWatchSocketAuth(chatSocket);
 
     chatSocket.on('connect', () => {
         console.log('DM: SocketIO connected to /chat');

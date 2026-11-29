@@ -1,0 +1,182 @@
+"""Who may call what: the policy tables (ADR-003 roles, R13).
+
+Keyed on ``"<METHOD> <url rule>"`` (Flask's rule string, e.g.
+``GET /api/channels/<int:index>/qr``), not on path regexes, so a route is
+classified once whatever its arguments. HEAD and OPTIONS count as GET.
+
+- PUBLIC: anyone, logged in or not.
+- A viewer may GET only what is in VIEWER_READ (default deny: a new GET route
+  is owner-only until someone lists it here). tests/test_auth_policy.py fails
+  when a GET rule is in no table, so nobody forgets to decide.
+- OWNER_READ lists the GETs a viewer may NOT have, explicitly, for that test:
+  secrets (channel QR, backups, logs, console history, diagnostics captures,
+  MQTT broker credentials) and GETs that transmit (repeater requests go over
+  the air on the owner's login session).
+- Writes are owner-only, except VIEWER_SEND when ``viewer_can_send`` is on.
+"""
+
+from typing import Optional
+
+PUBLIC = frozenset({
+    'GET /static/<path:filename>',
+    'GET /i18n/<path:filename>',
+    'GET /health',
+    'GET /health/strict',
+    # The host-side update scripts poll it without credentials.
+    'GET /api/version',
+    'GET /login', 'POST /login',
+    'GET /setup', 'POST /setup',
+    'POST /logout',
+    # Native clients exchange a pairing code or the password for a token.
+    'POST /api/v1/auth/pair',
+    'POST /api/v1/auth/token',
+    'GET /api/v1/server',
+})
+
+VIEWER_PAGES = frozenset({
+    'GET /',
+    'GET /dm',
+    'GET /contacts/manage',
+    'GET /contacts/add',
+    'GET /contacts/pending',
+    'GET /contacts/existing',
+    'GET /path-analyzer',
+    'GET /repeaters',
+})
+
+OWNER_PAGES = frozenset({
+    'GET /console',
+    'GET /logs',
+    'GET /repeaters/manage',
+    'GET /devices',
+})
+
+VIEWER_READ = frozenset({
+    'GET /api/status',
+    'GET /api/messages',
+    'GET /api/messages/meta',
+    'GET /api/messages/<int:msg_id>/meta',
+    'GET /api/messages/updates',
+    'GET /api/messages/search',
+    'GET /api/path-analyzer/messages',
+    'GET /api/archives',
+    'GET /api/contacts',
+    'GET /api/contacts/cached',
+    'GET /api/contacts/detailed',
+    'GET /api/contacts/<pubkey>/paths',
+    'GET /api/contacts/<pubkey>/no_auto_flood',
+    'GET /api/contacts/repeaters',
+    'GET /api/contacts/protected',
+    'GET /api/contacts/blocked-names',
+    'GET /api/contacts/blocked-names-list',
+    'GET /api/contacts/pending',
+    'GET /api/contacts/settings',
+    'GET /api/contacts/cleanup-settings',
+    'GET /api/advertisements',
+    'GET /api/channels',                  # keys blanked for non-owners
+    'GET /api/channels/scopes',
+    'GET /api/channels/muted',
+    'GET /api/channels/favorites',
+    'GET /api/dm/conversations',
+    'GET /api/dm/messages',
+    'GET /api/dm/updates',
+    'GET /api/dm/auto_retry',
+    'GET /api/read_status',
+    'GET /api/notification-profiles',
+    'GET /api/chat/settings',
+    'GET /api/ui/settings',
+    'GET /api/device/info',
+    'GET /api/device/stats',
+    'GET /api/device/commands',
+    'GET /api/device/settings',
+    'GET /api/regions',
+    'GET /api/analyzers',
+    'GET /api/retention-settings',
+    'GET /api/observer/settings',
+    'GET /api/repeaters',
+    'GET /api/repeaters/<public_key>',
+    'GET /api/repeaters/<public_key>/session',
+    'GET /api/v1/auth/me',
+}) | VIEWER_PAGES
+
+OWNER_READ = frozenset({
+    'GET /api/channels/<int:index>/qr',
+    'GET /api/backup/list',
+    'GET /api/backup/download',
+    'GET /api/logs',
+    'GET /api/console/history',
+    'GET /api/console/output',
+    'GET /api/diagnostics/status',
+    'GET /api/diagnostics/captures/<capture_id>/download',
+    'GET /api/observer/brokers',
+    'GET /api/observer/status',        # broker hosts, users, errors
+    'GET /api/device/config',          # raw own position (device/info scrubs it)
+    'GET /api/db/size',
+    'GET /api/db/vacuum/status',
+    'GET /api/check-update',
+    'GET /api/updater/status',
+    'GET /api/repeaters/<public_key>/status',
+    'GET /api/repeaters/<public_key>/telemetry',
+    'GET /api/repeaters/<public_key>/settings',
+    'GET /api/repeaters/<public_key>/regions',
+    'GET /api/repeaters/<public_key>/neighbours',
+    'GET /api/repeaters/<public_key>/clock',
+    'GET /api/v1/auth/devices',
+    'GET /api/v1/auth/pairing-codes/current',
+    'GET /api/v1/auth/settings',
+}) | OWNER_PAGES
+
+# Writes a viewer may make when the server allows viewers to send.
+VIEWER_SEND = frozenset({
+    'POST /api/messages',
+    'POST /api/messages/<int:msg_id>/resend',
+    'POST /api/dm/messages',
+    'POST /api/read_status/mark_read',
+    'POST /api/read_status/mark_all_read',
+})
+
+# GETs that transmit on the radio. SameSite=Lax still sends the cookie on a
+# cross-site top-level navigation, so these need the CSRF header like writes.
+TRANSMITTING_GETS = frozenset({
+    'GET /api/repeaters/<public_key>/status',
+    'GET /api/repeaters/<public_key>/telemetry',
+    'GET /api/repeaters/<public_key>/settings',
+    'GET /api/repeaters/<public_key>/regions',
+    'GET /api/repeaters/<public_key>/neighbours',
+    'GET /api/repeaters/<public_key>/clock',
+})
+
+SAFE_METHODS = frozenset({'GET', 'HEAD', 'OPTIONS'})
+
+
+def rule_key(method: str, rule: Optional[str]) -> Optional[str]:
+    if rule is None:
+        return None
+    if method in SAFE_METHODS:
+        method = 'GET'
+    return f'{method} {rule}'
+
+
+def is_public(key: Optional[str]) -> bool:
+    return key in PUBLIC
+
+
+def decide(role: Optional[str], key: Optional[str], viewer_can_send: bool) -> Optional[str]:
+    """None when allowed, else the refusal: 'auth_required' or 'forbidden'.
+
+    ``key`` None means no route matched (a 404 to be): only an authenticated
+    caller learns that, so unknown paths cannot be probed anonymously.
+    """
+    if key in PUBLIC:
+        return None
+    if role is None:
+        return 'auth_required'
+    if role == 'owner' or key is None:
+        return None
+    if role != 'viewer':
+        return 'forbidden'
+    if key.startswith('GET '):
+        return None if key in VIEWER_READ else 'forbidden'
+    if key in VIEWER_SEND and viewer_can_send:
+        return None
+    return 'forbidden'

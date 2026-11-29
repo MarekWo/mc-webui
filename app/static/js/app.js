@@ -644,10 +644,12 @@ function connectChatSocket() {
     // Upgrading moves that connection out of the HTTP pool. Where the upgrade is
     // blocked (a proxy that drops Upgrade), the client stays on polling by itself.
     chatSocket = io(wsUrl + '/chat', {
+        auth: window.mcSocketAuth,
         reconnection: true,
         reconnectionDelay: 2000,
         reconnectionDelayMax: 10000,
     });
+    window.mcWatchSocketAuth(chatSocket);
 
     chatSocket.on('connect', () => {
         console.log('SocketIO connected to /chat');

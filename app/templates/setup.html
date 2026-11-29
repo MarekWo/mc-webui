@@ -1,0 +1,28 @@
+{% extends "_auth_layout.html" %}
+{% block title %}{{ t('auth.setup.title') }}{% endblock %}
+{% block heading %}{{ t('auth.setup.title') }}{% endblock %}
+{% block content %}
+<p>{{ t('auth.setup.intro') }}</p>
+<pre class="bg-body-tertiary p-2 small mb-3">docker logs mc-webui 2&gt;&amp;1 | grep "SETUP CODE"</pre>
+<form method="post" action="/setup" autocomplete="off">
+    <input type="hidden" name="csrf" value="{{ form_csrf }}">
+    <input type="text" name="username" value="owner" autocomplete="username" hidden>
+    <div class="mb-3">
+        <label for="code" class="form-label">{{ t('auth.setup.code') }}</label>
+        <input type="text" class="form-control font-monospace" id="code" name="code"
+               placeholder="XXXX-XXXX-XXXX-XXXX" required autofocus>
+    </div>
+    <div class="mb-3">
+        <label for="password" class="form-label">{{ t('auth.new_password') }}</label>
+        <input type="password" class="form-control" id="password" name="password"
+               autocomplete="new-password" minlength="8" required>
+        <div class="form-text">{{ t('auth.password_rules') }}</div>
+    </div>
+    <div class="mb-3">
+        <label for="password2" class="form-label">{{ t('auth.repeat_password') }}</label>
+        <input type="password" class="form-control" id="password2" name="password2"
+               autocomplete="new-password" minlength="8" required>
+    </div>
+    <button type="submit" class="btn btn-primary w-100">{{ t('auth.setup.submit') }}</button>
+</form>
+{% endblock %}

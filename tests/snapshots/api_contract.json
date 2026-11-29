@@ -2946,34 +2946,6 @@
   },
   "status": 202
  },
- "POST /api/demo/lock [connected]": {
-  "shape": {
-   "success": "bool",
-   "unlocked": "bool"
-  },
-  "status": 200
- },
- "POST /api/demo/lock [not connected]": {
-  "shape": {
-   "success": "bool",
-   "unlocked": "bool"
-  },
-  "status": 200
- },
- "POST /api/demo/unlock [connected]": {
-  "shape": {
-   "error": "str",
-   "success": "bool"
-  },
-  "status": 400
- },
- "POST /api/demo/unlock [not connected]": {
-  "shape": {
-   "error": "str",
-   "success": "bool"
-  },
-  "status": 400
- },
  "POST /api/device/command [connected]": {
   "shape": {
    "command": "str",

@@ -62,23 +62,31 @@ class Config:
 
         # Demo mode: the instance is shared with people who should be able to look
         # around and chat, but not reconfigure the radio, wipe data or reach the
-        # console. Everything that writes is refused unless the caller is unlocked
-        # (see app/demo_guard.py). Off by default — a private install is unaffected.
-        self.MC_DEMO = env.get('MC_DEMO', 'false').lower() == 'true'
+        # console. Since 3.0 (R13) anonymous visitors get the viewer role (and may
+        # send messages); the owner signs in with the password. Off by default.
+        # Any truthy spelling: MC_DEMO=1 on a public box must not mean "off".
+        self.MC_DEMO = env.get('MC_DEMO', 'false').strip().lower() in ('true', '1', 'yes', 'on')
 
-        # Networks that get full access without typing anything, as comma-separated
-        # CIDRs (e.g. "192.168.0.0/16,10.0.0.0/8"). Empty by default, and DELIBERATELY
-        # so: when the app is published through a tunnel or a proxy, every visitor
-        # arrives from that one address, and a network listed here would unlock the
-        # instance for all of them. demo_guard refuses to match on address alone when
-        # a forwarded header is present and MC_TRUST_PROXY is off, but the safe setup
-        # is still to leave this empty unless the port is reached directly.
+        # Retired in 3.0 (R13): read only to warn that they are ignored.
         self.MC_DEMO_TRUSTED_NETS = env.get('MC_DEMO_TRUSTED_NETS', '')
-
-        # Shared secret that unlocks the UI from anywhere — typed once in Settings,
-        # remembered in a signed cookie. Empty = no unlock code, only the networks
-        # above (or nothing at all) can write.
         self.MC_DEMO_UNLOCK_CODE = env.get('MC_DEMO_UNLOCK_CODE', '')
+
+        # Built-in authentication (v3, ADR-003): owner password, device tokens,
+        # owner/viewer roles. 'off' keeps the 2.x behaviour (everyone is owner)
+        # for installs protected by their own proxy, with a warning. Any value
+        # other than 'off' means on.
+        raw_auth = env.get('MC_AUTH', 'on').strip().lower()
+        self.MC_AUTH = 'off' if raw_auth in ('off', 'false', '0', 'no') else 'on'
+        self.MC_AUTH_RAW = raw_auth
+        # Headless installs: sets (and at every start re-applies) the owner
+        # password. Never printed by __repr__ or the logs.
+        self.MC_OWNER_PASSWORD = env.get('MC_OWNER_PASSWORD', '')
+        # Public base URL put in the pairing QR (e.g. https://mc.example.org).
+        # Empty = the scheme and host the owner's browser used.
+        self.MC_PUBLIC_URL = env.get('MC_PUBLIC_URL', '').rstrip('/')
+        # SHA-256 fingerprint of a self-signed TLS certificate in front of the
+        # server, put in the pairing QR so the app can pin it. Optional.
+        self.MC_TLS_FINGERPRINT = env.get('MC_TLS_FINGERPRINT', '')
 
         # Flask server configuration
         self.FLASK_HOST = env.get('FLASK_HOST', '0.0.0.0')

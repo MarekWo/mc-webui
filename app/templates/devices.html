@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="{{ lang }}" data-theme="light" data-bs-theme="light">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>{{ t('devices.title') }} - mc-webui</title>
+    <script>
+        (function() {
+            var theme = localStorage.getItem('mc-webui-theme') || 'light';
+            document.documentElement.setAttribute('data-theme', theme);
+            document.documentElement.setAttribute('data-bs-theme', theme);
+        })();
+    </script>
+
+    {% include "_head_i18n.html" %}
+
+    <link rel="icon" type="image/png" sizes="32x32" href="{{ url_for('static', filename='images/favicon-32x32.png') }}">
+    <link rel="shortcut icon" href="{{ url_for('static', filename='favicon.ico') }}">
+    <link href="{{ url_for('static', filename='vendor/bootstrap/css/bootstrap.min.css') }}" rel="stylesheet">
+    <link rel="stylesheet" href="{{ url_for('static', filename='vendor/bootstrap-icons/bootstrap-icons.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/theme.css') }}">
+    <style>
+        html, body { overflow: auto !important; height: 100%; }
+        body { background-color: var(--bg-body); color: var(--text-primary); }
+        .devices-page { max-width: 900px; margin: 0 auto; padding: 1rem; }
+        .devices-page section { margin-bottom: 1.5rem; }
+        #pairQr { max-width: 260px; width: 100%; image-rendering: pixelated; }
+        .pair-code { font-size: 1.4rem; letter-spacing: 0.1em; }
+    </style>
+</head>
+<body>
+<div class="devices-page">
+    <div id="devicesStatus" class="alert d-none" role="status"></div>
+
+    <section>
+        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+            <h2 class="h5 mb-0"><i class="bi bi-phone"></i> {{ t('devices.paired') }}</h2>
+            <div class="d-flex gap-2">
+                <button type="button" class="btn btn-primary btn-sm" id="pairBtn">
+                    <i class="bi bi-qr-code"></i> {{ t('devices.pair') }}
+                </button>
+                <button type="button" class="btn btn-outline-danger btn-sm" id="revokeAllBtn">
+                    {{ t('devices.revoke_all') }}
+                </button>
+            </div>
+        </div>
+        <div class="table-responsive">
+            <table class="table table-sm align-middle">
+                <thead>
+                    <tr>
+                        <th>{{ t('common.name') }}</th>
+                        <th>{{ t('devices.role') }}</th>
+                        <th>{{ t('devices.last_seen') }}</th>
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody id="devicesBody">
+                    <tr><td colspan="4" class="text-muted">{{ t('common.loading') }}</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </section>
+
+    <section id="pairPanel" class="card d-none">
+        <div class="card-body">
+            <h3 class="h6">{{ t('devices.pair') }}</h3>
+            <div class="row g-2 align-items-end mb-2" id="pairForm">
+                <div class="col-sm-5">
+                    <label class="form-label small" for="pairName">{{ t('devices.device_name') }}</label>
+                    <input type="text" class="form-control form-control-sm" id="pairName" maxlength="64">
+                </div>
+                <div class="col-sm-4">
+                    <label class="form-label small" for="pairRole">{{ t('devices.role') }}</label>
+                    <select class="form-select form-select-sm" id="pairRole">
+                        <option value="owner">{{ t('devices.role_owner') }}</option>
+                        <option value="viewer">{{ t('devices.role_viewer') }}</option>
+                    </select>
+                </div>
+                <div class="col-sm-3">
+                    <button type="button" class="btn btn-primary btn-sm w-100" id="pairCreateBtn">{{ t('devices.create_code') }}</button>
+                </div>
+            </div>
+            <div id="pairResult" class="text-center d-none">
+                <img id="pairQr" alt="QR">
+                <div class="pair-code font-monospace my-2" id="pairCode"></div>
+                <div class="small text-muted" id="pairCountdown"></div>
+                <div class="small text-muted">{{ t('devices.pair_hint') }}</div>
+                <button type="button" class="btn btn-outline-secondary btn-sm mt-2" id="pairCancelBtn">{{ t('common.cancel') }}</button>
+            </div>
+        </div>
+    </section>
+
+    <section>
+        <h2 class="h5"><i class="bi bi-key"></i> {{ t('devices.change_password') }}</h2>
+        <form id="passwordForm" class="row g-2" autocomplete="off">
+            <input type="text" name="username" value="owner" autocomplete="username" hidden>
+            <div class="col-sm-4">
+                <input type="password" class="form-control form-control-sm" id="pwCurrent"
+                       placeholder="{{ t('devices.current_password') }}" autocomplete="current-password" required>
+            </div>
+            <div class="col-sm-4">
+                <input type="password" class="form-control form-control-sm" id="pwNew"
+                       placeholder="{{ t('auth.new_password') }}" autocomplete="new-password" minlength="8" required>
+            </div>
+            <div class="col-sm-4">
+                <button type="submit" class="btn btn-outline-primary btn-sm w-100">{{ t('common.save') }}</button>
+            </div>
+            <div class="col-12 form-text">{{ t('devices.change_password_hint') }}</div>
+        </form>
+    </section>
+
+    <section>
+        <h2 class="h5"><i class="bi bi-sliders"></i> {{ t('common.settings') }}</h2>
+        <div class="form-check form-switch">
+            <input class="form-check-input" type="checkbox" id="viewerCanSend">
+            <label class="form-check-label" for="viewerCanSend">{{ t('devices.viewer_can_send') }}</label>
+        </div>
+        <div class="form-text mb-2" id="viewerCanSendHint">{{ t('devices.viewer_can_send_hint') }}</div>
+        <button type="button" class="btn btn-outline-secondary btn-sm" id="logoutOthersBtn">{{ t('devices.logout_others') }}</button>
+    </section>
+</div>
+<script src="{{ url_for('static', filename='js/devices.js') }}"></script>
+</body>
+</html>

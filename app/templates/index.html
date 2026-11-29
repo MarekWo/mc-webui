@@ -214,6 +214,23 @@
     </div>
 </div>
 
+<!-- Devices Modal (Full Screen, owner only, R13) -->
+<div class="modal fade" id="devicesModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-fullscreen">
+        <div class="modal-content">
+            <div class="modal-header bg-dark text-white">
+                <h5 class="modal-title"><i class="bi bi-phone"></i> {{ t('devices.title') }}</h5>
+                <button type="button" class="btn btn-outline-light" data-bs-dismiss="modal">
+                    <i class="bi bi-x-lg"></i> {{ t('common.close') }}
+                </button>
+            </div>
+            <div class="modal-body p-0">
+                <iframe id="devicesFrame" style="width: 100%; height: 100%; border: none;"></iframe>
+            </div>
+        </div>
+    </div>
+</div>
+
 <!-- My Repeaters Modal (Full Screen) -->
 <div class="modal fade" id="repeatersModal" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-fullscreen">
@@ -338,6 +355,14 @@
         }
 
         // My Repeaters modal - (re)load iframe on open for fresh data
+        const devicesModal = document.getElementById('devicesModal');
+        if (devicesModal) {
+            devicesModal.addEventListener('show.bs.modal', function () {
+                const frame = document.getElementById('devicesFrame');
+                if (frame) frame.src = '/devices';
+            });
+        }
+
         const repeatersModal = document.getElementById('repeatersModal');
         if (repeatersModal) {
             repeatersModal.addEventListener('show.bs.modal', function () {

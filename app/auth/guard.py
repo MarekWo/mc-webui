@@ -1,0 +1,297 @@
+"""The Flask and Socket.IO adapter of the auth layer (R13).
+
+One ``before_request`` on the app covers every blueprint (pages, /api, i18n,
+/api/v1). Socket.IO requests never reach it (the Socket.IO middleware wraps
+the WSGI app outside Flask), so its connect handlers call ``socket_connect``.
+
+Credentials, in order:
+
+1. ``X-MC-Token`` header: a device token (native clients). An invalid one is a
+   401, never a fall-back to the cookie.
+2. The session cookie ``mc_session_<instance id>``: the owner in a browser.
+   Unsafe methods must carry ``X-CSRF-Token``.
+3. ``MC_AUTH=off``: everyone is the owner (2.x behaviour).
+4. ``MC_DEMO``: anonymous visitors are viewers who may send.
+
+A 401 never carries ``WWW-Authenticate``: the Android wrapper would open a
+Basic-auth dialog on it.
+"""
+
+import logging
+import threading
+from typing import Dict, Optional, Set, Tuple
+from urllib.parse import quote, urlsplit
+
+from flask import g, jsonify, redirect, render_template, request
+
+from app.auth import roles
+from app.auth.service import ANONYMOUS_VIEWER, AUTH_OFF, AuthService, Principal
+
+logger = logging.getLogger(__name__)
+
+TOKEN_HEADER = 'X-MC-Token'
+CSRF_HEADER = 'X-CSRF-Token'
+SESSION_MAX_AGE = 30 * 86400
+REVALIDATE_SECONDS = 60
+
+
+def client_ip() -> Optional[str]:
+    return request.remote_addr
+
+
+def safe_next(target) -> str:
+    """A same-site relative path to return to after login, else '/'.
+
+    Browsers drop tabs and newlines and read a backslash as a slash, so
+    ``/\t/evil`` or ``/\\evil`` would become ``//evil``: any control
+    character, space or backslash is refused outright."""
+    if not isinstance(target, str) or not target.startswith('/') or len(target) > 2000:
+        return '/'
+    if any(ord(c) <= 0x20 or c == '\\' or ord(c) == 0x7f for c in target):
+        return '/'
+    if target.startswith('//'):
+        return '/'
+    parts = urlsplit(target)
+    if parts.scheme or parts.netloc:
+        return '/'
+    return target
+
+
+def request_is_https() -> bool:
+    """HTTPS as the browser sees it. The forwarded header only ever adds the
+    Secure flag, so trusting it without MC_TRUST_PROXY cannot weaken anything."""
+    return request.is_secure or request.headers.get('X-Forwarded-Proto', '').lower() == 'https'
+
+
+def is_api_path(path: str) -> bool:
+    return path.startswith('/api/')
+
+
+class AuthGuard:
+    def __init__(self, service: AuthService, mode: str = 'on', demo: bool = False):
+        self.service = service
+        # Demo mode with auth off would hand the radio to the internet: refuse.
+        if mode == 'off' and demo:
+            logger.error("MC_AUTH=off is ignored in demo mode (MC_DEMO): auth stays on")
+            mode = 'on'
+        self.mode = mode
+        self.demo = demo
+        self.cookie_name = 'mc_session_' + service.keys.instance_id[:8]
+        self._socketio = None
+        self._sockets: Dict[str, Tuple[str, Principal, str]] = {}   # sid -> (ns, principal, session_id)
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._sweeper = None
+        service.add_revoke_listener(self._on_revoked)
+
+    @property
+    def enabled(self) -> bool:
+        return self.mode != 'off'
+
+    # ------------------------------------------------------------ install
+
+    def install(self, app, socketio=None) -> None:
+        self._socketio = socketio
+        app.extensions['mc_auth'] = self
+        app.before_request(self._before_request)
+        app.after_request(self._after_request)
+
+    def viewer_can_send(self) -> bool:
+        return True if self.demo else self.service.viewer_can_send()
+
+    # ------------------------------------------------------------ principal
+
+    def _resolve(self, cookies, token, ip) -> Tuple[Optional[Principal], Optional[str], bool]:
+        """(principal, session id, bad_token)."""
+        if not self.enabled:
+            return AUTH_OFF, None, False
+        if token:
+            p = self.service.resolve_token(token, ip)
+            return p, None, p is None
+        session_id = cookies.get(self.cookie_name)
+        if session_id:
+            p = self.service.resolve_session(session_id)
+            if p is not None:
+                return p, session_id, False
+        if self.demo:
+            return ANONYMOUS_VIEWER, None, False
+        return None, None, False
+
+    def current(self) -> Optional[Principal]:
+        return getattr(g, 'mc_principal', None)
+
+    # ------------------------------------------------------------ HTTP
+
+    def _refuse(self, code: str, status: int, retry_after: float = 0):
+        if is_api_path(request.path):
+            body = {'success': False, 'error': code}
+            if code == 'forbidden':
+                body['required_role'] = 'owner'
+            resp = jsonify(body)
+            resp.status_code = status
+            if retry_after:
+                resp.headers['Retry-After'] = str(int(retry_after) + 1)
+            return resp
+        if code == 'setup_required':
+            return redirect('/setup')
+        if code in ('auth_required', 'invalid_token'):
+            nxt = safe_next(request.full_path.rstrip('?'))
+            return redirect('/login' + ('' if nxt == '/' else '?next=' + quote(nxt, safe='/')))
+        return render_template('auth_forbidden.html'), status
+
+    def _before_request(self):
+        principal, session_id, bad_token = self._resolve(
+            request.cookies, request.headers.get(TOKEN_HEADER), client_ip())
+        g.mc_principal = principal
+        g.mc_session_id = session_id
+        if not self.enabled:
+            return None
+        rule = request.url_rule.rule if request.url_rule is not None else None
+        key = roles.rule_key(request.method, rule)
+        if roles.is_public(key):
+            return None
+        if bad_token:
+            return self._refuse('invalid_token', 401)
+        if principal is None and not self.service.has_password():
+            return self._refuse('setup_required', 401)
+        refusal = roles.decide(principal.role if principal else None, key, self.viewer_can_send())
+        if refusal:
+            return self._refuse(refusal, 401 if refusal == 'auth_required' else 403)
+        g.mc_rule_key = key
+        needs_csrf = request.method not in roles.SAFE_METHODS or key in roles.TRANSMITTING_GETS
+        if (principal.kind == 'session' and needs_csrf
+                and not self.service.check_csrf(session_id, request.headers.get(CSRF_HEADER))):
+            return self._refuse('csrf_failed', 403)
+        return None
+
+    def _after_request(self, response):
+        session_id = getattr(g, 'mc_session_id', None)
+        refresh = getattr(g, 'mc_rule_key', None) is not None     # not on public/static answers
+        if session_id and refresh and getattr(g, 'mc_set_cookie', None) is None:
+            # Sliding expiry in the browser too (the server side slides hourly).
+            self.set_session_cookie(response, session_id)
+        new = getattr(g, 'mc_set_cookie', None)
+        if new == '':
+            response.delete_cookie(self.cookie_name, path='/')
+        elif new:
+            self.set_session_cookie(response, new)
+        if request.path in ('/login', '/setup'):
+            response.headers['Cache-Control'] = 'no-store'
+        return response
+
+    def set_session_cookie(self, response, session_id: str) -> None:
+        response.set_cookie(self.cookie_name, session_id, max_age=SESSION_MAX_AGE, path='/',
+                            httponly=True, samesite='Lax', secure=request_is_https())
+
+    def csrf_for_request(self) -> str:
+        session_id = getattr(g, 'mc_set_cookie', None) or getattr(g, 'mc_session_id', None)
+        return self.service.csrf_token(session_id) if session_id else ''
+
+    # ------------------------------------------------------------ Socket.IO
+
+    def socket_connect(self, namespace: str, auth, sid: str) -> Tuple[bool, str]:
+        """Called from a connect handler. (accepted, reason)."""
+        if not self.enabled:
+            return True, ''
+        auth = auth if isinstance(auth, dict) else {}
+        token = auth.get('token') or request.headers.get(TOKEN_HEADER)
+        principal, session_id, bad_token = self._resolve(request.cookies, token, None)
+        if bad_token or principal is None:
+            return False, 'auth_required'
+        if principal.kind == 'session' and not self.service.check_csrf(session_id, auth.get('csrf')):
+            # A page on another port of the same host shares our cookies; the
+            # CSRF value (readable only by our own pages) proves the origin.
+            return False, 'csrf_failed'
+        if namespace in ('/console', '/logs') and not principal.is_owner:
+            return False, 'forbidden'
+        with self._lock:
+            self._sockets[sid] = (namespace, principal, session_id)
+        return True, ''
+
+    def socket_disconnect(self, sid: str) -> None:
+        with self._lock:
+            self._sockets.pop(sid, None)
+
+    def socket_principal(self, sid: str) -> Optional[Principal]:
+        if not self.enabled:
+            return AUTH_OFF
+        with self._lock:
+            entry = self._sockets.get(sid)
+        return entry[1] if entry else None
+
+    def _disconnect(self, matches) -> None:
+        with self._lock:
+            victims = [(sid, ns) for sid, (ns, p, s) in self._sockets.items() if matches(p)]
+            for sid, _ in victims:
+                self._sockets.pop(sid, None)
+        if not victims or self._socketio is None:
+            return
+        for sid, ns in victims:
+            try:
+                self._socketio.server.disconnect(sid, namespace=ns)
+            except Exception:
+                logger.debug("socket disconnect failed for %s", sid, exc_info=True)
+
+    def _on_revoked(self, kind: str, ident) -> None:
+        if kind == 'session':
+            self._disconnect(lambda p: p.kind == 'session' and p.session_hash == ident)
+        elif kind == 'sessions_except':
+            self._disconnect(lambda p: p.kind == 'session' and p.session_hash != ident)
+        elif kind == 'device':
+            self._disconnect(lambda p: p.kind == 'token' and p.device_id == ident)
+        elif kind == 'devices_all':
+            self._disconnect(lambda p: p.kind == 'token')
+
+    def revalidate_sockets(self) -> int:
+        """Drop sockets whose credential is gone (changed by another process,
+        e.g. the reset-password CLI). Returns the number dropped."""
+        self.service.invalidate_cache()
+        with self._lock:
+            entries = list(self._sockets.items())
+        dead = set()
+        for sid, (ns, p, session_id) in entries:
+            if p.kind == 'session':
+                if session_id and self.service.resolve_session(session_id) is None:
+                    dead.add(sid)
+            elif p.kind == 'token' and p.device_id is not None:
+                if self.service.repo.get_device(p.device_id) is None:
+                    dead.add(sid)
+        if dead:
+            self._disconnect_sids(dead)
+        return len(dead)
+
+    def _disconnect_sids(self, sids: Set[str]) -> None:
+        with self._lock:
+            victims = [(sid, self._sockets.pop(sid)[0]) for sid in list(sids) if sid in self._sockets]
+        for sid, ns in victims:
+            try:
+                if self._socketio is not None:
+                    self._socketio.server.disconnect(sid, namespace=ns)
+            except Exception:
+                logger.debug("socket disconnect failed for %s", sid, exc_info=True)
+
+    def start_sweeper(self) -> None:
+        if not self.enabled or self._sweeper is not None:
+            return
+
+        def run():
+            while not self._stop.wait(REVALIDATE_SECONDS):
+                try:
+                    self.revalidate_sockets()
+                except Exception:
+                    logger.exception("auth socket sweep failed")
+
+        self._sweeper = threading.Thread(target=run, name='auth-sweeper', daemon=True)
+        self._sweeper.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+
+
+def current_principal() -> Optional[Principal]:
+    return getattr(g, 'mc_principal', None)
+
+
+def current_role() -> str:
+    p = current_principal()
+    return p.role if p else 'none'

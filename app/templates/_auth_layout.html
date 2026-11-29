@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="{{ lang }}" data-bs-theme="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="robots" content="noindex">
+    <title>{% block title %}{% endblock %} - mc-webui</title>
+    <link rel="icon" type="image/png" sizes="32x32" href="{{ url_for('static', filename='images/favicon-32x32.png') }}">
+    <link rel="shortcut icon" href="{{ url_for('static', filename='favicon.ico') }}">
+    <link href="{{ url_for('static', filename='vendor/bootstrap/css/bootstrap.min.css') }}" rel="stylesheet">
+    <link rel="stylesheet" href="{{ url_for('static', filename='vendor/bootstrap-icons/bootstrap-icons.css') }}">
+    <script>
+        // Inside a fullscreen iframe the login page would show in a corner:
+        // take the whole window instead.
+        if (window.top !== window.self) { try { window.top.location.href = window.location.href; } catch (e) {} }
+        try {
+            var theme = localStorage.getItem('theme');
+            if (theme === 'light') document.documentElement.setAttribute('data-bs-theme', 'light');
+        } catch (e) {}
+    </script>
+    <style>
+        body { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 1rem; }
+        .auth-card { width: 100%; max-width: 420px; }
+    </style>
+</head>
+<body>
+    <div class="card auth-card shadow">
+        <div class="card-body p-4">
+            <h1 class="h4 mb-3"><i class="bi bi-broadcast-pin"></i> {% block heading %}{% endblock %}</h1>
+            {% if error %}
+            <div class="alert alert-danger py-2" role="alert">{{ error }}</div>
+            {% endif %}
+            {% block content %}{% endblock %}
+        </div>
+    </div>
+</body>
+</html>

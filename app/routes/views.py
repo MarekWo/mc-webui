@@ -112,6 +112,12 @@ def path_analyzer():
     )
 
 
+@views_bp.route('/devices')
+def devices():
+    """Paired devices, pairing QR and the owner password (R13; owner only)."""
+    return render_template('devices.html')
+
+
 @views_bp.route('/repeaters')
 def repeaters():
     """My Repeaters - repeater administration panel (list + login)."""

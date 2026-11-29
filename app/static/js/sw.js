@@ -1,6 +1,7 @@
-const CACHE_NAME = 'mc-webui-v11';
+const CACHE_NAME = 'mc-webui-v12';
+// Pages are not precached: with auth (3.0) '/' may be the login page, and a
+// cached copy of it would outlive the session.
 const ASSETS_TO_CACHE = [
-    '/',
     '/static/css/style.css',
     '/static/js/app.js',
     '/static/js/dm.js',
@@ -27,8 +28,6 @@ const ASSETS_TO_CACHE = [
     '/static/vendor/emoji-picker-element-data/en/emojibase/data.json',
     // Socket.IO client 4.x (local)
     '/static/vendor/socket.io/socket.io.min.js',
-    // Console page
-    '/console'
 ];
 
 // Install event - cache core assets

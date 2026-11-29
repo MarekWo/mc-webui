@@ -6,6 +6,7 @@ Fixtures that need the meshcore library skip cleanly where it is missing.
 """
 
 import logging
+import os
 
 import pytest
 
@@ -128,6 +129,7 @@ def clean_globals(monkeypatch):
     monkeypatch.setattr(main, 'db', None)
     monkeypatch.setattr(main, 'device_manager', None)
     monkeypatch.setattr(main, 'server_db', None)
+    monkeypatch.setattr(main, 'auth_guard', None)
     monkeypatch.setattr(archiver, '_app', None)
     _reset_route_state()
     root_handlers = list(logging.getLogger().handlers)
@@ -156,18 +158,46 @@ def device(db, monkeypatch):
 # Flask app in test mode
 # ----------------------------------------------------------------------------
 
+# MC_TEST_AUTH=on runs the whole suite with auth on and every test client
+# signed in as the owner in a browser session (cookie + CSRF header): the
+# proof that "the web UI logs in and then everything works as before" (R13).
+AUTH_ON = os.environ.get('MC_TEST_AUTH', '').lower() == 'on'
+
+
+@pytest.fixture(autouse=True)
+def _cheap_password_hashing():
+    """Argon2 at its cheapest: the suite hashes hundreds of passwords."""
+    from app.auth import passwords
+    passwords.set_parameters(time_cost=1, memory_cost=8, parallelism=1)
+    yield
+    passwords.reset_parameters()
+
+
+def sign_in_owner(app, test_client):
+    """Give ``test_client`` an owner browser session (cookie + CSRF header).
+    Returns the session id."""
+    session_id = app.auth.create_session('127.0.0.1', 'pytest')
+    test_client.set_cookie(app.auth_guard.cookie_name, session_id)
+    test_client.environ_base['HTTP_X_CSRF_TOKEN'] = app.auth.csrf_token(session_id)
+    return session_id
+
+
 @pytest.fixture
 def make_app(db, config_dir, clean_globals):
-    """Factory: make_app(manager=None) -> Flask app from create_app(testing=True).
+    """Factory: make_app(manager=None, auth=None) -> Flask app from
+    create_app(testing=True).
 
     Without a manager the app gets a real, never-started DeviceManager, i.e.
-    the "device not connected" state.
+    the "device not connected" state. Auth is off unless asked for (or the
+    suite runs with MC_TEST_AUTH=on).
     """
     pytest.importorskip('meshcore', reason='app.main needs the meshcore lib')
     from app.main import create_app
 
-    def factory(manager=None):
-        return create_app(testing=True, database=db, manager=manager)
+    def factory(manager=None, auth=None):
+        if auth is None and AUTH_ON:
+            auth = 'on'
+        return create_app(testing=True, database=db, manager=manager, auth=auth)
     return factory
 
 
@@ -176,9 +206,19 @@ def app(make_app):
     return make_app()
 
 
+def signed_in_client(app):
+    """app.test_client(), signed in as the owner when MC_TEST_AUTH=on."""
+    test_client = app.test_client()
+    if AUTH_ON and app.auth_guard.enabled:
+        if not app.auth.has_password():
+            app.auth.reset_password('pytest-owner-password', source='cli')
+        sign_in_owner(app, test_client)
+    return test_client
+
+
 @pytest.fixture
 def client(app):
-    with app.test_client() as test_client:
+    with signed_in_client(app) as test_client:
         yield test_client
 
 
@@ -190,7 +230,7 @@ def device_app(make_app, device):
 
 @pytest.fixture
 def device_client(device_app):
-    with device_app.test_client() as test_client:
+    with signed_in_client(device_app) as test_client:
         yield test_client
 
 

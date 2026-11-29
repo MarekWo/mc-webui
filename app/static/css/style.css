@@ -1994,6 +1994,7 @@ emoji-picker {
 #logsModal .modal-dialog.modal-fullscreen,
 #consoleModal .modal-dialog.modal-fullscreen,
 #repeatersModal .modal-dialog.modal-fullscreen,
+#devicesModal .modal-dialog.modal-fullscreen,
 #pathAnalyzerModal .modal-dialog.modal-fullscreen {
     margin: 0 !important;
     width: 100vw !important;
@@ -2007,6 +2008,7 @@ emoji-picker {
 #logsModal .modal-content,
 #consoleModal .modal-content,
 #repeatersModal .modal-content,
+#devicesModal .modal-content,
 #pathAnalyzerModal .modal-content {
     border: none !important;
     border-radius: 0 !important;
@@ -2018,6 +2020,7 @@ emoji-picker {
 #logsModal .modal-body,
 #consoleModal .modal-body,
 #repeatersModal .modal-body,
+#devicesModal .modal-body,
 #pathAnalyzerModal .modal-body {
     overflow: hidden !important;
 }

@@ -18,7 +18,6 @@ from flask_socketio import SocketIO, emit
 from werkzeug.middleware.proxy_fix import ProxyFix
 from app import i18n
 from app.config import config, runtime_config
-from app import demo_guard
 from app.redact import redact_command, install_library_log_filter
 from app.database import Database
 from app.storage.server_db import ServerDatabase
@@ -33,6 +32,11 @@ from app.observer import ObserverManager
 from app.routes.views import views_bp
 from app.routes.api import api_bp
 from app.routes.i18n import i18n_bp
+from app.routes.auth_pages import auth_pages_bp
+from app.api.v1 import api_v1_bp
+from app.auth.guard import AuthGuard, current_principal
+from app.auth.instance import InstanceKeys, load_or_create as load_instance_secret
+from app.auth.service import AuthService
 from app.web.wiring import wire_event_subscribers
 from app import version as app_version  # resolved on first use, not at import
 
@@ -73,6 +77,7 @@ socketio = SocketIO()
 db = None
 device_manager = None
 server_db = None      # app.storage.server_db.ServerDatabase (R5)
+auth_guard = None     # app.auth.guard.AuthGuard of the last app built (R13)
 
 
 def _pubkey_db_name(public_key: str) -> str:
@@ -320,7 +325,7 @@ def _cleanup_legacy_jsonl(data_dir: Path):
                 logger.warning(f"Could not remove {f.name}: {e}")
 
 
-def create_app(testing=False, database=None, manager=None, server_database=None):
+def create_app(testing=False, database=None, manager=None, server_database=None, auth=None):
     """Create and configure Flask application.
 
     testing=True builds the same app (blueprints, Socket.IO handlers, context
@@ -333,8 +338,10 @@ def create_app(testing=False, database=None, manager=None, server_database=None)
     `server_database` (a ServerDatabase) is injected too; in test mode without
     it, one is built next to the injected database, never in the data dir.
     The production path (testing=False, nothing injected) is unchanged.
+    `auth` ('on' | 'off') overrides MC_AUTH; test mode defaults to 'off', so
+    the 2.x route tests run as the owner, and auth tests opt in.
     """
-    global db, device_manager, server_db
+    global db, device_manager, server_db, auth_guard
 
     if testing and database is None:
         raise ValueError("create_app(testing=True) needs an injected database")
@@ -347,7 +354,6 @@ def create_app(testing=False, database=None, manager=None, server_database=None)
     # Load configuration
     app.config['DEBUG'] = config.FLASK_DEBUG
     app.config['TESTING'] = testing
-    app.config['SECRET_KEY'] = 'mc-webui-secret-key-change-in-production'
 
     # Behind a reverse proxy (Nginx Proxy Manager, see docs/https-setup.md) every
     # request arrives from the proxy over plain HTTP, so without this the app sees
@@ -357,7 +363,7 @@ def create_app(testing=False, database=None, manager=None, server_database=None)
         app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1, x_prefix=1)
         logger.info("Trusting X-Forwarded-* headers from one proxy hop (MC_TRUST_PROXY=true)")
 
-    demo_guard.log_startup_state()
+    _log_retired_settings()
 
     # Inject version, branch, transport type, and UI language into all templates.
     # This is the single injection point for i18n — it covers every render_template()
@@ -374,9 +380,9 @@ def create_app(testing=False, database=None, manager=None, server_database=None)
             # because the fullscreen iframe pages (console, repeaters, contacts,
             # dm, path-analyzer) never define MC_CONFIG and never load app.js —
             # and the console is precisely one of the things being locked.
-            'demo_mode': demo_guard.is_demo(),
-            'demo_unlocked': demo_guard.is_unlocked(flask_request),
-            'demo_has_unlock_code': bool(config.MC_DEMO_UNLOCK_CODE),
+            'demo_mode': bool(config.MC_DEMO),
+            'demo_unlocked': _template_is_owner(),
+            **_auth_template_vars(app),
             'lang': lang,
             'i18n_catalog_url': i18n.catalog_url(lang),
             'available_languages': i18n.available_languages(),
@@ -387,6 +393,8 @@ def create_app(testing=False, database=None, manager=None, server_database=None)
     app.register_blueprint(views_bp)
     app.register_blueprint(api_bp)
     app.register_blueprint(i18n_bp)
+    app.register_blueprint(auth_pages_bp)
+    app.register_blueprint(api_v1_bp)
 
     # Initialize SocketIO
     socketio.init_app(app, cors_allowed_origins="*", async_mode='threading')
@@ -428,6 +436,26 @@ def create_app(testing=False, database=None, manager=None, server_database=None)
         _backfill_radio_registry(server_db.radios, Path(db.db_path).parent)
     app.server_db = server_db
 
+    # R13: the per-instance secret (next to the server DB, never inside a
+    # backup) gives SECRET_KEY, the CSRF key and, from R14, the at-rest key.
+    keys = InstanceKeys(load_instance_secret(Path(server_db.path).parent / 'instance.key'))
+    app.config['SECRET_KEY'] = keys.flask_secret_key
+    app.instance_keys = keys
+    setup_code_path = (Path(server_db.path).parent if testing
+                       else Path(config.MC_CONFIG_DIR)) / 'setup-code.txt'
+    auth_service = AuthService(server_db.auth, keys, setup_code_path,
+                               env_password='' if testing else config.MC_OWNER_PASSWORD)
+    mode = auth or ('off' if testing else config.MC_AUTH)
+    auth_guard = AuthGuard(auth_service, mode=mode, demo=config.MC_DEMO)
+    auth_guard.install(app, socketio)
+    app.auth = auth_service
+    app.auth_guard = auth_guard
+    if auth_guard.enabled:
+        auth_service.bootstrap()
+    elif not testing:
+        logger.warning("MC_AUTH=off: authentication is disabled, anyone who reaches "
+                       "this port controls the radio. Use it only behind your own proxy.")
+
     # One-time seed: add Letsmesh Analyzer row so it behaves like any other entry.
     db.seed_default_analyzers()
 
@@ -456,6 +484,7 @@ def create_app(testing=False, database=None, manager=None, server_database=None)
         return app
 
     observer_manager.start_advert_scheduler()
+    auth_guard.start_sweeper()
 
     # Pick the database file that belongs to the connected radio before the
     # connect sequence writes anything (device row, channels) into it.
@@ -485,6 +514,35 @@ def create_app(testing=False, database=None, manager=None, server_database=None)
     logger.info(f"Database: {db.db_path}")
 
     return app
+
+
+def _template_is_owner() -> bool:
+    p = current_principal()
+    return p is None or p.is_owner
+
+
+def _auth_template_vars(app) -> dict:
+    guard = app.extensions.get('mc_auth')
+    if guard is None:
+        return {'auth_mode': 'off', 'auth_role': 'owner', 'csrf_token': '',
+                'viewer_can_send': True}
+    p = current_principal()
+    return {
+        'auth_mode': guard.mode,
+        'auth_role': p.role if p else 'none',
+        'csrf_token': guard.csrf_for_request(),
+        'viewer_can_send': guard.viewer_can_send() if guard.enabled else True,
+    }
+
+
+def _log_retired_settings():
+    if config.MC_DEMO:
+        logger.info("Demo mode ON: anonymous visitors are viewers (read, and send "
+                    "messages); the owner signs in with the password")
+    for name in ('MC_DEMO_UNLOCK_CODE', 'MC_DEMO_TRUSTED_NETS'):
+        if getattr(config, name, ''):
+            logger.warning("%s is retired in 3.0 and ignored: the owner signs in with the "
+                           "password instead (docs/demo-mode.md)", name)
 
 
 def _migrate_legacy_settings_files(db):
@@ -580,14 +638,47 @@ def _start_device_name_watch():
 # WebSocket handlers for Chat (real-time message push)
 # ============================================================
 
+def _socket_auth(namespace: str, auth) -> None:
+    """R13: every namespace authenticates at connect (Socket.IO requests never
+    reach Flask's before_request). Raises to refuse with a reason the client
+    sees in its connect_error handler."""
+    from flask import current_app
+    from socketio.exceptions import ConnectionRefusedError
+    guard = current_app.extensions.get('mc_auth')
+    if guard is None:
+        return
+    ok, reason = guard.socket_connect(namespace, auth, flask_request.sid)
+    if not ok:
+        logger.info("Refused %s socket connection: %s", namespace, reason)
+        raise ConnectionRefusedError(reason)
+
+
+def _socket_gone() -> None:
+    from flask import current_app
+    guard = current_app.extensions.get('mc_auth')
+    if guard is not None:
+        guard.socket_disconnect(flask_request.sid)
+
+
+def _socket_is_owner() -> bool:
+    from flask import current_app
+    guard = current_app.extensions.get('mc_auth')
+    if guard is None:
+        return True
+    p = guard.socket_principal(flask_request.sid)
+    return p is not None and p.is_owner
+
+
 @socketio.on('connect', namespace='/chat')
-def handle_chat_connect():
+def handle_chat_connect(auth=None):
     """Handle chat WebSocket connection — required for /chat namespace to accept clients."""
+    _socket_auth('/chat', auth)
     logger.info("Chat WebSocket client connected")
 
 
 @socketio.on('disconnect', namespace='/chat')
 def handle_chat_disconnect():
+    _socket_gone()
     logger.debug("Chat WebSocket client disconnected")
 
 
@@ -596,14 +687,16 @@ def handle_chat_disconnect():
 # ============================================================
 
 @socketio.on('connect', namespace='/console')
-def handle_console_connect():
-    """Handle console WebSocket connection"""
+def handle_console_connect(auth=None):
+    """Handle console WebSocket connection (owner only)"""
+    _socket_auth('/console', auth)
     logger.info("Console WebSocket client connected")
 
 
 @socketio.on('disconnect', namespace='/console')
 def handle_console_disconnect():
     """Handle console WebSocket disconnection"""
+    _socket_gone()
     logger.info("Console WebSocket client disconnected")
 
 
@@ -617,20 +710,11 @@ def handle_send_command(data):
         emit('command_response', {'success': False, 'error': 'Empty command'})
         return
 
-    # The console reaches `set name`, `set radio`, `reboot`, `remove_channel` and
-    # every other thing demo mode exists to prevent, and it arrives over a socket
-    # rather than through the /api blueprint — so the HTTP guard never sees it.
-    # Read-only commands still run, so the console remains worth demonstrating.
-    if demo_guard.console_command_is_blocked(command) and not demo_guard.is_unlocked(flask_request):
-        logger.info(f"Demo mode: refused console command: {redact_command(command)}")
-        emit('command_response', {
-            'success': False,
-            'command': command,
-            'error': (
-                'This instance runs in demo mode — only read-only commands are '
-                'available. Allowed: ' + ', '.join(sorted(demo_guard.CONSOLE_READONLY))
-            ),
-        })
+    # Owner only (R13): the console reaches `set`, `reboot`, `cli` and every
+    # other thing a viewer must not do; the connect check already refused
+    # viewers, this re-checks per command (the role may change meanwhile).
+    if not _socket_is_owner():
+        emit('command_response', {'success': False, 'command': command, 'error': 'forbidden'})
         return
 
     # Redacted: `login <name> <password>` and friends would otherwise put the
@@ -674,19 +758,17 @@ def handle_send_command(data):
 # ============================================================
 
 @socketio.on('connect', namespace='/logs')
-def handle_logs_connect():
-    """Handle log viewer WebSocket connection."""
-    # The server log carries device internals, addresses and message text. On a
-    # public demo it is refused at the handshake, which also stops the stream the
-    # HTTP guard on /api/logs cannot see.
-    if not demo_guard.is_unlocked(flask_request):
-        logger.info("Demo mode: refused log viewer connection")
-        return False
+def handle_logs_connect(auth=None):
+    """Handle log viewer WebSocket connection (owner only)."""
+    # The server log carries device internals, addresses and message text:
+    # owners only, checked at the handshake (the HTTP guard never sees it).
+    _socket_auth('/logs', auth)
     logger.debug("Log viewer WebSocket client connected")
 
 
 @socketio.on('disconnect', namespace='/logs')
 def handle_logs_disconnect():
+    _socket_gone()
     logger.debug("Log viewer WebSocket client disconnected")
 
 
@@ -1670,6 +1752,8 @@ def shutdown():
             return
         _shut_down = True
     logger.info("Shutting down")
+    if auth_guard is not None:
+        auth_guard.stop()
     if device_manager is not None:
         try:
             device_manager.stop()
