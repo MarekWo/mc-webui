@@ -11,14 +11,18 @@ from flask import current_app, jsonify, request
 
 from app.api.v1 import api_v1_bp, dto
 from app.auth.guard import current_role
+from app.api.v1.rooms import room_view
 from app.services.conversations import ConversationService, is_channel_id, is_public_key
 
 
 def _service() -> ConversationService:
-    # Viewers see chat DMs only (no repeater/room/sensor admin traffic)
+    # Viewers see chat DMs and the rooms the owner shares (no repeater/room/
+    # sensor admin traffic)
     notifications = getattr(current_app, 'notifications', None)
-    return ConversationService(lambda: current_app.db, chat_only=current_role() != 'owner',
-                               notify_context=notifications.context_and_name if notifications else None)
+    owner = current_role() == 'owner'
+    return ConversationService(lambda: current_app.db, chat_only=not owner,
+                               notify_context=notifications.context_and_name if notifications else None,
+                               room_view=room_view(owner))
 
 
 # -- conversations and messages -------------------------------------------------------

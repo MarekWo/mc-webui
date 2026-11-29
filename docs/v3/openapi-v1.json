@@ -296,9 +296,11 @@
             "type": "string"
           },
           "kind": {
+            "description": "room: a room server (R18); its id is still d:<public key>",
             "enum": [
               "channel",
-              "direct"
+              "direct",
+              "room"
             ],
             "type": "string"
           },
@@ -325,6 +327,15 @@
             "description": "Read up to (unix seconds), 0 = never",
             "type": "integer"
           },
+          "room": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ConversationRoom"
+              }
+            ],
+            "description": "Room conversations only",
+            "nullable": true
+          },
           "unread_count": {
             "type": "integer"
           }
@@ -341,6 +352,7 @@
           "name",
           "notify_profile",
           "read_ts",
+          "room",
           "unread_count"
         ],
         "type": "object"
@@ -368,6 +380,42 @@
         },
         "required": [
           "conversations"
+        ],
+        "type": "object"
+      },
+      "ConversationRoom": {
+        "properties": {
+          "can_post": {
+            "description": "The caller may post now: the radio is logged in with a role that posts (and, for viewers, the room is shared with viewers 'post' and viewers may send)",
+            "type": "boolean"
+          },
+          "logged_in": {
+            "description": "Owners only",
+            "type": "boolean"
+          },
+          "role": {
+            "description": "Owners only: the role of the session",
+            "enum": [
+              "admin",
+              "read_write",
+              "read_only",
+              "guest"
+            ],
+            "nullable": true,
+            "type": "string"
+          },
+          "viewers": {
+            "description": "Owners only",
+            "enum": [
+              "hidden",
+              "read",
+              "post"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "can_post"
         ],
         "type": "object"
       },
@@ -599,6 +647,15 @@
       },
       "Message": {
         "properties": {
+          "author": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MessageAuthor"
+              }
+            ],
+            "description": "Who wrote a room post (R18); null for anything else",
+            "nullable": true
+          },
           "conversation": {
             "description": "c:<channel id> | d:<public key>; null for a DM whose contact is unknown",
             "nullable": true,
@@ -662,6 +719,7 @@
           }
         },
         "required": [
+          "author",
           "conversation",
           "delivery",
           "echoes",
@@ -675,6 +733,31 @@
           "text",
           "ts",
           "txt_type"
+        ],
+        "type": "object"
+      },
+      "MessageAuthor": {
+        "description": "Resolved when read: a contact learned later fills it in",
+        "properties": {
+          "name": {
+            "description": "That contact's name; 'system' for the room's own posts",
+            "nullable": true,
+            "type": "string"
+          },
+          "prefix": {
+            "description": "First 4 bytes of the author key (8 hex)",
+            "type": "string"
+          },
+          "public_key": {
+            "description": "The one contact with that prefix (the room itself for its system posts); null when none or several match",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "prefix",
+          "public_key"
         ],
         "type": "object"
       },

@@ -764,6 +764,12 @@ class Database:
     def dm_summaries(self, *args, **kwargs):
         return self.read_model.dm_summaries(*args, **kwargs)
 
+    def contacts_by_prefixes(self, *args, **kwargs):
+        return self.read_model.contacts_by_prefixes(*args, **kwargs)
+
+    def room_summaries(self, *args, **kwargs):
+        return self.read_model.room_summaries(*args, **kwargs)
+
     def channel_page(self, *args, **kwargs):
         return self.read_model.channel_page(*args, **kwargs)
 

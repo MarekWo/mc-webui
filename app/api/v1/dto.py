@@ -65,6 +65,7 @@ def channel_message(row: Dict) -> Dict:
         'path_len': _int(row.get('path_len')),
         'echoes': _int(row.get('echo_count')) or 0,
         'delivery': None,
+        'author': None,
     }
 
 
@@ -92,7 +93,16 @@ def direct_message(row: Dict) -> Dict:
         'path_len': _int(row.get('path_len')),
         'echoes': None,
         'delivery': delivery,
+        'author': _author(row.get('author')),
     }
+
+
+def _author(value) -> Optional[Dict]:
+    """A room post's author (R18; resolved by ConversationService)."""
+    if not isinstance(value, dict) or not value.get('prefix'):
+        return None
+    return {'prefix': value['prefix'], 'public_key': value.get('public_key') or None,
+            'name': value.get('name') or None}
 
 
 def message(space: str, row: Dict) -> Dict:
@@ -118,22 +128,38 @@ def conversation(item: Dict) -> Dict:
             'favorite': bool(item.get('favorite')),
             'notify_profile': item.get('notify_profile') or None,
             'last_message': channel_message(last) if last else None,
+            'room': None,
         }
     last = item.get('last')
+    is_room = _int(item.get('peer_type')) == 3
     return {
         'id': conversation_for_dm(item['pk']),
-        'kind': 'direct',
+        'kind': 'room' if is_room else 'direct',
         'name': item.get('name') or item['pk'][:12],
         'channel': None,
         'contact': item['pk'],
         'read_ts': _int(item.get('read_ts')) or 0,
         'unread_count': _int(item.get('unread_count')) or 0,
         'attention_count': _int(item.get('attention_count', item.get('unread_count'))) or 0,
-        'muted': False,
+        'muted': bool(item.get('room_muted')) if is_room else False,
         'favorite': False,
         'notify_profile': None,
         'last_message': direct_message(last) if last else None,
+        'room': _conversation_room(item.get('room')) if is_room else None,
     }
+
+
+def _conversation_room(value) -> Optional[Dict]:
+    """The caller's view of a room conversation (R18): owners get the
+    session, viewers only whether they may post. Allow-listed."""
+    if not isinstance(value, dict):
+        return None
+    out = {'can_post': bool(value.get('can_post'))}
+    if 'logged_in' in value:                      # the owner's view
+        out['logged_in'] = bool(value.get('logged_in'))
+        out['role'] = value.get('role') or None
+        out['viewers'] = value.get('viewers') or 'hidden'
+    return out
 
 
 # -- channels, contacts, device -----------------------------------------------------

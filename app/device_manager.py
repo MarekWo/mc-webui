@@ -61,6 +61,17 @@ logger = logging.getLogger(__name__)
 
 
 
+def _room_author(db, room_key: str, prefix: Optional[str]) -> Optional[str]:
+    """The name of a room post's author (R18): 'system' for the room's own
+    prefix, the one contact with that prefix, else None."""
+    if not prefix:
+        return None
+    if room_key[:8] == prefix:
+        return 'system'
+    matches = (db.contacts_by_prefixes([prefix]) or {}).get(prefix) or []
+    return (matches[0].get('name') or None) if len(matches) == 1 else None
+
+
 class DeviceManager:
     """
     Manages MeshCore device connection.
@@ -978,16 +989,19 @@ class DeviceManager:
                 sender_type = on_device.get('type')
                 if sender_type is None and not orphan:
                     sender_type = (self.db.get_contact(sender_key) or {}).get('type')
-                # What viewers may do with a room (R18); no row = hidden
-                room_viewers = None
+                # A room's settings (R18; no row = hidden) and the post's author
+                room = None
+                author = None
                 if sender_type == 3 and not orphan:
-                    room_viewers = (self.db.get_room(sender_key) or {}).get('viewers', 'hidden')
-                return dm_id, is_blocked, sender_type, room_viewers
+                    room = self.db.get_room(sender_key) or {'viewers': 'hidden'}
+                    author = _room_author(self.db, sender_key, author_prefix)
+                return dm_id, is_blocked, sender_type, room, author
 
             stored = await self._db(_store)
             if stored is None:
                 return
-            dm_id, is_blocked, sender_type, room_viewers = stored
+            dm_id, is_blocked, sender_type, room, author = stored
+            room_viewers = (room or {}).get('viewers')
 
             if orphan:
                 logger.warning(f"DM #{dm_id} from unknown sender {raw_sender or '(no key)'}: "
@@ -1031,6 +1045,7 @@ class DeviceManager:
                     # reaches them too, for posts and plain texts only (R18)
                     payload['room'] = True
                     payload['author_prefix'] = author_prefix
+                    payload['author'] = author
                     payload[OWNER_ONLY] = not (room_viewers in ('read', 'post')
                                                and txt_type in (0, 2))
                 self._publish('new_message', payload)

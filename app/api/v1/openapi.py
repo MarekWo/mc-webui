@@ -204,7 +204,26 @@ SCHEMAS = {
         'path_len': NI,
         'echoes': {**NI, 'description': 'Repeats heard (channel messages)'},
         'delivery': nullable(ref('Delivery')),
+        'author': {**nullable(ref('MessageAuthor')),
+                   'description': 'Who wrote a room post (R18); null for anything else'},
     }),
+    'MessageAuthor': obj({
+        'prefix': {'type': 'string', 'description': 'First 4 bytes of the author key (8 hex)'},
+        'public_key': {**NS, 'description': 'The one contact with that prefix (the room itself '
+                       'for its system posts); null when none or several match'},
+        'name': {**NS, 'description': "That contact's name; 'system' for the room's own posts"},
+    }, description='Resolved when read: a contact learned later fills it in'),
+    'ConversationRoom': obj({
+        'can_post': {'type': 'boolean', 'description': 'The caller may post now: the radio '
+                     'is logged in with a role that posts (and, for viewers, the room is '
+                     "shared with viewers 'post' and viewers may send)"},
+        'logged_in': {**B, 'description': 'Owners only'},
+        'role': {**nullable({'type': 'string', 'enum': ['admin', 'read_write', 'read_only',
+                                                       'guest']}),
+                 'description': 'Owners only: the role of the session'},
+        'viewers': {'type': 'string', 'enum': ['hidden', 'read', 'post'],
+                    'description': 'Owners only'},
+    }, required=['can_post']),
     'MessageEnvelope': obj({'message': ref('Message')}),
     'MessageList': obj({'messages': array(ref('Message'))}),
     'MessagePage': obj({
@@ -214,7 +233,8 @@ SCHEMAS = {
     }),
     'Conversation': obj({
         'id': {'type': 'string', 'description': 'c:<channel id> | d:<public key>'},
-        'kind': {'type': 'string', 'enum': ['channel', 'direct']},
+        'kind': {'type': 'string', 'enum': ['channel', 'direct', 'room'],
+                 'description': 'room: a room server (R18); its id is still d:<public key>'},
         'name': S,
         'channel': {**NS, 'description': 'Channel id (channel conversations)'},
         'contact': {**NS, 'description': 'Public key (direct conversations)'},
@@ -226,6 +246,7 @@ SCHEMAS = {
         'muted': B, 'favorite': B,
         'notify_profile': {**NS, 'description': "The channel's notification profile id"},
         'last_message': nullable(ref('Message')),
+        'room': {**nullable(ref('ConversationRoom')), 'description': 'Room conversations only'},
     }),
     'ConversationEnvelope': obj({'conversation': ref('Conversation')}),
     'ConversationList': obj({'conversations': {**array(ref('Conversation')),

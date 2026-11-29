@@ -83,7 +83,7 @@ class TestRoomPost:
         assert bus_events == [{
             'type': 'dm', 'contact_pubkey': ROOM, 'sender': 'Room',
             'content': 'hello room', 'timestamp': NOW, 'id': 1, 'txt_type': 2,
-            'room': True, 'author_prefix': 'a1b2c3d4', OWNER_ONLY: True,
+            'room': True, 'author_prefix': 'a1b2c3d4', 'author': None, OWNER_ONLY: True,
         }]
         # owner-only: the Socket.IO bridge strips the flag and sends to owners
         assert emits(room) == [('new_message', '/chat', {
@@ -118,6 +118,13 @@ class TestRoomPost:
         del event.payload['signature']
         room.receive(event)
         assert bus_events[0][OWNER_ONLY] is True
+
+    def test_author_name(self, room, db, bus_events):
+        db.upsert_contact('a1b2c3d4' + '11' * 28, name='Alice', type=1, source='advert')
+        room.receive(room_post(ROOM_PREFIX, 'a1b2c3d4', 'x', sender_timestamp=NOW - 10),
+                     room_post(ROOM_PREFIX, ROOM[:8], 'sys', sender_timestamp=NOW - 9),
+                     room_post(ROOM_PREFIX, '0badf00d', 'y', sender_timestamp=NOW - 8))
+        assert [p['author'] for p in bus_events] == ['Alice', 'system', None]
 
     def test_room_known_only_in_the_db(self, device, db, bus_events):
         db.upsert_contact(ROOM, name='Room', type=3, source='advert')

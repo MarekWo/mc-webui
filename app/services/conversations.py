@@ -76,6 +76,34 @@ def recipient_type(db, manager, key) -> Optional[int]:
     return int(row.get('type') or 0) if row else None
 
 
+ROOM_TYPE = 3
+
+
+def resolve_authors(db, rows: List[Dict]) -> None:
+    """Attach ``author`` {prefix, public_key, name} to room posts (R18): one
+    query for all the rows. The 8-hex prefix names the room itself (its
+    system posts: name 'system') or exactly one contact (its key and name);
+    otherwise both stay None. Rows of other peers are left alone."""
+    posts = [r for r in rows if r is not None and r.get('peer_type') == ROOM_TYPE
+             and r.get('author_prefix')]
+    if not posts:
+        return
+    lookup = getattr(db, 'contacts_by_prefixes', None)
+    found = lookup([r['author_prefix'] for r in posts]) if lookup else {}
+    for r in posts:
+        prefix = r['author_prefix']
+        room = (r.get('contact_pubkey') or '').lower()
+        if room and room[:8] == prefix:
+            r['author'] = {'prefix': prefix, 'public_key': room, 'name': 'system'}
+            continue
+        matches = found.get(prefix) or []
+        if len(matches) == 1:
+            r['author'] = {'prefix': prefix, 'public_key': matches[0]['public_key'],
+                           'name': matches[0]['name'] or None}
+        else:
+            r['author'] = {'prefix': prefix, 'public_key': None, 'name': None}
+
+
 def may_dm(role: Optional[str], contact_type: Optional[int]) -> bool:
     """Owners DM anyone; others only chat contacts. A plain text from an
     admin client is a CLI command on a repeater (MyMesh.cpp, legacy CLI), and
@@ -88,11 +116,15 @@ DM_OWNER_ONLY = 'DMs to repeaters, rooms and sensors are owner-only'
 
 class ConversationService:
     def __init__(self, db: Callable, chat_only: bool = False,
-                 notify_context: Optional[Callable] = None):
+                 notify_context: Optional[Callable] = None,
+                 room_view: Optional[Callable] = None):
         self._db = db          # callable -> Database
-        self._chat_only = chat_only     # viewers: chat DMs only
+        self._chat_only = chat_only     # viewers: chat DMs and shared rooms only
         # R17: callable -> (NotifyContext, own_name), for attention_count
         self._notify_context = notify_context
+        # R18: callable(dm summary row) -> the ``room`` block of a room
+        # conversation (the caller's session view: role, can_post...)
+        self._room_view = room_view
 
     # -- conversations -------------------------------------------------------
 
@@ -102,6 +134,7 @@ class ConversationService:
         cms = db.channel_messages_by_ids([c['last_id'] for c in channels if c['last_id']])
         dms_rows = db.direct_messages_by_ids([d['last_id'] for d in dms if d['last_id']],
                                              chat_only=self._chat_only)
+        resolve_authors(db, list(dms_rows.values()))
         out = []
         ctx = own = None
         if self._notify_context is not None and channels:
@@ -110,8 +143,13 @@ class ConversationService:
             out.append({'kind': 'c', **c, 'last': cms.get(c['last_id']),
                         'attention_count': self._channel_attention(db, c, ctx, own)})
         for d in dms:
+            room = None
+            if d.get('peer_type') == ROOM_TYPE and self._room_view is not None:
+                room = self._room_view(d)
+            # A muted room (R18) calls for no attention, like a muted channel
+            attention = 0 if d.get('room_muted') else (d.get('unread_count') or 0)
             out.append({'kind': 'd', **d, 'last': dms_rows.get(d['last_id']),
-                        'attention_count': d.get('unread_count') or 0})
+                        'attention_count': attention, 'room': room})
         return out
 
     @staticmethod
@@ -175,6 +213,7 @@ class ConversationService:
         else:
             rows, more = db.dm_page(key, before=b, after=a, limit=limit,
                                     chat_only=self._chat_only)
+            resolve_authors(db, rows)
         return {'kind': conv['kind'], 'rows': rows, 'has_more': more}
 
     def _row(self, space: str, row_id: int) -> Optional[Dict]:
@@ -198,6 +237,8 @@ class ConversationService:
         row = self._row(space, row_id)
         if row is None:
             raise LookupError(f'No message {message_id}')
+        if space == 'dm':
+            resolve_authors(self._db(), [row])
         return space, row
 
     def messages_by_ids(self, ids) -> List[Tuple[str, Dict]]:
@@ -210,6 +251,7 @@ class ConversationService:
         cms = db.channel_messages_by_ids(sorted({i for s, i in refs if s == 'cm'}))
         dms = db.direct_messages_by_ids(sorted({i for s, i in refs if s == 'dm'}),
                                         chat_only=self._chat_only)
+        resolve_authors(db, list(dms.values()))
         out, seen = [], set()
         for space, row_id in refs:
             row = (cms if space == 'cm' else dms).get(row_id)

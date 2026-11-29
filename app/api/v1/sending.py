@@ -16,6 +16,7 @@ from flask import current_app, jsonify, request
 
 from app.api.v1 import api_v1_bp, dto
 from app.api.v1.errors import error
+from app.api.v1.rooms import room_view
 from app.auth.guard import current_role
 from app.domain.messages import check_text
 from app.radio.commands import NotConnected, RadioRejected, RadioTimeout
@@ -24,7 +25,9 @@ from app.services.conversations import (DM_OWNER_ONLY, ConversationService, may_
 
 
 def _service() -> ConversationService:
-    return ConversationService(lambda: current_app.db, chat_only=current_role() != 'owner')
+    owner = current_role() == 'owner'
+    return ConversationService(lambda: current_app.db, chat_only=not owner,
+                               room_view=room_view(owner))
 
 
 def _body() -> dict:

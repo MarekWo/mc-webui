@@ -14,6 +14,7 @@ shapes the rows.
   prefix>`` (2.x wrote those).
 """
 
+import re
 from typing import Dict, List, Optional, Tuple
 
 from app.storage.connection import ConnectionProvider
@@ -30,7 +31,8 @@ CM_COLUMNS = """m.id, m.channel_id, m.sender, m.content, m.timestamp, m.sender_t
 
 DM_COLUMNS = """d.id, d.contact_pubkey, d.direction, d.content, d.timestamp, d.sender_timestamp,
     d.txt_type, d.snr, d.path_len, d.delivery_status, d.delivery_attempt,
-    d.delivery_max_attempts, d.delivery_path"""
+    d.delivery_max_attempts, d.delivery_path, d.author_prefix,
+    (SELECT pc.type FROM contacts pc WHERE pc.public_key = d.contact_pubkey) AS peer_type"""
 
 # attention_count looks at no more than this many unread messages per channel
 UNREAD_TEXTS_CAP = 500
@@ -41,6 +43,15 @@ DM_VISIBLE = "d.contact_pubkey NOT IN (SELECT public_key FROM blocked_contacts)"
 # channel (a plain text to a repeater is a CLI command, its reply the output)
 CHAT_CONTACT = "EXISTS (SELECT 1 FROM contacts cc WHERE cc.public_key = {pk} AND cc.type = 1)"
 DM_CHAT_ONLY = " AND COALESCE(d.txt_type, 0) = 0 AND " + CHAT_CONTACT.format(pk='d.contact_pubkey')
+# ... and the rooms the owner shares with viewers (R18: rooms.viewers 'read'
+# or 'post'): their posts (txt_type 2) and plain texts. CLI texts (txt_type
+# 1, 3) stay owner-only everywhere.
+SHARED_ROOM = ("EXISTS (SELECT 1 FROM contacts rc JOIN rooms rr ON rr.public_key = rc.public_key "
+               "WHERE rc.public_key = {pk} AND rc.type = 3 AND rr.viewers IN ('read', 'post'))")
+VIEWER_PEER = "(" + CHAT_CONTACT + " OR " + SHARED_ROOM + ")"
+DM_VIEWER_ONLY = (" AND ((COALESCE(d.txt_type, 0) = 0 AND " + CHAT_CONTACT.format(pk='d.contact_pubkey')
+                  + ") OR (COALESCE(d.txt_type, 0) IN (0, 2) AND "
+                  + SHARED_ROOM.format(pk='d.contact_pubkey') + "))")
 
 # The newest DM read marker of the key q.pk: the full key, or the 12-hex
 # prefix 2.x wrote. No other prefix length: a short one would cover many
@@ -49,6 +60,8 @@ DM_READ_TS = """COALESCE((SELECT MAX(rs.last_seen_ts) FROM read_status rs
     WHERE lower(rs.key) IN ('dm_pk_' || q.pk, 'dm_pk_' || substr(q.pk, 1, 12))), 0)"""
 
 Key = Tuple[int, int]          # (timestamp, id)
+
+_PREFIX8 = re.compile(r'^[0-9a-f]{8}$')
 
 
 class ReadModelRepository:
@@ -105,9 +118,11 @@ class ReadModelRepository:
                      chat_only: bool = False) -> List[Dict]:
         """DM conversations (a full contact key with messages) of unblocked
         contacts; with ``public_key`` that one, also when it has no messages
-        yet but is a contact. ``chat_only`` (viewers): chat contacts, plain
-        text messages only."""
-        only = DM_CHAT_ONLY if chat_only else ''
+        yet but is a contact. ``chat_only`` (viewers): chat contacts with
+        plain texts only, and shared rooms with posts and plain texts. Rows
+        carry the peer's contact type and a room's viewers setting and mute
+        (R18)."""
+        only = DM_VIEWER_ONLY if chat_only else ''
         if public_key:
             inner = """SELECT ? AS pk WHERE (EXISTS (SELECT 1 FROM direct_messages
                            WHERE contact_pubkey = ?) OR EXISTS (SELECT 1 FROM contacts
@@ -115,8 +130,8 @@ class ReadModelRepository:
                          AND ? NOT IN (SELECT public_key FROM blocked_contacts)"""
             args = (public_key,) * 4
             if chat_only:
-                inner += " AND " + CHAT_CONTACT.format(pk='?')
-                args += (public_key,)
+                inner += " AND " + VIEWER_PEER.format(pk='?')
+                args += (public_key, public_key)
         else:
             inner = """SELECT DISTINCT d.contact_pubkey AS pk FROM direct_messages d
                        WHERE d.contact_pubkey IS NOT NULL AND length(d.contact_pubkey) = 64
@@ -124,14 +139,16 @@ class ReadModelRepository:
             args = ()
         with self._connect() as conn:
             rows = conn.execute(f"""
-                SELECT q.pk, q.name, q.read_ts,
+                SELECT q.pk, q.name, q.read_ts, q.peer_type, q.room_viewers, q.room_muted,
                   (SELECT COUNT(*) FROM direct_messages d
                     WHERE d.contact_pubkey = q.pk AND d.direction = 'in'
                       AND d.timestamp > q.read_ts{only}) AS unread_count,
                   (SELECT d.id FROM direct_messages d WHERE d.contact_pubkey = q.pk{only}
                     ORDER BY d.timestamp DESC, d.id DESC LIMIT 1) AS last_id
-                FROM (SELECT q.pk, c.name, {DM_READ_TS} AS read_ts
-                      FROM ({inner}) q LEFT JOIN contacts c ON c.public_key = q.pk) q
+                FROM (SELECT q.pk, c.name, c.type AS peer_type, {DM_READ_TS} AS read_ts,
+                             r.viewers AS room_viewers, COALESCE(r.muted, 0) AS room_muted
+                      FROM ({inner}) q LEFT JOIN contacts c ON c.public_key = q.pk
+                      LEFT JOIN rooms r ON r.public_key = q.pk) q
                 ORDER BY q.pk""", args).fetchall()
             return [dict(r) for r in rows]
 
@@ -168,7 +185,7 @@ class ReadModelRepository:
     def dm_page(self, public_key: str, before: Optional[Key] = None,
                 after: Optional[Key] = None, limit: int = 50,
                 chat_only: bool = False) -> Tuple[List[Dict], bool]:
-        only = DM_CHAT_ONLY if chat_only else ''
+        only = DM_VIEWER_ONLY if chat_only else ''
         with self._connect() as conn:
             return self._page(conn, f"SELECT {DM_COLUMNS} FROM direct_messages d "
                                     f"WHERE d.contact_pubkey = ? AND {DM_VISIBLE}{only}",
@@ -189,12 +206,56 @@ class ReadModelRepository:
         if not ids:
             return {}
         marks = ','.join('?' * len(ids))
-        only = DM_CHAT_ONLY if chat_only else ''
+        only = DM_VIEWER_ONLY if chat_only else ''
         with self._connect() as conn:
             rows = conn.execute(
                 f"SELECT {DM_COLUMNS} FROM direct_messages d WHERE d.id IN ({marks}) "
                 f"AND (d.contact_pubkey IS NULL OR {DM_VISIBLE}){only}", ids).fetchall()
             return {r['id']: dict(r) for r in rows}
+
+    def contacts_by_prefixes(self, prefixes: List[str]) -> Dict[str, List[Dict]]:
+        """{8-hex prefix: [{public_key, name}, ...]}, at most two per prefix
+        (enough to tell one match from many), for room post authors (R18).
+        Anything but 8 lowercase hex characters is ignored."""
+        wanted = sorted({p for p in prefixes if isinstance(p, str) and _PREFIX8.match(p)})
+        if not wanted:
+            return {}
+        marks = ','.join('?' * len(wanted))
+        out: Dict[str, List[Dict]] = {}
+        with self._connect() as conn:
+            rows = conn.execute(
+                f"SELECT substr(public_key, 1, 8) AS p, public_key, name FROM contacts "
+                f"WHERE length(public_key) = 64 AND substr(public_key, 1, 8) IN ({marks}) "
+                f"ORDER BY public_key", wanted).fetchall()
+        for r in rows:
+            found = out.setdefault(r['p'], [])
+            if len(found) < 2:
+                found.append({'public_key': r['public_key'], 'name': r['name'] or ''})
+        return out
+
+    def room_summaries(self, public_key: Optional[str] = None) -> List[Dict]:
+        """Every room server contact (type 3) with its settings, defaults
+        where it has no row (R18). Never the password: ``has_password``."""
+        where = "c.type = 3 AND length(c.public_key) = 64"
+        args: tuple = ()
+        if public_key:
+            where += " AND c.public_key = ?"
+            args = (public_key,)
+        with self._connect() as conn:
+            rows = conn.execute(f"""
+                SELECT c.public_key, c.name, COALESCE(r.viewers, 'hidden') AS viewers,
+                       COALESCE(r.auto_login, 0) AS auto_login, COALESCE(r.muted, 0) AS muted,
+                       (r.password IS NOT NULL AND r.password <> '') AS has_password,
+                       r.last_login_at, r.last_login_role, r.last_login_server_ts
+                FROM contacts c LEFT JOIN rooms r ON r.public_key = c.public_key
+                WHERE {where} ORDER BY c.name COLLATE NOCASE, c.public_key""", args).fetchall()
+        out = []
+        for r in rows:
+            row = dict(r)
+            for flag in ('auto_login', 'muted', 'has_password'):
+                row[flag] = bool(row[flag])
+            out.append(row)
+        return out
 
     def newest_message_ts(self, kind: str, key: str) -> int:
         """Timestamp of the newest visible message of a conversation, or 0."""
