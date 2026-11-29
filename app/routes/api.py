@@ -2583,8 +2583,12 @@ def search_messages():
         results = db.search_messages(fts_query, limit=limit)
         hidden = _visitor_dm_filter()
         if hidden:
+            def _plain_dm(r):
+                row = db.get_dm_by_id(r.get('id')) if r.get('id') is not None else None
+                return row is not None and not row.get('txt_type')
             results = [r for r in results
-                       if r.get('msg_source') == 'channel' or not hidden(r.get('contact_pubkey'))]
+                       if r.get('msg_source') == 'channel'
+                       or (not hidden(r.get('contact_pubkey')) and _plain_dm(r))]
 
         # Enrich results with channel names and contact info
         success, channels_list = get_channels_cached()
@@ -2659,11 +2663,12 @@ def get_dm_conversations():
         # v2: Read from Database
         db = _get_db()
         if db:
-            convos = db.get_dm_conversations()
+            hidden = _visitor_dm_filter()
+            # Viewers: CLI commands and replies (txt_type 1-3) are owner-only.
+            convos = db.get_dm_conversations(plain_only=hidden is not None)
             # Filter out blocked contacts
             blocked_keys = db.get_blocked_keys()
             convos = [c for c in convos if c.get('contact_pubkey', '').lower() not in blocked_keys]
-            hidden = _visitor_dm_filter()
             if hidden:
                 convos = [c for c in convos if not hidden(c.get('contact_pubkey'))]
             # Convert to frontend-compatible format
@@ -2759,6 +2764,9 @@ def get_dm_messages():
 
         if db and contact_pubkey:
             db_msgs = db.get_dm_messages(contact_pubkey, limit=limit)
+            if hidden:
+                # Viewers: CLI commands and replies (txt_type 1-3) are owner-only.
+                db_msgs = [m for m in db_msgs if not m.get('txt_type')]
             messages = []
             for row in db_msgs:
                 # Decode path_len
@@ -3457,10 +3465,10 @@ def get_dm_updates():
         total_unread = 0
 
         if db:
-            convos = db.get_dm_conversations()
+            hidden = _visitor_dm_filter()
+            convos = db.get_dm_conversations(plain_only=hidden is not None)
             blocked_names = db.get_blocked_contact_names()
             blocked_keys = db.get_blocked_keys()
-            hidden = _visitor_dm_filter()
             for c in convos:
                 pk = c.get('contact_pubkey', '')
                 # Skip blocked contacts
@@ -3477,7 +3485,8 @@ def get_dm_updates():
 
                 if last_msg_ts > last_seen_ts and pk:
                     db_msgs = db.get_dm_messages(pk, limit=200)
-                    unread_count = sum(1 for m in db_msgs if m.get('timestamp', 0) > last_seen_ts)
+                    unread_count = sum(1 for m in db_msgs if m.get('timestamp', 0) > last_seen_ts
+                                       and not (hidden and m.get('txt_type')))
                 else:
                     unread_count = 0
 

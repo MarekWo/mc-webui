@@ -319,3 +319,38 @@ def test_auth_off_socket_joins_the_owner_room(make_app):
         socketio.emit('new_message', {'content': 'x'}, namespace='/chat', to=OWNER_ROOM)
         assert [r['args'][0] for r in sc.get_received('/chat')] == [{'content': 'x'}]
         sc.disconnect(namespace='/chat')
+
+
+# ================================================================
+# 4. CLI commands and replies (txt_type 1-3) from a chat contact
+# ================================================================
+
+class TestCliTextFromAChatContact:
+    """A chat contact can send a CLI command (txt_type 3) or get one; viewers
+    see neither on 2.x (the v1 read model already hid them)."""
+
+    @pytest.fixture
+    def cli_dm(self, demo_app, db):
+        db.insert_direct_message(CHAT, 'in', 'password secret-cli', 300, txt_type=3)
+        return demo_app
+
+    def test_viewer_does_not_get_cli_texts(self, cli_dm, visitor):
+        msgs = visitor.get(f'/api/dm/messages?conversation_id=pk_{CHAT}').get_json()['messages']
+        assert msgs and all('secret-cli' not in (m.get('content') or '') for m in msgs)
+        convs = visitor.get('/api/dm/conversations').get_json()['conversations']
+        chat = [c for c in convs if c['conversation_id'] == f'pk_{CHAT}'][0]
+        assert 'secret-cli' not in chat['last_message_preview']
+        hits = visitor.get('/api/messages/search?q=secret').get_json().get('results', [])
+        assert not [h for h in hits if 'secret-cli' in str(h)]
+
+    def test_owner_still_gets_them(self, cli_dm, owner):
+        msgs = owner.get(f'/api/dm/messages?conversation_id=pk_{CHAT}').get_json()['messages']
+        assert any('secret-cli' in (m.get('content') or '') for m in msgs)
+
+    def test_cli_text_from_a_chat_contact_is_pushed_to_owners_only(self, device, db):
+        _seed(db, device)
+        device.receive(Event(EventType.CONTACT_MSG_RECV, {
+            'type': 'PRIV', 'pubkey_prefix': CHAT[:12], 'text': 'reboot', 'txt_type': 3,
+            'sender_timestamp': 400, 'path_len': 1, 'SNR': 5.0,
+        }))
+        assert dm_pushes(device) == [('reboot', OWNER_ROOM, False)]

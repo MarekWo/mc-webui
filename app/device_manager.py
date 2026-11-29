@@ -946,7 +946,8 @@ class DeviceManager:
                     # A DM from a repeater, room server or sensor (a CLI reply,
                     # say) reaches owners only: viewers DM chat contacts only
                     # and do not see the other DM threads (socketio_bridge)
-                    OWNER_ONLY: not is_chat_type(sender_type),
+                    # ... and so does a CLI command or reply from anyone.
+                    OWNER_ONLY: not is_chat_type(sender_type) or bool(txt_type),
                 })
 
         except Exception as e:

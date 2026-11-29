@@ -69,24 +69,29 @@ class DirectMessageRepository:
             ).fetchall()
             return [dict(r) for r in rows]
 
-    def get_dm_conversations(self) -> List[Dict]:
-        """Get list of DM conversations with last message info."""
+    def get_dm_conversations(self, plain_only: bool = False) -> List[Dict]:
+        """Get list of DM conversations with last message info.
+
+        ``plain_only`` counts plain texts only (txt_type 0): CLI commands and
+        their replies (txt_type 1-3) are left out of counts and previews, and
+        a thread holding nothing else is left out (what viewers see)."""
+        plain = " AND COALESCE({t}.txt_type, 0) = 0" if plain_only else ""
         with self._connect() as conn:
             rows = conn.execute(
-                """SELECT
+                f"""SELECT
                     dm.contact_pubkey,
                     COALESCE(c.name, dm.contact_pubkey) AS display_name,
                     COUNT(*) AS message_count,
                     MAX(dm.timestamp) AS last_message_timestamp,
                     (SELECT content FROM direct_messages d2
-                     WHERE d2.contact_pubkey = dm.contact_pubkey
+                     WHERE d2.contact_pubkey = dm.contact_pubkey{plain.format(t='d2')}
                      ORDER BY d2.timestamp DESC LIMIT 1) AS last_message_preview,
                     (SELECT direction FROM direct_messages d3
-                     WHERE d3.contact_pubkey = dm.contact_pubkey
+                     WHERE d3.contact_pubkey = dm.contact_pubkey{plain.format(t='d3')}
                      ORDER BY d3.timestamp DESC LIMIT 1) AS last_direction
                 FROM direct_messages dm
                 LEFT JOIN contacts c ON dm.contact_pubkey = c.public_key
-                WHERE dm.contact_pubkey IS NOT NULL
+                WHERE dm.contact_pubkey IS NOT NULL{plain.format(t='dm')}
                 GROUP BY dm.contact_pubkey
                 ORDER BY last_message_timestamp DESC"""
             ).fetchall()
