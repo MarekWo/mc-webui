@@ -31,10 +31,15 @@ async def login(mc, contact: dict, password: str) -> dict:
             'timeout': True,
         }
     ev_payload = getattr(event, 'payload', None) or {}
+    # permissions is the legacy byte (1 admin, 2 guest, 0 otherwise);
+    # acl_permissions and server_timestamp come only from newer firmware
+    # (companion v1.10+) and are None before that.
     return {
         'success': True,
         'is_admin': bool(ev_payload.get('is_admin')),
         'permissions': ev_payload.get('permissions'),
+        'acl_permissions': ev_payload.get('acl_permissions'),
+        'server_timestamp': ev_payload.get('server_timestamp'),
         'name': contact.get('adv_name', ''),
     }
 

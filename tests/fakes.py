@@ -91,6 +91,32 @@ def contact(public_key: str, name: str = 'Kosu', out_path: str = '',
     }
 
 
+def login_success(prefix: str, permissions: int = 0, acl_permissions: Optional[int] = 2,
+                  server_timestamp: Optional[int] = 1764000000, fw_ver_level: int = 1):
+    """LOGIN_SUCCESS as reader.py builds it. ``acl_permissions=None`` and
+    ``server_timestamp=None`` model old firmware that sends neither."""
+    payload = {'permissions': permissions, 'is_admin': (permissions & 1) == 1,
+               'pubkey_prefix': prefix}
+    if server_timestamp is not None:
+        payload['server_timestamp'] = server_timestamp
+    if acl_permissions is not None:
+        payload['acl_permissions'] = acl_permissions
+        payload['fw_ver_level'] = fw_ver_level
+    return Event(EventType.LOGIN_SUCCESS, payload, {'pubkey_prefix': prefix})
+
+
+def room_post(room_prefix: str, author_prefix: str, text: str,
+              sender_timestamp: int = 1763999990, path_len: int = 1, snr: float = 5.25):
+    """A stored room post pushed to us: CONTACT_MSG_RECV txt_type 2, the room
+    as pubkey_prefix and the author's 4-byte key prefix as ``signature``."""
+    payload = {'type': 'PRIV', 'SNR': snr, 'pubkey_prefix': room_prefix,
+               'path_hash_mode': 0, 'path_len': path_len, 'txt_type': 2,
+               'sender_timestamp': sender_timestamp, 'signature': author_prefix,
+               'text': text}
+    return Event(EventType.CONTACT_MSG_RECV, payload,
+                 {'pubkey_prefix': room_prefix, 'txt_type': 2})
+
+
 # ----------------------------------------------------------------------------
 # Clock
 # ----------------------------------------------------------------------------

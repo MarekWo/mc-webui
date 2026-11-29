@@ -63,7 +63,8 @@ class RepeaterService(RadioService):
         super().__init__(radio, logger)
         self._find_contact = find_contact   # name_or_key -> (contact, error)
         self.lock = threading.Lock()
-        self.sessions: Dict[str, dict] = {}  # {public_key: {is_admin, permissions, logged_in_at}}
+        # {public_key: {is_admin, permissions, acl_permissions, server_timestamp, logged_in_at}}
+        self.sessions: Dict[str, dict] = {}
         # Single-slot waiter for a CLI text reply (guarded by ``lock``):
         # {'prefix': 12-hex, 'event': threading.Event, 'reply': str|None}
         self.cli_waiter: Optional[dict] = None
@@ -103,7 +104,8 @@ class RepeaterService(RadioService):
     # -- remote calls ----------------------------------------------------
 
     def login(self, name_or_key: str, password: str) -> dict:
-        """Log in; returns {is_admin, permissions, name} and records the session.
+        """Log in; returns {is_admin, permissions, acl_permissions, server_timestamp, name}
+        and records the session (the last two are None on old firmware).
 
         A wrong password is indistinguishable from an unreachable repeater:
         the firmware never replies, so both raise RadioTimeout.
@@ -124,9 +126,12 @@ class RepeaterService(RadioService):
             self.sessions[pubkey] = {
                 'is_admin': result.get('is_admin', False),
                 'permissions': result.get('permissions'),
+                'acl_permissions': result.get('acl_permissions'),
+                'server_timestamp': result.get('server_timestamp'),
                 'logged_in_at': time.time(),
             }
-        return {k: result[k] for k in ('is_admin', 'permissions', 'name')}
+        return {k: result.get(k) for k in ('is_admin', 'permissions', 'acl_permissions',
+                                           'server_timestamp', 'name')}
 
     def logout(self, name_or_key: str) -> str:
         """Log out; returns the repeater's display name."""

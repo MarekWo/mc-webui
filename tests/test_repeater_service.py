@@ -38,9 +38,11 @@ class TestLogin:
     def test_ok_records_the_session(self, rpt):
         answer_login(rpt)
         assert rpt.dm.repeater_login('Rpt', 'pw') == {
-            'success': True, 'is_admin': True, 'permissions': 3, 'name': 'Rpt'}
+            'success': True, 'is_admin': True, 'permissions': 3, 'acl_permissions': None,
+            'server_timestamp': None, 'name': 'Rpt'}
         assert rpt.dm.get_repeater_session(RPT.upper()) == {
-            'is_admin': True, 'permissions': 3, 'logged_in_at': rpt.clock.now}
+            'is_admin': True, 'permissions': 3, 'acl_permissions': None,
+            'server_timestamp': None, 'logged_in_at': rpt.clock.now}
 
     def test_no_answer_is_a_timeout(self, rpt):
         assert rpt.dm.repeater_login('Rpt', 'pw') == {

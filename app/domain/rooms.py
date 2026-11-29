@@ -1,0 +1,58 @@
+"""Room server rules (stage 3, R18): login role, who may post, viewer modes.
+
+Pure: no project, Flask or meshcore imports.
+
+Firmware references (MeshCore simple_room_server/MyMesh.cpp, ClientACL.h):
+- ACL role = permissions & 3: 0 guest, 1 read-only, 2 read-write, 3 admin.
+- Admin password -> admin; room ("guest") password -> read-write; any other
+  password with allow.read.only on -> guest (role 0). Blank password resumes
+  an existing ACL entry with whatever role it had.
+- A plain post from a role-0 client is dropped with no ACK; every other role
+  (read-only included: the room server checks only for role 0) is stored.
+- LOGIN_SUCCESS legacy byte (meshcore `permissions`): 1 admin, 2 role 0,
+  0 anything else. `acl_permissions` (the full ACL byte) and
+  `server_timestamp` exist only on newer firmware (companion v1.10+).
+"""
+
+from typing import Optional
+
+ROLES = ('admin', 'read_write', 'read_only', 'guest')
+_ACL_ROLES = {3: 'admin', 2: 'read_write', 1: 'read_only', 0: 'guest'}
+_POSTING_ROLES = frozenset(('admin', 'read_write', 'read_only'))
+
+VIEWER_MODES = ('hidden', 'read', 'post')
+DEFAULT_VIEWER_MODE = 'hidden'
+
+
+def _byte(value) -> Optional[int]:
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value
+
+
+def role_from_login(payload: Optional[dict]) -> str:
+    """Role granted by a LOGIN_SUCCESS payload (or a login result dict).
+
+    acl_permissions wins when present; otherwise the legacy permissions byte:
+    1 admin, 2 guest, anything else read-write (old firmware cannot tell
+    read-only from read-write, and both may post).
+    """
+    payload = payload or {}
+    acl = _byte(payload.get('acl_permissions'))
+    if acl is not None:
+        return _ACL_ROLES[acl & 3]
+    legacy = _byte(payload.get('permissions'))
+    if legacy == 1:
+        return 'admin'
+    if legacy == 2:
+        return 'guest'
+    return 'read_write'
+
+
+def can_post(role: Optional[str]) -> bool:
+    """True when the room server stores (and ACKs) a post from this role."""
+    return role in _POSTING_ROLES
+
+
+def is_viewer_mode(value) -> bool:
+    return isinstance(value, str) and value in VIEWER_MODES
