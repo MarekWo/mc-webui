@@ -270,7 +270,7 @@ Choose this option if you want to modify the code, contribute, or run the `dev` 
 
 ## Basic Usage
 
-1. **View messages** - Main page shows chat history with auto-refresh every 10 seconds
+1. **View messages** - Main page shows chat history; new messages appear live
 2. **Send messages** - Type in the text field and press Enter (135 bytes for channels, 150 bytes for DM)
 3. **Switch channels** - Use the dropdown in navbar
 4. **Direct Messages** - Access via menu (☰) → "Direct Messages"
@@ -572,11 +572,11 @@ is needed.
 - [x] Dark/Light Theme - Toggle between dark and light UI themes
 - [x] Multi-device Support - Database file named after device public key
 - [x] Multi-arch Docker Images - amd64, arm64, arm/v7 (Raspberry Pi supported)
+- [x] Automated Tests - pytest suite, run in CI ([tests/README.md](tests/README.md))
 
 ### Next Steps
 
 - [ ] Performance Optimization - Frontend and backend improvements
-- [ ] Enhanced Testing - Unit and integration tests
 
 ---
 
