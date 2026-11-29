@@ -12,7 +12,7 @@ For deep technical notes, see [architecture.md](architecture.md). For the full g
 
 ### Fixes
 
-- **The contacts page is no longer empty for a minute after a restart over Bluetooth.** Over BLE the radio can take longer to start sending its contact list than the app waited, so the app started with no contacts, showed an empty list for the next minute and did not refresh its stored contacts until the next restart. The app now asks again with a longer wait, does not keep an empty list, and updates its stored contacts once the list arrives.
+- **The contacts page is no longer empty for a minute after a restart over Bluetooth.** Over BLE the app could stop waiting for the radio's contact list while the radio was still sending it, so it started with no contacts, showed an empty list for the next minute and did not refresh its stored contacts until the next restart. The app now waits for the list that is on its way, does not keep an empty list, and updates its stored contacts when the list arrives.
 
 - **Demo mode: visitors can no longer send commands to repeaters through direct messages.** A repeater runs a plain-text direct message from a client that is admin on it as a command, so if the demo radio was logged in as admin on a repeater, a visitor could send it `reboot` or change its password, and the reply showed up in a conversation other visitors could read. Room servers and sensors read messages the same way. A visitor may now send direct messages to chat contacts only, and the conversations with repeaters, room servers and sensors are hidden from visitors. The unlocked owner keeps full access.
 
