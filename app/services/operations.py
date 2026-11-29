@@ -34,6 +34,9 @@ logger = logging.getLogger(__name__)
 RUNNING, SUCCEEDED, FAILED, CANCELLED = 'running', 'succeeded', 'failed', 'cancelled'
 
 MAX_RESULT_BYTES = 64 * 1024
+# A failed sensitive operation (a CLI command) may echo its command or reply
+# in the error; it reaches GET and the WebSocket, so only the class is kept.
+SENSITIVE_ERROR = 'failed (details are not kept for this operation)'
 
 
 class OperationCancelled(Exception):
@@ -163,8 +166,8 @@ class OperationRegistry:
             elif cancelled:
                 op.state, op.error, op.error_type = CANCELLED, 'cancelled', 'OperationCancelled'
             else:
-                op.state, op.error, op.error_type = (FAILED, str(exc) or type(exc).__name__,
-                                                     type(exc).__name__)
+                text = SENSITIVE_ERROR if op.sensitive else (str(exc) or type(exc).__name__)
+                op.state, op.error, op.error_type = FAILED, text, type(exc).__name__
             self._prune()
         op.done.set()
         public = op.public()

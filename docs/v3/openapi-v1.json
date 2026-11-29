@@ -1026,6 +1026,7 @@
             "type": "boolean"
           },
           "lat": {
+            "description": "Own position; null for viewers",
             "nullable": true,
             "type": "number"
           },

@@ -140,3 +140,8 @@ def test_dto_shapes(db, svc):
     c = dto.contact({'public_key': PK, 'adv_lat': 1642, 'adv_lon': 1, 'last_seen':
                      '2026-01-01 00:00:00', 'last_advert': '1700000000'})
     assert c['lat'] is None and c['last_seen'] == 1767225600 and c['last_advert'] == 1700000000
+
+
+def test_too_many_ids_are_refused_before_parsing(svc):
+    with pytest.raises(ValueError, match='At most'):
+        svc.messages_by_ids(['junk'] * (MAX_IDS + 1))

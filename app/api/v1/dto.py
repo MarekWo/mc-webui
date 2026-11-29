@@ -172,8 +172,9 @@ def contact(row: Dict, *, ignored: bool = False, blocked: bool = False) -> Dict:
 DEVICE_RADIO = ('tx_power', 'max_tx_power', 'radio_freq', 'radio_bw', 'radio_sf', 'radio_cr')
 
 
-def device(row: Optional[Dict], connected: bool) -> Dict:
-    """The radio this server drives: the stored identity row and SELF_INFO."""
+def device(row: Optional[Dict], connected: bool, owner: bool = False) -> Dict:
+    """The radio this server drives: the stored identity row and SELF_INFO.
+    Its position only for the owner: it is where the owner's radio stands."""
     row = row or {}
     info = {}
     raw = row.get('self_info')
@@ -184,7 +185,7 @@ def device(row: Optional[Dict], connected: bool) -> Dict:
             info = {}
         if not isinstance(info, dict):
             info = {}
-    lat, lon = sanitize_latlon(info.get('adv_lat'), info.get('adv_lon'))
+    lat, lon = sanitize_latlon(info.get('adv_lat'), info.get('adv_lon')) if owner else (None, None)
     out = {
         'public_key': (row.get('public_key') or info.get('public_key') or '').lower() or None,
         'name': row.get('name') or info.get('name') or None,

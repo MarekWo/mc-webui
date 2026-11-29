@@ -174,3 +174,22 @@ def test_a_raising_route_is_mapped(auth_app, monkeypatch, exc, status, code):
 def test_auth_errors_keep_their_codes(auth_app):
     resp = auth_app.test_client().post('/api/v1/auth/token', json={'password': 'wrong'})
     assert resp.status_code == 401 and v1_error(resp)['code'] == 'invalid_password'
+
+
+def _caught(fn):
+    try:
+        fn()
+    except Exception as e:
+        return e
+    raise AssertionError('did not raise')
+
+
+def test_only_the_apps_own_messages_are_echoed():
+    """Review L2: a library's ValueError text is not passed on."""
+    import json
+    from app.domain.messages import check_text
+    lib = _caught(lambda: json.loads('{"secret": '))
+    assert status_for(lib)[:3] == (400, 'invalid_request', 'invalid request')
+    own = _caught(lambda: check_text(''))
+    assert status_for(own)[2] == 'Message text cannot be empty'
+    assert status_for(ValueError('built by the app'))[2] == 'built by the app'

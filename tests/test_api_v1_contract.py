@@ -426,7 +426,9 @@ CASES = [
     Case('GET', f'{V1}/channels/{{channel_id}}', 404, 'viewer', url=f'{V1}/channels/nope'),
     Case('GET', f'{V1}/device', 200, 'viewer', setup=_conversations,
          check=lambda ctx, b: b['device']['name'] == 'MarWoj' and b['device']['tx_power'] == 22
-         and b['device']['connected'] is False),
+         and b['device']['connected'] is False and b['device']['lat'] is None),
+    Case('GET', f'{V1}/device', 200, 'owner', setup=_conversations, name='owner',
+         check=lambda ctx, b: (b['device']['lat'], b['device']['lon']) == (52.0, 21.0)),
     Case('GET', f'{V1}/device', 200, 'auth_off', name='empty',
          check=lambda ctx, b: b['device']['public_key'] is None),
     # -- sending ----------------------------------------------------------------

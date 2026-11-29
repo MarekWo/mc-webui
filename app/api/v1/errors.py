@@ -8,7 +8,9 @@ parent's answer unless it has its own row (``NotCancellable`` is a
 ``RuntimeError``, ``RadioTimeout`` a ``TimeoutError``).
 
 Unknown exceptions are a logged 500 ``internal_error`` whose message never
-carries ``str(e)``.
+carries ``str(e)``. A mapped exception carries ``str(e)`` only when the app
+raised it (the innermost frame is in an ``app.`` module): a ValueError from a
+library (json, sqlite3, meshcore...) answers the fixed text of its code.
 """
 
 import logging
@@ -78,6 +80,17 @@ def _snake(name: str) -> str:
     return re.sub(r'[^a-z0-9]+', '_', name.lower()).strip('_') or 'error'
 
 
+def raised_by_app(exc: BaseException) -> bool:
+    """True when the innermost frame of the traceback is the app's own code
+    (or there is none: built and handed over by the app)."""
+    tb = exc.__traceback__
+    if tb is None:
+        return True
+    while tb.tb_next is not None:
+        tb = tb.tb_next
+    return str(tb.tb_frame.f_globals.get('__name__', '')).startswith('app.')
+
+
 def status_for(exc: BaseException) -> Tuple[int, str, str, float]:
     """(status, code, message, retry_after) for an exception."""
     if isinstance(exc, AuthError):
@@ -91,7 +104,8 @@ def status_for(exc: BaseException) -> Tuple[int, str, str, float]:
         if row is not None:
             status, code, message, retry = row
             if message is None:
-                message = str(exc) or code.replace('_', ' ')
+                own = raised_by_app(exc)
+                message = (str(exc) if own else '') or code.replace('_', ' ')
             return status, code, message, retry
     return INTERNAL
 

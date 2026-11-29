@@ -223,7 +223,7 @@ SCHEMAS = {
     'Radio': obj({
         'public_key': NS, 'name': NS,
         'connected': B,
-        'lat': NN, 'lon': NN,
+        'lat': {**NN, 'description': 'Own position; null for viewers'}, 'lon': NN,
         'tx_power': NN, 'max_tx_power': NN, 'radio_freq': NN, 'radio_bw': NN,
         'radio_sf': NN, 'radio_cr': NN,
     }, description='The radio this server drives'),

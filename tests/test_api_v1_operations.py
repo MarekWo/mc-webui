@@ -68,3 +68,18 @@ def test_bad_requests_start_nothing(owner, body):
     app, c = owner
     assert c.post('/api/v1/operations', json=body).status_code == 400
     assert app.device_manager.operations.list() == []
+
+
+def test_errors_of_sensitive_operations_are_not_kept():
+    """Review L3: a failed CLI command may echo its text in the error."""
+    from app.services.operations import SENSITIVE_ERROR, OperationRegistry
+    published = []
+    ops = OperationRegistry(publish=lambda t, p: published.append(p))
+
+    def fail(op):
+        raise RuntimeError('password hunter2 rejected')
+    op = ops.submit('device.cli', None, fail, sensitive=True)
+    ops.wait(op.id, 5)
+    assert ops.get(op.id)['error'] == SENSITIVE_ERROR
+    assert ops.get(op.id)['error_type'] == 'RuntimeError'
+    assert all('hunter2' not in str(p) for p in published)

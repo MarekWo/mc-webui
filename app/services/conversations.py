@@ -172,9 +172,10 @@ class ConversationService:
 
     def messages_by_ids(self, ids) -> List[Tuple[str, Dict]]:
         """[(space, row)] in the order asked; unknown ids are left out."""
-        refs = [parse_message_id(i) for i in ids]
-        if len(refs) > MAX_IDS:
+        ids = list(ids)
+        if len(ids) > MAX_IDS:
             raise ValueError(f'At most {MAX_IDS} ids')
+        refs = [parse_message_id(i) for i in ids]
         db = self._db()
         cms = db.channel_messages_by_ids(sorted({i for s, i in refs if s == 'cm'}))
         dms = db.direct_messages_by_ids(sorted({i for s, i in refs if s == 'dm'}),

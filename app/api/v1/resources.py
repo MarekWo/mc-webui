@@ -97,4 +97,5 @@ def get_channel(channel_id):
 def get_device():
     manager = getattr(current_app, 'device_manager', None)
     connected = bool(getattr(manager, 'is_connected', False))
-    return jsonify({'device': dto.device(current_app.db.get_device_info(), connected)})
+    return jsonify({'device': dto.device(current_app.db.get_device_info(), connected,
+                                         owner=current_role() == 'owner')})
