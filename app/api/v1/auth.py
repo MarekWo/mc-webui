@@ -13,28 +13,12 @@ from urllib.parse import quote
 from flask import current_app, g, jsonify, request
 
 from app.api.v1 import api_v1_bp
+from app.api.v1.errors import error
 from app.auth.guard import client_ip
 from app.auth.service import AuthError
 from app.config import config
 
 logger = logging.getLogger(__name__)
-
-_STATUS = {
-    'invalid_password': 401,
-    'invalid_pairing_code': 401,
-    'too_many_attempts': 429,
-    'setup_required': 409,
-    'password_managed_by_env': 409,
-    'not_found': 404,
-}
-
-
-def error(code: str, status: int = None, message: str = None, retry_after: float = 0):
-    resp = jsonify({'error': {'code': code, 'message': message or code.replace('_', ' ')}})
-    resp.status_code = status or _STATUS.get(code, 400)
-    if retry_after:
-        resp.headers['Retry-After'] = str(int(retry_after) + 1)
-    return resp
 
 
 def _auth_error(e: AuthError):

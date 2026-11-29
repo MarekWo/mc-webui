@@ -117,7 +117,9 @@ window.fetchJson = fetchJson;
         if ((resp.status === 401 || resp.status === 403) && sameOrigin(input)
                 && (resp.headers.get('Content-Type') || '').includes('application/json')) {
             resp.clone().json().then(body => {
-                const err = body && body.error;
+                // 2.x /api answers {error: "code"}, /api/v1 {error: {code, message}}
+                let err = body && body.error;
+                if (err && typeof err === 'object') err = err.code;
                 if (err === 'auth_required' || err === 'invalid_token') goToLogin(false);
                 else if (err === 'setup_required') goToLogin(true);
                 else if (err === 'csrf_failed') {

@@ -34,6 +34,7 @@ from app.routes.api import api_bp
 from app.routes.i18n import i18n_bp
 from app.routes.auth_pages import auth_pages_bp
 from app.api.v1 import api_v1_bp
+from app.api.v1.errors import install_app as install_v1_errors
 from app.auth.guard import AuthGuard, current_principal
 from app.auth.instance import InstanceKeys, load_or_create as load_instance_secret
 from app.auth.service import AuthService
@@ -395,6 +396,7 @@ def create_app(testing=False, database=None, manager=None, server_database=None,
     app.register_blueprint(i18n_bp)
     app.register_blueprint(auth_pages_bp)
     app.register_blueprint(api_v1_bp)
+    install_v1_errors(app)
 
     # Initialize SocketIO
     socketio.init_app(app, cors_allowed_origins="*", async_mode='threading')

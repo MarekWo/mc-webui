@@ -9,4 +9,7 @@ from flask import Blueprint
 
 api_v1_bp = Blueprint('api_v1', __name__, url_prefix='/api/v1')
 
+from app.api.v1 import errors  # noqa: E402
 from app.api.v1 import auth  # noqa: E402,F401  (registers routes)
+
+errors.install_blueprint(api_v1_bp)
