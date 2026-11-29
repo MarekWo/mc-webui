@@ -1517,7 +1517,8 @@
       "RoomLogin": {
         "properties": {
           "password": {
-            "description": "Absent: the saved one (none saved: blank, which resumes an existing ACL entry); empty: blank",
+            "description": "Absent or null: the saved one (none saved: blank, which resumes an existing ACL entry); empty: blank",
+            "nullable": true,
             "type": "string"
           },
           "save": {

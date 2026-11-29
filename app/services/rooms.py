@@ -127,15 +127,19 @@ class RoomService:
     def logout(self, public_key: str) -> None:
         """Local logout (when connected), drop the session, auto-login off."""
         key = room_key(public_key)
-        if getattr(self._radio, 'is_connected', False):
-            try:
-                self._repeaters.logout(key)
-            except LookupError:
-                pass
-        self._repeaters.sessions.pop(key, None)
-        with self._lock:
-            self._state.pop(key, None)
-        self._db().save_room_settings(key, auto_login=False)
+        try:
+            if getattr(self._radio, 'is_connected', False):
+                try:
+                    self._repeaters.logout(key)
+                except LookupError:
+                    pass
+        finally:
+            # Even when the radio refused or timed out: logout means no
+            # session and no auto re-login here
+            self._repeaters.sessions.pop(key, None)
+            with self._lock:
+                self._state.pop(key, None)
+            self._db().save_room_settings(key, auto_login=False)
 
     # -- posting --------------------------------------------------------------
 
@@ -183,7 +187,7 @@ class RoomService:
         with self._lock:
             for state in self._state.values():
                 state['stale'] = True
-            for key in self._repeaters.sessions:
+            for key in list(self._repeaters.sessions):
                 self._state.setdefault(key, {'last_heard': None})['stale'] = True
 
     def is_backlog(self, public_key: str, sender_ts, saved_server_ts=None) -> bool:

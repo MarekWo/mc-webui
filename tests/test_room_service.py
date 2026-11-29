@@ -132,6 +132,15 @@ class TestLogout:
         assert db.get_room(ROOM)['auto_login'] is False
         assert room.dm.rooms.session_state(ROOM)['logged_in'] is False
 
+    def test_failed_logout_still_forgets(self, room, db):
+        db.save_room_settings(ROOM, auto_login=True)
+        room.dm.repeaters.sessions[ROOM] = {'acl_permissions': 2}
+        room.commands.reply('send_logout', RadioTimeout('no answer'))
+        with pytest.raises(RadioTimeout):
+            room.dm.rooms.logout(ROOM)
+        assert room.dm.repeaters.session(ROOM) is None
+        assert db.get_room(ROOM)['auto_login'] is False
+
     def test_offline_logout_still_forgets(self, room, db):
         room.dm.repeaters.sessions[ROOM] = {'acl_permissions': 2}
         room.dm._connected = False

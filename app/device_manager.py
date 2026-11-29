@@ -1492,7 +1492,10 @@ class DeviceManager:
 
     async def _on_disconnected(self, event):
         """DISCONNECTED handler; the reconnect policy lives in the gateway (R3)."""
-        self.rooms.mark_stale()
+        try:
+            self.rooms.mark_stale()
+        except Exception as e:      # never in the way of the reconnect
+            logger.warning(f"Room sessions not marked stale: {e}")
         return await self._gateway.on_disconnected(event)
 
     def force_reconnect(self, timeout: float = 20.0) -> bool:

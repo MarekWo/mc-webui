@@ -346,8 +346,8 @@ SCHEMAS = {
         'muted': B,
     }, required=[]),
     'RoomLogin': obj({
-        'password': {**S, 'description': 'Absent: the saved one (none saved: blank, which '
-                     'resumes an existing ACL entry); empty: blank'},
+        'password': {**NS, 'description': 'Absent or null: the saved one (none saved: '
+                     'blank, which resumes an existing ACL entry); empty: blank'},
         'save': {**B, 'description': 'Keep the given password (sealed) for re-logins'},
     }, required=[]),
 }
