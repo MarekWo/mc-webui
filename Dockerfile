@@ -16,6 +16,7 @@ RUN apt-get update && apt-get install -y \
     python3-dev \
     libjpeg-dev \
     zlib1g-dev \
+    libffi-dev \
     && rm -rf /var/lib/apt/lists/*
 
 # Set working directory

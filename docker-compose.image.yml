@@ -49,8 +49,14 @@ services:
       - FLASK_DEBUG=${FLASK_DEBUG:-false}
       - MC_TRUST_PROXY=${MC_TRUST_PROXY:-false}
       - MC_DEMO=${MC_DEMO:-false}
+      # Retired in 3.0, passed through only so the app can warn when they are still set
       - MC_DEMO_TRUSTED_NETS=${MC_DEMO_TRUSTED_NETS:-}
       - MC_DEMO_UNLOCK_CODE=${MC_DEMO_UNLOCK_CODE:-}
+      # Built-in auth (3.0): on by default; 'off' only behind your own protected proxy
+      - MC_AUTH=${MC_AUTH:-on}
+      - MC_OWNER_PASSWORD=${MC_OWNER_PASSWORD:-}
+      - MC_PUBLIC_URL=${MC_PUBLIC_URL:-}
+      - MC_TLS_FINGERPRINT=${MC_TLS_FINGERPRINT:-}
       - TZ=${TZ:-UTC}
     env_file:
       - path: .env
