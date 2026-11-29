@@ -2415,20 +2415,6 @@
   },
   "status": 200
  },
- "POST /api/archive/trigger [connected]": {
-  "shape": {
-   "error": "str",
-   "success": "bool"
-  },
-  "status": 500
- },
- "POST /api/archive/trigger [not connected]": {
-  "shape": {
-   "error": "str",
-   "success": "bool"
-  },
-  "status": 500
- },
  "POST /api/backup/create [connected]": {
   "shape": {
    "filename": "str",

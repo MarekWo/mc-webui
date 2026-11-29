@@ -1,21 +1,15 @@
 """
-Archive module - handles message archiving and management
+Background scheduler (contact cleanup, message retention, database backup)
 """
 
 from app.archiver.manager import (
-    archive_messages,
-    list_archives,
-    get_archive_path,
-    schedule_daily_archiving,
+    start_scheduler,
     schedule_retention,
     init_retention_schedule
 )
 
 __all__ = [
-    'archive_messages',
-    'list_archives',
-    'get_archive_path',
-    'schedule_daily_archiving',
+    'start_scheduler',
     'schedule_retention',
     'init_retention_schedule'
 ]

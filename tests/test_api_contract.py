@@ -327,8 +327,6 @@ CASES = [
     G('/api/messages/updates'),
     G('/api/messages/search', query={'q': 'hello'}),
     G('/api/archives'),
-    # copies <device>.msgs, which nothing writes since v2: always 500
-    P('/api/archive/trigger', bug='audit-11-msgs-archive'),
     P('/api/sync'),
 
     # --- status, device -----------------------------------------------------

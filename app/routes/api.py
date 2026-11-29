@@ -35,7 +35,6 @@ from app.domain.packets import (
     transport_codes_from_raw_packet,
 )
 from app.domain.messages import too_long_error
-from app.archiver import manager as archive_manager
 from app.contacts_cache import get_all_names, get_all_contacts
 from app.geo import sanitize_latlon, scrub_geo
 from app.auth.guard import current_principal
@@ -1915,59 +1914,10 @@ def get_archives():
                 'archives': archives,
                 'count': len(archives)
             }), 200
-
-        # Fallback to file-based archives
-        archives = archive_manager.list_archives()
-
-        return jsonify({
-            'success': True,
-            'archives': archives,
-            'count': len(archives)
-        }), 200
+        return jsonify({'success': True, 'archives': [], 'count': 0}), 200
 
     except Exception as e:
         logger.error(f"Error listing archives: {e}")
-        return jsonify({
-            'success': False,
-            'error': str(e)
-        }), 500
-
-
-@api_bp.route('/archive/trigger', methods=['POST'])
-def trigger_archive():
-    """
-    Manually trigger message archiving.
-
-    JSON body:
-        date (str): Date to archive in YYYY-MM-DD format (optional, defaults to yesterday)
-
-    Returns:
-        JSON with archive operation result
-    """
-    try:
-        data = request.get_json() or {}
-        archive_date = data.get('date')
-
-        # Validate date format if provided
-        if archive_date:
-            try:
-                datetime.strptime(archive_date, '%Y-%m-%d')
-            except ValueError:
-                return jsonify({
-                    'success': False,
-                    'error': f'Invalid date format: {archive_date}. Expected YYYY-MM-DD'
-                }), 400
-
-        # Trigger archiving
-        result = archive_manager.archive_messages(archive_date)
-
-        if result['success']:
-            return jsonify(result), 200
-        else:
-            return jsonify(result), 500
-
-    except Exception as e:
-        logger.error(f"Error triggering archive: {e}")
         return jsonify({
             'success': False,
             'error': str(e)

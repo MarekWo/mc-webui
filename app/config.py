@@ -36,11 +36,6 @@ class Config:
 
         # MC_BRIDGE_URL removed in v2 (direct device communication)
 
-        # Archive configuration (v1 — archives move to SQLite in v2)
-        self.MC_ARCHIVE_DIR = env.get('MC_ARCHIVE_DIR', '/root/.archive/meshcore')
-        self.MC_ARCHIVE_ENABLED = env.get('MC_ARCHIVE_ENABLED', 'true').lower() == 'true'
-        self.MC_ARCHIVE_RETENTION_DAYS = int(env.get('MC_ARCHIVE_RETENTION_DAYS', '7'))
-
         # v2: Database
         self.MC_DB_PATH = env.get('MC_DB_PATH', '')  # empty = auto: {MC_CONFIG_DIR}/mc_{pubkey_prefix}.db
         # Server-level database (R5): empty = {MC_CONFIG_DIR}/server/mc-server.db
@@ -111,16 +106,6 @@ class Config:
         self.FLASK_DEBUG = env.get('FLASK_DEBUG', 'false').lower() == 'true'
 
     # Derived paths
-    @property
-    def msgs_file_path(self) -> Path:
-        """Get the full path to the .msgs file"""
-        return Path(self.MC_CONFIG_DIR) / f"{self.MC_DEVICE_NAME}.msgs"
-
-    @property
-    def archive_dir_path(self) -> Path:
-        """Get the full path to archive directory"""
-        return Path(self.MC_ARCHIVE_DIR)
-
     @property
     def db_path(self) -> Path:
         """Get SQLite database path"""
@@ -198,11 +183,6 @@ class RuntimeConfig:
     def get_device_name_source(cls) -> str:
         """Get the source of the device name (detected/config/fallback)"""
         return cls._device_name_source
-
-    @classmethod
-    def get_msgs_file_path(cls) -> Path:
-        """Get the full path to the .msgs file using runtime device name"""
-        return Path(config.MC_CONFIG_DIR) / f"{cls.get_device_name()}.msgs"
 
 
 # Global runtime config instance

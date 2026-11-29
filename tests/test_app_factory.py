@@ -106,8 +106,8 @@ class TestProductionWiring:
         monkeypatch.setattr(main, '_start_device_name_watch',
                             lambda: record.append('device_name_watch'))
         monkeypatch.setattr(archiver, 'set_flask_app', lambda a: record.append('archiver_app'))
-        monkeypatch.setattr(archiver, 'schedule_daily_archiving',
-                            lambda: record.append('daily_archiving'))
+        monkeypatch.setattr(archiver, 'start_scheduler',
+                            lambda: record.append('scheduler'))
         monkeypatch.setattr(archiver, 'init_retention_schedule',
                             lambda db=None: record.append('retention'))
 
@@ -120,7 +120,7 @@ class TestProductionWiring:
             ('device_start', True),
             'device_name_watch',
             'archiver_app',
-            'daily_archiving',
+            'scheduler',
             'retention',
         ]
         assert app.config['TESTING'] is False
@@ -226,7 +226,7 @@ class TestServerDatabaseWiring:
         monkeypatch.setattr(ObserverManager, 'start_advert_scheduler', lambda self: None)
         monkeypatch.setattr(DeviceManager, 'start', lambda self: None)
         monkeypatch.setattr(archiver, 'set_flask_app', lambda a: None)
-        monkeypatch.setattr(archiver, 'schedule_daily_archiving', lambda: None)
+        monkeypatch.setattr(archiver, 'start_scheduler', lambda: None)
         monkeypatch.setattr(archiver, 'init_retention_schedule', lambda db=None: None)
         app = main.create_app()
         assert app.server_db.path == main.config.server_db_path

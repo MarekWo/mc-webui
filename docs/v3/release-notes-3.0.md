@@ -112,6 +112,12 @@ upgrade needs manual steps.
   and the system log are now owner-only (the read-only console commands are gone for
   visitors); the unlock box became **Sign in**.
 - `/api/demo/unlock` and `/api/demo/lock` are removed.
+- The nightly v1 `.msgs` archive job and `POST /api/archive/trigger` are removed (both
+  copied a file nothing has written since v2; the trigger always answered 500). The
+  archive view (`GET /api/archives`, `?archive_date=`) reads the database as before.
+  `MC_ARCHIVE_DIR`, `MC_ARCHIVE_ENABLED` and `MC_ARCHIVE_RETENTION_DAYS` are ignored; note
+  that `MC_ARCHIVE_ENABLED=false` used to switch off the contact cleanup and database
+  backup schedules too, which now follow only their own settings (`MC_BACKUP_ENABLED`).
 - The service worker no longer precaches pages (`/`, `/console`).
 - Repeater requests that transmit (status, telemetry, settings, regions, neighbours,
   clock) need the page's CSRF value like writes do; the web UI sends it.

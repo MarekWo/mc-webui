@@ -542,18 +542,18 @@ def create_app(testing=False, database=None, manager=None, server_database=None,
 
     _start_device_name_watch()
 
-    # Start background scheduler (archiving, contact cleanup, message retention).
+    # Start background scheduler (contact cleanup, message retention, backup).
     # init_*_schedule and the jobs themselves call api.get_*_settings(), which
     # touches current_app.db — so the scheduler module needs an app reference
     # to push app_context, and the init paths must run inside a context too.
     from app.archiver.manager import (
-        schedule_daily_archiving,
+        start_scheduler,
         init_retention_schedule,
         set_flask_app as _archiver_set_app,
     )
     _archiver_set_app(app)
     with app.app_context():
-        schedule_daily_archiving()
+        start_scheduler()
         init_retention_schedule(db=db)
 
     logger.info(f"mc-webui v2 started — transport: {config.transport_type}")
