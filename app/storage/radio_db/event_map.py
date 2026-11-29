@@ -81,6 +81,38 @@ def _read_marker_moved(a, r, conn, before):
     return a['key'] if row and row[0] != before else None
 
 
+_HEX = set('0123456789abcdef')
+
+
+def _read_marker_conversation(a, r, conn, before):
+    """The conversation a read-status key names (R16): ``chan_<slot>`` is the
+    slot's channel, ``dm_pk_<key>`` the contact, a key prefix only when one
+    contact matches it. Anything else (legacy name keys) names none."""
+    key = a['key']
+    if key.startswith('chan_'):
+        try:
+            idx = int(key[5:])
+        except ValueError:
+            return None
+        return conversation_for_channel(_slot_channel(conn, idx))
+    if key.startswith('dm_pk_'):
+        pk = key[6:].lower()
+        if not pk or len(pk) > 64 or not set(pk) <= _HEX:
+            return None
+        if len(pk) == 64:
+            return conversation_for_dm(pk)
+        rows = conn.execute("SELECT public_key FROM contacts WHERE public_key LIKE ? LIMIT 2",
+                            (pk + '%',)).fetchall()
+        return conversation_for_dm(rows[0][0]) if len(rows) == 1 else None
+    return None
+
+
+def _read_marker_data(a, r, conn, before):
+    row = conn.execute("SELECT last_seen_ts FROM read_status WHERE key = ?",
+                       (a['key'],)).fetchone()
+    return {'ts': row[0]} if row else None
+
+
 def _dm_updated(field='dm_id', when=None):
     def entity(a, r, conn, b):
         if when is not None and not when(r):
@@ -153,7 +185,8 @@ EVENTS = {
                                  lambda a, r, c, b: a['path_id'] if r else None, coalesce=True)],
     # -- channels and read state ------------------------------------------------
     'mark_read': [Spec('read_marker.moved', 'read_marker', _read_marker_moved,
-                       before=_read_marker_before, coalesce=True)],
+                       before=_read_marker_before, coalesce=True,
+                       conversation=_read_marker_conversation, data=_read_marker_data)],
     'set_channel_favorite': [Spec('channel.prefs_changed', 'channel', _channel_prefs, coalesce=True)],
     'set_channel_muted': [Spec('channel.prefs_changed', 'channel', _channel_prefs, coalesce=True)],
     'set_channel_notify': [Spec('channel.prefs_changed', 'channel', _channel_prefs, coalesce=True)],

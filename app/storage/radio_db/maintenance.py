@@ -178,8 +178,14 @@ class MaintenanceRepository:
             # (Marek, 2026-11-28: own setting, 30 days by default).
             log = EventLog(self._provider)
             if any(v for v in result.values()):
+                # Cutoffs (unix seconds, R16): a client drops its own copies
+                # older than these instead of re-reading every conversation.
+                data = {k: v for k, v in result.items() if v}
+                data['channel_before'] = _cutoff_unix(days)
+                if include_dms:
+                    data['dm_before'] = _cutoff_unix(days_dms if days_dms is not None else days)
                 log.append(conn, 'messages.pruned', 'retention', 'messages', coalesce=True,
-                           data={k: v for k, v in result.items() if v})
+                           data=data)
             event_days = days_events if days_events is not None else DEFAULT_RETENTION_DAYS
             log.prune(conn, int((now - timedelta(days=event_days)).timestamp() * 1000))
 

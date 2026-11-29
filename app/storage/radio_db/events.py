@@ -5,7 +5,8 @@ the same transaction as the change, so the log and the data never disagree.
 ``seq`` orders events by commit (one writer thread writes them all) and is
 the cursor; a cursor is ``"<log_id>.<seq>"``, where ``log_id`` names this
 radio's file, so a cursor from another file (a radio swap, a restore) asks
-for a full resync.
+for a full resync. Every event, live or read back, carries ``log`` and
+``seq``; ``cursor_of(event)`` is the cursor right after it (R16).
 
 Events say *what* changed (kind + id, a small ``data``), not the new state:
 a client reads the current rows (R16). That keeps coalescing lossless (only
@@ -40,6 +41,11 @@ class SyncPage:
     resync_required: bool = False
 
 
+def cursor_of(event: dict) -> str:
+    """The cursor just after ``event`` (a live one from the sink or a read row)."""
+    return f"{event['log']}.{event['seq']}"
+
+
 class EventLog:
     def __init__(self, provider: ConnectionProvider):
         self._provider = provider
@@ -60,10 +66,18 @@ class EventLog:
             """INSERT INTO events (ts, type, entity_kind, entity_id, conversation, data)
                VALUES (?, ?, ?, ?, ?, ?)""",
             (ts, type, kind, entity_id, conversation, payload)).lastrowid
-        self._provider.stage_event({'seq': seq, 'ts': ts, 'type': type, 'kind': kind,
-                                    'id': entity_id, 'conversation': conversation,
-                                    'data': data or None})
+        self._provider.stage_event({'log': self._cached_log_id(conn), 'seq': seq, 'ts': ts,
+                                    'type': type, 'kind': kind, 'id': entity_id,
+                                    'conversation': conversation, 'data': data or None})
         return seq
+
+    def _cached_log_id(self, conn) -> str:
+        """The log id of the file ``conn`` is on, read once per file (R16)."""
+        key = ('event_log_id', str(self._provider.path))
+        log_id = self._provider.file_cache.get(key)
+        if log_id is None:
+            log_id = self._provider.file_cache[key] = self._log_id(conn)
+        return log_id
 
     # -- reads -------------------------------------------------------------------
 
@@ -108,7 +122,7 @@ class EventLog:
                    WHERE seq > ? ORDER BY seq LIMIT ?""", (their_seq, limit + 1)).fetchall()
         more = len(rows) > limit
         rows = rows[:limit]
-        events = [{'seq': r[0], 'ts': r[1], 'type': r[2], 'kind': r[3], 'id': r[4],
+        events = [{'log': log_id, 'seq': r[0], 'ts': r[1], 'type': r[2], 'kind': r[3], 'id': r[4],
                    'conversation': r[5], 'data': json.loads(r[6]) if r[6] else None}
                   for r in rows]
         last = events[-1]['seq'] if events else their_seq

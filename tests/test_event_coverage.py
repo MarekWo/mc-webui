@@ -146,3 +146,70 @@ class TestCursor:
         with pytest.raises(EventOffWriter):
             with log._provider.transaction() as conn:
                 log.events.append(conn, 'x', 'y', 1)
+
+
+class TestR16:
+    """Live events carry their log id; read markers name their conversation;
+    retention says up to when it pruned."""
+
+    def test_live_and_read_events_carry_the_log_id(self, log):
+        from app.storage.radio_db.events import cursor_of
+        start = log.event_cursor()
+        log.mark_read('chan_0', 10)
+        live = log.published[-1]
+        assert live['log'] == start.split('.')[0]
+        assert cursor_of(live) == log.event_cursor()
+        read = log.read_events(start).events[0]
+        assert cursor_of(read) == cursor_of(live)
+        assert log.read_events(cursor_of(read)).events == []
+
+    def test_the_log_id_cache_follows_a_repointed_file(self, log, tmp_path):
+        from app.database import Database
+        other = Database(tmp_path / 'other' / 'mc.db')
+        other_log = other.event_cursor().split('.')[0]
+        other.close()
+        log.mark_read('chan_0', 10)
+        first = log.published[-1]['log']
+        log.db_path = tmp_path / 'other' / 'mc.db'
+        log.mark_read('chan_0', 20)
+        assert log.published[-1]['log'] == other_log != first
+
+    def test_channel_read_marker_names_the_channel(self, log):
+        log.upsert_channel(1, '#test', 'aa' * 16)
+        start = log.event_cursor()
+        log.mark_read('chan_1', 100)
+        ev = log.read_events(start).events[0]
+        assert ev['id'] == 'chan_1' and ev['conversation'].startswith('c:k')
+        assert ev['data'] == {'ts': 100}
+        log.mark_read('chan_1', 50)                 # never back: the event keeps 100
+        assert log.read_events(start).events[0]['data'] == {'ts': 100}
+
+    def test_dm_read_markers(self, log):
+        log.upsert_contact(PUB, 'Kosu', source='device')
+        log.upsert_contact('ac' * 32, 'Other', source='device')
+        start = log.event_cursor()
+        log.mark_read(f'dm_pk_{PUB}', 1)
+        log.mark_read(f'dm_pk_{PUB[:12]}', 2)       # a unique prefix
+        log.mark_read('dm_pk_a', 3)                 # ambiguous: two contacts
+        log.mark_read('dm_pk_zz%', 4)               # not hex
+        log.mark_read('chan_9', 5)                  # empty slot
+        log.mark_read('dm_name_Kosu', 6)            # legacy key
+        convs = {e['id']: e['conversation'] for e in log.read_events(start).events}
+        assert convs == {f'dm_pk_{PUB}': f'd:{PUB}', f'dm_pk_{PUB[:12]}': f'd:{PUB}',
+                         'dm_pk_a': None, 'dm_pk_zz%': None, 'chan_9': None,
+                         'dm_name_Kosu': None}
+
+    def test_pruned_carries_its_cutoffs(self, log):
+        from datetime import datetime, timedelta
+
+        def cutoff(days):     # as maintenance.py computes it (local time, DST included)
+            return int((datetime.now() - timedelta(days=days)).timestamp())
+        log.upsert_contact(PUB, 'Kosu', source='device')
+        log.insert_channel_message(0, 'old', 'x', 1)
+        log.insert_direct_message(PUB, 'in', 'y', 1)
+        start = log.event_cursor()
+        log.cleanup_old_messages(days=7, include_dms=True, days_dms=30)
+        ev = [e for e in log.read_events(start).events if e['type'] == 'messages.pruned'][0]
+        assert ev['data']['channel_messages'] == 1 and ev['data']['direct_messages'] == 1
+        assert abs(ev['data']['channel_before'] - cutoff(7)) <= 5
+        assert abs(ev['data']['dm_before'] - cutoff(30)) <= 5

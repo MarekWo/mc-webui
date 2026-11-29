@@ -69,6 +69,9 @@ class ConnectionProvider:
         # and go to the sink after its commit; a rollback drops them.
         self.event_sink = None        # callable(event dict), or None
         self._staged = threading.local()
+        # Small per-file facts read once (the event log id): keyed by path and
+        # dropped on reset(), so a re-pointed or renamed file is read again.
+        self.file_cache = {}
 
     def stage_event(self, event: dict) -> None:
         staged = getattr(self._staged, 'events', None)
@@ -149,5 +152,6 @@ class ConnectionProvider:
 
     def reset(self) -> None:
         """Close the writer's connection, e.g. before the file is renamed or re-pointed."""
+        self.file_cache.clear()
         if self.writer is not None:
             self.writer.reset()
