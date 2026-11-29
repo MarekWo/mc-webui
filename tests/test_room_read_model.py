@@ -121,8 +121,22 @@ class TestAuthors:
 
     def test_prefix_lookup(self, db, rows):
         found = db.contacts_by_prefixes(['a1b2c3d4', 'ffeeddcc', 'nothex!!', "' OR 1=1", ''])
-        assert found['a1b2c3d4'] == [{'public_key': ALICE, 'name': 'Alice'}]
+        assert found['a1b2c3d4'] == [{'public_key': ALICE, 'name': 'Alice', 'type': 1}]
         assert len(found['ffeeddcc']) == 2 and set(found) == {'a1b2c3d4', 'ffeeddcc'}
+
+    def test_blocked_contacts_are_no_authors(self, db, rows):
+        db.set_contact_blocked(ALICE, True)
+        _s, row = svc(db).message(f"dm:{rows['post']}")
+        assert dto.direct_message(row)['author'] == {'prefix': 'a1b2c3d4', 'public_key': None,
+                                                     'name': None}
+        db.set_contact_blocked(TWIN2, True)          # one twin left: it is the author
+        _s, row = svc(db).message(f"dm:{rows['twin']}")
+        assert dto.direct_message(row)['author']['name'] == 'Twin1'
+
+    def test_a_chat_contact_wins_a_collision(self, db, rows):
+        db.upsert_contact(TWIN2, 'Twin2', type=2)    # a repeater shares the prefix
+        _s, row = svc(db).message(f"dm:{rows['twin']}")
+        assert dto.direct_message(row)['author']['public_key'] == TWIN1
 
 
 class TestConversationShape:

@@ -63,13 +63,14 @@ logger = logging.getLogger(__name__)
 
 def _room_author(db, room_key: str, prefix: Optional[str]) -> Optional[str]:
     """The name of a room post's author (R18): 'system' for the room's own
-    prefix, the one contact with that prefix, else None."""
+    prefix, else the contact pick_author settles on, else None."""
+    from app.domain.rooms import pick_author
     if not prefix:
         return None
     if room_key[:8] == prefix:
         return 'system'
-    matches = (db.contacts_by_prefixes([prefix]) or {}).get(prefix) or []
-    return (matches[0].get('name') or None) if len(matches) == 1 else None
+    match = pick_author((db.contacts_by_prefixes([prefix]) or {}).get(prefix))
+    return (match.get('name') or None) if match else None
 
 
 class DeviceManager:
@@ -989,11 +990,15 @@ class DeviceManager:
                 sender_type = on_device.get('type')
                 if sender_type is None and not orphan:
                     sender_type = (self.db.get_contact(sender_key) or {}).get('type')
-                # A room's settings (R18; no row = hidden) and the post's author
+                # A room's settings (R18; no row = hidden) and the post's author.
+                # Shared with viewers only when the stored contact is a room
+                # too: the read model (SHARED_ROOM) goes by contacts.type
                 room = None
                 author = None
                 if sender_type == 3 and not orphan:
-                    room = self.db.get_room(sender_key) or {'viewers': 'hidden'}
+                    room = dict(self.db.get_room(sender_key) or {'viewers': 'hidden'})
+                    stored_type = (self.db.get_contact(sender_key) or {}).get('type')
+                    room['stored_room'] = stored_type == 3
                     author = _room_author(self.db, sender_key, author_prefix)
                 return dm_id, is_blocked, sender_type, room, author
 
@@ -1041,8 +1046,11 @@ class DeviceManager:
                     OWNER_ONLY: not is_chat_type(sender_type) or bool(txt_type),
                 }
                 if sender_type == 3:
-                    # A room the owner shares with viewers ('read'/'post')
-                    # reaches them too, for posts and plain texts only (R18)
+                    # R18: room DMs stay owner-only on Socket.IO (the 2.x DM
+                    # routes keep rooms owner-only). room_shared says whether
+                    # viewers may see this one (posts and plain texts of a room
+                    # shared 'read'/'post'): the /api/v1/ws notify path and
+                    # the read model follow it.
                     payload['room'] = True
                     payload['author_prefix'] = author_prefix
                     payload['author'] = author
@@ -1051,8 +1059,10 @@ class DeviceManager:
                     payload['room_muted'] = bool((room or {}).get('muted'))
                     payload['backlog'] = self.rooms.is_backlog(
                         sender_key, sender_ts, (room or {}).get('last_login_server_ts'))
-                    payload[OWNER_ONLY] = not (room_viewers in ('read', 'post')
-                                               and txt_type in (0, 2))
+                    payload['room_shared'] = bool(
+                        (room or {}).get('stored_room') and room_viewers in ('read', 'post')
+                        and txt_type in (0, 2))
+                    payload[OWNER_ONLY] = True
                 self._publish('new_message', payload)
 
         except Exception as e:

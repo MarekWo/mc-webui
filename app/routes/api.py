@@ -6762,8 +6762,25 @@ def _merged_repeater_entry(row, device_by_key):
     return entry
 
 
+def _session_hidden_from_caller(pk):
+    """True when a non-owner asks about a key that is not a saved repeater,
+    or is a room server (R18 review L3): room sessions are the owner's."""
+    from app.auth.guard import current_principal
+    principal = current_principal()
+    if principal is None or principal.is_owner:
+        return False
+    db = _get_db()
+    if db is None or not db.get_repeater(pk):
+        return True
+    contact = db.get_contact(pk) or {}
+    return contact.get('type') == 3
+
+
 def _repeater_session_payload(dm, pk):
-    """Session dict for API output ({'logged_in': False} when absent)."""
+    """Session dict for API output ({'logged_in': False} when absent, and
+    for a session a non-owner may not learn about)."""
+    if _session_hidden_from_caller(pk):
+        return {'logged_in': False}
     session = dm.get_repeater_session(pk) if dm else None
     if not session:
         return {'logged_in': False}

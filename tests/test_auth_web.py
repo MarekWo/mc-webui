@@ -630,3 +630,27 @@ def test_forwarded_host_does_not_widen_the_socket_origin(make_app):
                                   headers={'Origin': 'https://localhost:443'})
         assert ok.is_connected('/chat')
         ok.disconnect(namespace='/chat')
+
+
+# ---------------------------------------------------------------- R18 review L3
+
+def test_viewers_learn_no_room_session(make_app, device, db):
+    """GET /api/repeaters/<pk>/session is viewer-readable: it answers for saved
+    repeaters only, never for a room server (its session is the owner's)."""
+    app = make_app(manager=device.dm, auth='on')
+    room, rpt, other = 'e4' * 32, 'ab' * 32, 'cd' * 32
+    db.upsert_contact(room, 'Room', type=3)
+    db.upsert_contact(rpt, 'Rep', type=2)
+    db.add_repeater(rpt)
+    db.add_repeater(room)                         # even when listed as a repeater
+    for key in (room, rpt, other):
+        device.dm.repeaters.sessions[key] = {'is_admin': True, 'permissions': 1,
+                                             'logged_in_at': 1.0}
+    viewer, _ = token_client(app, role='viewer')
+    owner = owner_client(app)
+    url = '/api/repeaters/{}/session'
+    assert viewer.get(url.format(room)).get_json()['logged_in'] is False
+    assert viewer.get(url.format(other)).get_json()['logged_in'] is False
+    assert viewer.get(url.format(rpt)).get_json()['logged_in'] is True
+    assert owner.get(url.format(room)).get_json()['logged_in'] is True
+    assert viewer.get(f'/api/repeaters/{room}').get_json()['session'] == {'logged_in': False}

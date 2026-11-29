@@ -60,3 +60,14 @@ def can_post(role: Optional[str]) -> bool:
 
 def is_viewer_mode(value) -> bool:
     return isinstance(value, str) and value in VIEWER_MODES
+
+
+def pick_author(candidates) -> Optional[dict]:
+    """The contact a room post's 4-byte author prefix names, of the
+    candidates sharing that prefix (blocked ones already left out): the
+    only one, else the only chat contact (type 1) among them, else None."""
+    candidates = [c for c in (candidates or []) if isinstance(c, dict)]
+    if len(candidates) == 1:
+        return candidates[0]
+    chats = [c for c in candidates if c.get('type') == 1]
+    return chats[0] if len(chats) == 1 else None

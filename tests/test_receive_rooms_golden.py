@@ -84,7 +84,7 @@ class TestRoomPost:
             'type': 'dm', 'contact_pubkey': ROOM, 'sender': 'Room',
             'content': 'hello room', 'timestamp': NOW, 'id': 1, 'txt_type': 2,
             'room': True, 'author_prefix': 'a1b2c3d4', 'author': None,
-            'room_muted': False, 'backlog': False, OWNER_ONLY: True,
+            'room_muted': False, 'backlog': False, 'room_shared': False, OWNER_ONLY: True,
         }]
         # owner-only: the Socket.IO bridge strips the flag and sends to owners
         assert emits(room) == [('new_message', '/chat', {
@@ -99,8 +99,11 @@ class TestRoomPost:
     def test_shared_room_reaches_viewers(self, room, db, bus_events, viewers):
         db.save_room_settings(ROOM, viewers=viewers)
         room.receive(room_post(ROOM_PREFIX, 'a1b2c3d4', 'x'))
-        assert bus_events[0][OWNER_ONLY] is False
+        # Socket.IO (2.x) keeps rooms owner-only; the v1 notify path and the
+        # read model follow room_shared (R18 review L4)
+        assert bus_events[0][OWNER_ONLY] is True and bus_events[0]['room_shared'] is True
         assert bus_events[0]['room'] is True
+        assert emits(room)[0][2].get('room_shared') is True
 
     def test_shared_room_plain_dm_reaches_viewers(self, room, db, bus_events):
         # txt_type 0 from a room: e.g. its own replies; no author prefix
@@ -110,7 +113,7 @@ class TestRoomPost:
         del event.payload['signature']
         room.receive(event)
         assert dm_rows(db)[0]['author_prefix'] is None
-        assert (bus_events[0][OWNER_ONLY], bus_events[0]['author_prefix']) == (False, None)
+        assert (bus_events[0]['room_shared'], bus_events[0]['author_prefix']) == (True, None)
 
     def test_shared_room_cli_text_stays_owner_only(self, room, db, bus_events):
         db.save_room_settings(ROOM, viewers='post')
@@ -118,7 +121,7 @@ class TestRoomPost:
         event.payload['txt_type'] = 1
         del event.payload['signature']
         room.receive(event)
-        assert bus_events[0][OWNER_ONLY] is True
+        assert bus_events[0][OWNER_ONLY] is True and bus_events[0]['room_shared'] is False
 
     def test_author_name(self, room, db, bus_events):
         db.upsert_contact('a1b2c3d4' + '11' * 28, name='Alice', type=1, source='advert')
@@ -150,7 +153,7 @@ class TestRoomPost:
         db.upsert_contact(ROOM, name='Room', type=3, source='advert')
         db.save_room_settings(ROOM, viewers='read')
         device.receive(room_post(ROOM_PREFIX, 'a1b2c3d4', 'x'))
-        assert bus_events[0]['room'] is True and bus_events[0][OWNER_ONLY] is False
+        assert bus_events[0]['room'] is True and bus_events[0]['room_shared'] is True
 
     def test_resent_burst_is_deduplicated(self, room, db, bus_events):
         # After a re-login the room pushes its backlog again: the same post

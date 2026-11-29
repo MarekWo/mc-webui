@@ -214,23 +214,26 @@ class ReadModelRepository:
             return {r['id']: dict(r) for r in rows}
 
     def contacts_by_prefixes(self, prefixes: List[str]) -> Dict[str, List[Dict]]:
-        """{8-hex prefix: [{public_key, name}, ...]}, at most two per prefix
-        (enough to tell one match from many), for room post authors (R18).
-        Anything but 8 lowercase hex characters is ignored."""
-        wanted = sorted({p for p in prefixes if isinstance(p, str) and _PREFIX8.match(p)})
+        """{8-hex prefix: [{public_key, name, type}, ...]} of the unblocked
+        contacts with that key prefix, for room post authors (R18; pick one
+        with app.domain.rooms.pick_author). Anything but 8 lowercase hex
+        characters is ignored. One key range per prefix (p <= key < p + 'g':
+        'g' sorts after every hex digit), so the primary key index serves it."""
+        wanted = sorted({p for p in prefixes if isinstance(p, str) and _PREFIX8.match(p)})[:200]
         if not wanted:
             return {}
-        marks = ','.join('?' * len(wanted))
+        ranges = ' OR '.join('(c.public_key >= ? AND c.public_key < ?)' for _ in wanted)
+        args = [v for p in wanted for v in (p, p + 'g')]
         out: Dict[str, List[Dict]] = {}
         with self._connect() as conn:
             rows = conn.execute(
-                f"SELECT substr(public_key, 1, 8) AS p, public_key, name FROM contacts "
-                f"WHERE length(public_key) = 64 AND substr(public_key, 1, 8) IN ({marks}) "
-                f"ORDER BY public_key", wanted).fetchall()
+                f"SELECT c.public_key, c.name, c.type FROM contacts c "
+                f"WHERE ({ranges}) AND length(c.public_key) = 64 "
+                f"AND c.public_key NOT IN (SELECT public_key FROM blocked_contacts) "
+                f"ORDER BY c.public_key", args).fetchall()
         for r in rows:
-            found = out.setdefault(r['p'], [])
-            if len(found) < 2:
-                found.append({'public_key': r['public_key'], 'name': r['name'] or ''})
+            out.setdefault(r['public_key'][:8], []).append(
+                {'public_key': r['public_key'], 'name': r['name'] or '', 'type': r['type']})
         return out
 
     def room_summaries(self, public_key: Optional[str] = None) -> List[Dict]:

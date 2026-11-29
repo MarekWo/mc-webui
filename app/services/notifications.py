@@ -238,6 +238,10 @@ class NotificationDispatcher:
         # Same reach as the message itself: a DM from a repeater, room server
         # or sensor, or a CLI text from anyone, reaches owners only.
         out[OWNER_ONLY] = bool(message.get(OWNER_ONLY))
+        if is_dm and message.get('room'):
+            # R18: a room DM is owner-only on Socket.IO (2.x), but its notify
+            # reaches viewers when the room is shared with them
+            out[OWNER_ONLY] = not message.get('room_shared')
         return out
 
 

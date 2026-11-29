@@ -17,6 +17,7 @@ import time
 from typing import Callable, Dict, List, Optional, Tuple
 
 from app.domain.notify_rules import channel_attention
+from app.domain.rooms import pick_author
 
 DEFAULT_PAGE = 50
 MAX_PAGE = 200
@@ -82,8 +83,9 @@ ROOM_TYPE = 3
 def resolve_authors(db, rows: List[Dict]) -> None:
     """Attach ``author`` {prefix, public_key, name} to room posts (R18): one
     query for all the rows. The 8-hex prefix names the room itself (its
-    system posts: name 'system') or exactly one contact (its key and name);
-    otherwise both stay None. Rows of other peers are left alone."""
+    system posts: name 'system') or one unblocked contact (the only one, else
+    the only chat contact among several: pick_author); otherwise both stay
+    None. Rows of other peers are left alone."""
     posts = [r for r in rows if r is not None and r.get('peer_type') == ROOM_TYPE
              and r.get('author_prefix')]
     if not posts:
@@ -96,10 +98,10 @@ def resolve_authors(db, rows: List[Dict]) -> None:
         if room and room[:8] == prefix:
             r['author'] = {'prefix': prefix, 'public_key': room, 'name': 'system'}
             continue
-        matches = found.get(prefix) or []
-        if len(matches) == 1:
-            r['author'] = {'prefix': prefix, 'public_key': matches[0]['public_key'],
-                           'name': matches[0]['name'] or None}
+        match = pick_author(found.get(prefix))
+        if match is not None:
+            r['author'] = {'prefix': prefix, 'public_key': match['public_key'],
+                           'name': match['name'] or None}
         else:
             r['author'] = {'prefix': prefix, 'public_key': None, 'name': None}
 

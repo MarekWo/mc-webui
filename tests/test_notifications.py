@@ -210,7 +210,8 @@ def test_a_malformed_profile_is_ignored(db):
 def room_post(msg_id=7, **kw):
     base = {'type': 'dm', 'contact_pubkey': PUB, 'sender': 'Room', 'content': 'a post',
             'id': msg_id, 'txt_type': 2, 'room': True, 'author_prefix': 'a1b2c3d4',
-            'author': 'Alice', 'room_muted': False, 'backlog': False, OWNER_ONLY: False}
+            'author': 'Alice', 'room_muted': False, 'backlog': False, 'room_shared': True,
+            OWNER_ONLY: True}
     base.update(kw)
     return base
 
@@ -219,6 +220,9 @@ def test_room_post_notifies_with_reason_room(wired):
     bus, sio, _, notes = wired
     bus.publish('new_message', room_post())
     assert notes[0]['reason'] == 'room' and notes[0][OWNER_ONLY] is False
+    # ... while the Socket.IO copy (2.x) still goes to the owners only
+    e = [e for e in sio.emits if e.event == 'new_message'][0]
+    assert e.kwargs.get('to') == 'owners'
     assert (notes[0]['title'], notes[0]['sender']) == ('Room', 'Alice')
     assert notes[0]['conversation'] == f'd:{PUB}' and notes[0]['message'] == 'dm:7'
     # the web UI keeps alerting on 'dm' (app.js messageWantsAttention)
@@ -227,7 +231,7 @@ def test_room_post_notifies_with_reason_room(wired):
 
 def test_hidden_room_post_stays_owner_only(wired):
     bus, _, _, notes = wired
-    bus.publish('new_message', room_post(**{OWNER_ONLY: True}))
+    bus.publish('new_message', room_post(room_shared=False))
     assert notes[0][OWNER_ONLY] is True
 
 
