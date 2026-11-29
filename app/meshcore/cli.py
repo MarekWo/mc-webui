@@ -429,8 +429,11 @@ def floodadv() -> Tuple[bool, str]:
 # Direct Messages
 # =============================================================================
 
-def send_dm(recipient: str, text: str) -> Tuple[bool, Dict]:
-    """Send a direct message. Returns (success, result_dict)."""
+def send_dm(recipient: str, text: str, chat_only: bool = False) -> Tuple[bool, Dict]:
+    """Send a direct message. Returns (success, result_dict).
+
+    chat_only refuses any recipient that is not a chat contact (demo visitor).
+    """
     if not recipient or not recipient.strip():
         return False, {'error_kind': 'invalid', 'error': "Recipient is required"}
     if not text or not text.strip():
@@ -458,7 +461,7 @@ def send_dm(recipient: str, text: str) -> Tuple[bool, Dict]:
             else:
                 pubkey = recipient
 
-        result = dm.send_dm(pubkey, text.strip())
+        result = dm.send_dm(pubkey, text.strip(), chat_only=chat_only)
         return result['success'], result
     except Exception as e:
         return False, {'error': str(e)}

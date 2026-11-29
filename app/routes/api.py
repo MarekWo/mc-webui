@@ -45,6 +45,43 @@ def _get_dm():
     """Get DeviceManager instance from app context."""
     return getattr(current_app, 'device_manager', None)
 
+
+def _visitor_dm_filter():
+    """
+    None when the caller is unlocked; otherwise a predicate telling whether a
+    DM thread (by contact key or key prefix) must be hidden from them.
+
+    A locked demo visitor sees only DM threads with chat contacts: a repeater,
+    room server or sensor runs DMs from its admin as CLI commands, so those
+    threads hold commands and their replies (see demo_guard). The type comes
+    from the device contact, else the stored one; unknown means hidden, and so
+    does a prefix that matches anything but exactly one chat contact.
+    """
+    if demo_guard.is_unlocked(request):
+        return None
+
+    types = {}
+    db = _get_db()
+    if db:
+        for c in db.get_contacts():
+            types[(c.get('public_key') or '').lower()] = c.get('type')
+    dm = _get_dm()
+    mc = getattr(dm, 'mc', None) if dm else None
+    for key, c in ((getattr(mc, 'contacts', None) or {}) if mc else {}).items():
+        if c.get('type') is not None:
+            types[(key or '').lower()] = c.get('type')
+
+    def hidden(key) -> bool:
+        key = (key or '').lower()
+        if not key:
+            return True
+        if key in types:
+            return not demo_guard.is_chat_type(types[key])
+        matches = [k for k in types if k.startswith(key)]
+        return len(matches) != 1 or not demo_guard.is_chat_type(types[matches[0]])
+
+    return hidden
+
 api_bp = Blueprint('api', __name__, url_prefix='/api')
 
 
@@ -2495,6 +2532,10 @@ def search_messages():
         # and add * for prefix matching
         fts_query = query
         results = db.search_messages(fts_query, limit=limit)
+        hidden = _visitor_dm_filter()
+        if hidden:
+            results = [r for r in results
+                       if r.get('msg_source') == 'channel' or not hidden(r.get('contact_pubkey'))]
 
         # Enrich results with channel names and contact info
         success, channels_list = get_channels_cached()
@@ -2573,6 +2614,9 @@ def get_dm_conversations():
             # Filter out blocked contacts
             blocked_keys = db.get_blocked_keys()
             convos = [c for c in convos if c.get('contact_pubkey', '').lower() not in blocked_keys]
+            hidden = _visitor_dm_filter()
+            if hidden:
+                convos = [c for c in convos if not hidden(c.get('contact_pubkey'))]
             # Convert to frontend-compatible format
             conversations = []
             for c in convos:
@@ -2586,6 +2630,8 @@ def get_dm_conversations():
                     'unread_count': 0,
                     'message_count': c.get('message_count', 0),
                 })
+        elif not demo_guard.is_unlocked(request):
+            conversations = []      # no contact types without the DB
         else:
             conversations = parser.get_dm_conversations(days=days)
 
@@ -2651,6 +2697,14 @@ def get_dm_messages():
                     if c.get('name', '').strip() == contact_name:
                         contact_pubkey = c['public_key']
                         break
+
+        hidden = _visitor_dm_filter()
+        if hidden and (not db or hidden(contact_pubkey)):
+            return jsonify({
+                'success': False,
+                'error': demo_guard.DEMO_ERROR,
+                'message': 'This conversation is not available in demo mode.',
+            }), 403
 
         if db and contact_pubkey:
             db_msgs = db.get_dm_messages(contact_pubkey, limit=limit)
@@ -2764,6 +2818,7 @@ _DM_SEND_ERROR_STATUS = {
     'invalid': 400,
     'ambiguous': 400,
     'not_found': 404,
+    'forbidden': 403,
     'not_connected': 503,
 }
 
@@ -2818,8 +2873,11 @@ def send_dm_message():
                 'error': f'Message too long ({byte_length} bytes). Maximum 200 bytes allowed.'
             }), 400
 
-        # Send via CLI
-        success, result = cli.send_dm(recipient, text)
+        # Send via CLI. A locked demo visitor may address chat contacts only:
+        # repeaters, room servers and sensors run a DM from their admin as a
+        # CLI command. Checked in DeviceManager.send_dm on the resolved contact.
+        success, result = cli.send_dm(
+            recipient, text, chat_only=not demo_guard.is_unlocked(request))
 
         if success:
             return jsonify({
@@ -3327,10 +3385,13 @@ def get_dm_updates():
             convos = db.get_dm_conversations()
             blocked_names = db.get_blocked_contact_names()
             blocked_keys = db.get_blocked_keys()
+            hidden = _visitor_dm_filter()
             for c in convos:
                 pk = c.get('contact_pubkey', '')
                 # Skip blocked contacts
                 if pk in blocked_keys:
+                    continue
+                if hidden and hidden(pk):
                     continue
                 conv_id = f"pk_{pk}" if pk else 'unknown'
                 display_name = c.get('display_name', pk[:8] + '...' if pk else 'Unknown')
@@ -3354,6 +3415,8 @@ def get_dm_updates():
                         'unread_count': unread_count,
                         'latest_timestamp': last_msg_ts
                     })
+        elif not demo_guard.is_unlocked(request):
+            pass                    # no contact types without the DB
         else:
             # Fallback to parser
             conversations = parser.get_dm_conversations(days=7)

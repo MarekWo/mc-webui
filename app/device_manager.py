@@ -20,6 +20,7 @@ from urllib.parse import urlparse, parse_qs
 
 from app.meshcore.regions import PAYLOAD_TYPE_GRP_TXT, calc_transport_code
 from app.redact import redact_command
+from app import demo_guard
 
 from Crypto.Cipher import AES
 
@@ -1189,6 +1190,12 @@ class DeviceManager:
                 return
 
             if self.socketio:
+                # Demo mode: a DM from a repeater, room server or sensor (a CLI
+                # reply, say) goes to unlocked clients only, never to visitors.
+                target = {}
+                if demo_guard.is_demo() and not demo_guard.is_chat_type(
+                        self.contact_type(sender_key, on_device)):
+                    target = {'to': demo_guard.OWNER_ROOM}
                 self.socketio.emit('new_message', {
                     'type': 'dm',
                     'contact_pubkey': sender_key,
@@ -1197,7 +1204,7 @@ class DeviceManager:
                     'timestamp': ts,
                     'id': dm_id,
                     'txt_type': txt_type,
-                }, namespace='/chat')
+                }, namespace='/chat', **target)
 
         except Exception as e:
             logger.error(f"Error handling DM: {e}")
@@ -2448,13 +2455,32 @@ class DeviceManager:
                                 f'Re-add {(key or "").strip().lower()[:12]}... '
                                 f'via Contacts page.')}
 
-    def send_dm(self, recipient_pubkey: str, text: str) -> Dict:
+    def contact_type(self, public_key: str, device_contact: Optional[Dict] = None):
+        """A contact's node type: the device's, else the stored one, else None.
+
+        The device contact wins because it is what the firmware acts on; the
+        DB row only fills in for a contact the device does not hold.
+        """
+        key = (public_key or '').lower()
+        if device_contact is None and self.mc and key:
+            device_contact = (self.mc.contacts or {}).get(key)
+        if device_contact and device_contact.get('type') is not None:
+            return device_contact.get('type')
+        stored = self.db.get_contact(key) if (self.db and key) else None
+        return stored.get('type') if stored else None
+
+    def send_dm(self, recipient_pubkey: str, text: str, chat_only: bool = False) -> Dict:
         """Send a direct message with background retry. Returns result dict.
 
         A failure carries error_kind, so a route can answer with the right
         status without parsing the text: 'not_connected', 'not_found' and
-        'ambiguous' (the recipient), 'timeout' and 'device' (the radio's
-        reply), 'exception'.
+        'ambiguous' (the recipient), 'forbidden' (chat_only and the recipient
+        is not a chat contact), 'timeout' and 'device' (the radio's reply),
+        'exception'.
+
+        chat_only is set for a locked demo visitor: a repeater, room server or
+        sensor runs a plain-text DM from its admin as a CLI command, so only
+        chat contacts may be addressed (see demo_guard).
         """
         if not self.is_connected:
             return {'success': False, 'error_kind': 'not_connected',
@@ -2468,6 +2494,16 @@ class DeviceManager:
             if failure:
                 return failure
             recipient_pubkey = contact.get('public_key', '').lower()
+
+            # Checked on the exact contact about to be addressed, before
+            # anything goes on air.
+            if chat_only and not demo_guard.is_chat_type(
+                    self.contact_type(recipient_pubkey, contact)):
+                logger.info(f"Demo mode: refused DM to non-chat contact "
+                            f"{recipient_pubkey[:12]}")
+                return {'success': False, 'error_kind': 'forbidden',
+                        'error': 'In demo mode direct messages can only be '
+                                 'sent to chat contacts.'}
 
             # Generate timestamp once — same for all retries (enables receiver dedup)
             timestamp = int(time.time())

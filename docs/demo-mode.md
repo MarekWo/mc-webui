@@ -39,7 +39,10 @@ lock it.
 **Still works:**
 
 - Reading everything — messages, channels, contacts, the map, the path analyzer
-- **Sending messages**, in channels and as DMs, and resending
+- **Sending messages**, in channels and as DMs, and resending. DMs go to chat contacts only:
+  a repeater, room server or sensor runs a plain-text DM from a client that is admin on it
+  as a command (`reboot`, `password ...`), so visitors cannot DM them and do not see the DM
+  threads with them (list, messages, unread badges, search, live updates)
 - Marking messages read
 - Every preference that lives in the visitor's own browser, because changing it affects
   nobody else: theme, desktop notification permission, the sidebar layout breakpoint,

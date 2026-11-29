@@ -97,6 +97,31 @@ CONSOLE_READONLY = frozenset({
 
 
 # ================================================================
+# Direct messages: chat contacts only
+# ================================================================
+
+# A plain-text DM from a client that is admin on a repeater is run by the
+# repeater as a CLI command (simple_repeater MyMesh.cpp: PAYLOAD_TYPE_TXT_MSG
+# && client->isAdmin() → handleCommand), and room servers and sensors read DMs
+# the same way. So while locked a visitor may DM chat contacts only, and the
+# DM threads with every other type — where those commands and their replies
+# live — are not shown to them. Unknown or missing type counts as not chat.
+CHAT_CONTACT_TYPE = 1   # ADV_TYPE_CHAT (COM)
+
+# Socket.IO room on /chat that only unlocked clients join, so a DM from a
+# non-chat contact is pushed to the owner and not to every visitor.
+OWNER_ROOM = 'demo_owner'
+
+
+def is_chat_type(contact_type) -> bool:
+    """True when a contact's type is chat (COM). None and unknown are not."""
+    try:
+        return int(contact_type) == CHAT_CONTACT_TYPE
+    except (TypeError, ValueError):
+        return False
+
+
+# ================================================================
 # Trusted networks
 # ================================================================
 

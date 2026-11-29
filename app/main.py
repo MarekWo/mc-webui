@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 from typing import Optional
 from flask import Flask, request as flask_request
-from flask_socketio import SocketIO, emit
+from flask_socketio import SocketIO, emit, join_room
 from werkzeug.middleware.proxy_fix import ProxyFix
 from app import i18n
 from app.config import config, runtime_config
@@ -444,6 +444,11 @@ def create_app():
 def handle_chat_connect():
     """Handle chat WebSocket connection — required for /chat namespace to accept clients."""
     logger.info("Chat WebSocket client connected")
+    # Demo mode: DMs from non-chat contacts are pushed to this room only, so a
+    # visitor's socket never receives a repeater's CLI reply. Decided at the
+    # handshake; the page reloads after unlocking, which reconnects.
+    if demo_guard.is_demo() and demo_guard.is_unlocked(flask_request):
+        join_room(demo_guard.OWNER_ROOM)
 
 
 @socketio.on('disconnect', namespace='/chat')
