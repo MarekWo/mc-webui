@@ -100,7 +100,7 @@ Developer documentation for the 3.0 server ("mc-server"; the repository and the 
 
 ### Health endpoints
 
-`GET /health` answers 503 only when BLE reconnection has permanently failed (Docker then restarts the container). `GET /health/strict` (JSON, for the [watchdog](watchdog.md)) also fails on 5 consecutive stats failures or, on serial and TCP, when no RX event arrived for 5 minutes.
+`GET /health` answers 503 only when BLE reconnection has permanently failed (Docker then restarts the container). `GET /health/strict` (JSON, for the [watchdog](watchdog.md)) also fails on 5 consecutive stats failures or, on serial and TCP, when no RX event arrived for 5 minutes. While `create_app()` backs up, migrates or compacts a database (`app/storage/progress.py`), a thread of the gunicorn worker answers both with 200 and everything else with 503 (`app/web/startup.py`).
 
 ## Package layout
 
@@ -265,7 +265,7 @@ Startup picks the newest `mc_*.db` (an explicit `MC_DB_PATH` wins). When the rad
 
 ### Migrations
 
-`app/storage/migrations/runner.py` runs numbered modules (`mNNNN_<name>.py` with `VERSION`, `NAME`, `upgrade(conn)`) tracked in `PRAGMA user_version`, each in its own transaction. A file newer than the build is refused untouched (`SchemaTooNewError`). Before an upgrade the file is copied to `backups/<stem>.<timestamp>.pre-vNNNN.db` (newest 3 kept).
+`app/storage/migrations/runner.py` runs numbered modules (`mNNNN_<name>.py` with `VERSION`, `NAME`, `upgrade(conn)`) tracked in `PRAGMA user_version`; everything pending is one transaction, so an interrupted upgrade leaves the file as it was. A file newer than the build is refused untouched (`SchemaTooNewError`). Before an upgrade the file is copied to `backups/<stem>.<timestamp>.pre-vNNNN.db` (written as `.part`, then renamed; reused by a later start while the pages still equal the database; newest 3 kept, and always the way back of the current upgrade).
 
 | Database | Migrations |
 |---|---|

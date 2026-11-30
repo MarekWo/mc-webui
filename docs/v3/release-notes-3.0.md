@@ -39,10 +39,8 @@ back is complete. `<data directory>` below is what step 2 prints.
    ```
 
    The watchdog has to be off from here to step 9. It starts a container you stopped (then the
-   copy is of a live database), and during the first 3.0 start it restarts an unhealthy
-   container, and on a slow disk the container is unhealthy until the database is upgraded:
-   the upgrade is cut off and starts its current step again (seen: 2 restarts for a 390 MB
-   database; on a larger or slower one it may never finish).
+   copy is of a live database). The first 3.0 start itself it leaves alone: `/health` answers
+   during the database upgrade.
 4. **Decide about the login.** From 3.0 every page asks for the owner password. Pick one:
    - set it in the browser after the upgrade (step 6): you need a shell on the host to read
      the setup code;
@@ -66,12 +64,14 @@ back is complete. `<data directory>` below is what step 2 prints.
    Docker Hub: `docker compose pull && docker compose up -d`. The compose file you have
    keeps working: the new variables reach the app through `.env`.
 
-   Watch it with `docker logs -f mc-webui`. **The page does not answer until the database is
-   upgraded**; then the log says `mc-webui v2 started` (the name is a leftover). Measured:
+   Watch it with `docker logs -f mc-webui`. **Until the database is upgraded the page only
+   says so** (503; `/health` answers 200 for up to two hours, so neither Docker nor the
+   watchdog takes the upgrade for a hang); then the log says `mc-webui v2 started` (the name
+   is a leftover). Measured:
    1 second for 73 MB on an SSD, 4 seconds on a small VM (2 minutes of downtime with the copy and
    the image build); 55 seconds for 73 MB and 7 minutes for 390 MB on a slow
-   disk. Do not restart it meanwhile. If it is interrupted, the next start carries on from
-   the last finished step; no data is lost.
+   disk. Do not restart it meanwhile. If it is interrupted, the database
+   is still the 2.x one and the next start begins again with the same backup; no data is lost.
 6. **Set the owner password** (R13). Open the page; it asks for a one-time setup code:
 
    ```bash
@@ -138,15 +138,15 @@ If you already re-ran the updater installer, run the one from 2.20.1 again
 
 No copy? Use `backups/<name>.<date>.pre-v0002.db`: with the container stopped, move
 `<name>.db`, `<name>.db-wal` **and** `<name>.db-shm` away, then copy the backup to `<name>.db`.
-A leftover `-wal` file makes the restored database unreadable ("malformed"). If the first
-start was interrupted there can be several: the oldest complete one is the 2.x database (only
-the newest 3 are kept, so after more interruptions it may be gone: hence step 3). A file
-much smaller than the database is incomplete, a later one may already be half upgraded.
+A leftover `-wal` file makes the restored database unreadable ("malformed"). An interrupted
+start adds no second backup and leaves none that is incomplete (an unfinished one is called
+`.part` and is deleted by the next start). Several mean several upgrades: after going back and
+upgrading again the newest one is the 2.x database. The newest 3 are kept.
 
 **Do not just start 2.x on the 3.0 data.** It starts without a warning and shows all messages,
 but every saved repeater and MQTT password is now the encrypted text, which 2.x uses as if it
 were the password (logins time out, brokers refuse). And after a second upgrade to 3.0 the
-messages received in between are missing in `/api/v1` (apps); the web UI shows them.
+messages received in between appear in `/api/v1` (apps resync by themselves) under the channel their slot holds then.
 
 ### If 3.0 does not start
 
@@ -166,16 +166,15 @@ docker logs --tail 80 mc-webui 2>&1 | grep -A5 -E "Refusing to start|MigrationEr
   `*.adverts.jsonl` and similar files are no longer deleted at startup; delete them by hand if
   you like.
 - `Not enough free space in ... for a backup before the database upgrade`, `database or disk
-  is full`, `cannot rollback - no transaction is active`, `No space left on device`: free
+  is full`, `No space left on device`: free
   space and start again. The data is intact.
 - `Instance secret ... is truncated`: restore `server/instance.key` from a copy, or delete it
   and re-enter the saved passwords.
 
 ## Release gate: not yet checked live
 
-- **`/api/dm/updates` answers 400** when its `last_seen` query exceeds gunicorn's 4094-byte
-  request line (about 70 DM conversations; 2.x had no limit). Seen on the test server. Must be
-  fixed before 3.0.
+- The update polls (see Changed) on the test server: they answered 400 there until the fix,
+  which is not deployed yet.
 - Android wrapper: login, session after a restart and background notifications confirmed by
   Marek on the test server behind Nginx Proxy Manager with Basic auth (2026-11-30).
 - The updater v3 on a real host: source install, `install.sh` re-run and the Update button's
@@ -221,6 +220,16 @@ docker logs --tail 80 mc-webui 2>&1 | grep -A5 -E "Refusing to start|MigrationEr
   prefix when no contact matches).
 
 ## Changed
+- **Update polls** (`/api/messages/updates`, `/api/dm/updates`) also take `POST` with the read
+  markers in a JSON body, `{"last_seen": {...}}`, and the web UI uses it: the query of the GET
+  grows with every conversation (6 KB with 70) and was refused with 400. The GET stays for older
+  pages, up to 64 KB of request head. A viewer may make these POSTs; in a browser they need
+  the page's CSRF value like every POST.
+- A schema upgrade is one transaction: interrupted, it leaves the file as it was. The backup
+  before it is written as `.part` and renamed when complete, and reused by the next start while
+  the database still equals it.
+- **`/health` during a long database upgrade** answers 200 (`/health/strict` too); everything
+  else 503.
 - **`/api/v1`** (R16): versioned API for native clients, described by
   `GET /api/v1/openapi.json` (snapshot `docs/v3/openapi-v1.json`): `/server`, `/sync`,
   conversations, messages, contacts, channels, device, sending, read markers, operations,
