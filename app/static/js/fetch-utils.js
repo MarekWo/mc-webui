@@ -150,8 +150,16 @@ window.fetchJson = fetchJson;
 
     window.mcWatchSocketAuth = function (socket) {
         if (!socket || typeof socket.on !== 'function') return;
+        let probedAt = 0;
         socket.on('connect_error', (err) => {
             const reason = err && err.message;
+            // Without a valid session the server refuses the transport itself
+            // (app/web/gate.py): no reason comes through. Ask over HTTP; a 401
+            // there goes to the login page (fetch wrapper above).
+            if (err && err.type === 'TransportError' && Date.now() - probedAt > 10000) {
+                probedAt = Date.now();
+                window.fetch('/api/v1/auth/me').catch(() => {});
+            }
             if (reason === 'auth_required' || reason === 'csrf_failed') {
                 socket.disconnect();
                 goToLogin(false);

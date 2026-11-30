@@ -24,6 +24,7 @@ from typing import Callable, Dict, Optional, Set, Tuple
 from urllib.parse import quote, urlsplit
 
 from flask import g, jsonify, redirect, render_template, request
+from werkzeug.exceptions import RequestEntityTooLarge
 
 from app.auth import roles
 from app.auth.service import ANONYMOUS_VIEWER, AUTH_OFF, AuthService, Principal
@@ -34,6 +35,7 @@ TOKEN_HEADER = 'X-MC-Token'
 CSRF_HEADER = 'X-CSRF-Token'
 SESSION_MAX_AGE = 30 * 86400
 REVALIDATE_SECONDS = 60
+PUBLIC_BODY_MAX = 16 * 1024         # body of a POST that needs no credential
 
 
 def client_ip() -> Optional[str]:
@@ -102,6 +104,7 @@ class AuthGuard:
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._sweeper = None
+        self.sweep_hooks = []               # called after each sweep (app/web/gate.py)
         service.add_revoke_listener(self._on_revoked)
 
     @property
@@ -115,6 +118,10 @@ class AuthGuard:
         app.extensions['mc_auth'] = self
         app.before_request(self._before_request)
         app.after_request(self._after_request)
+        # Live pushes reach admitted sockets only (app/web/socket_manager.py).
+        manager = getattr(getattr(socketio, 'server', None), 'manager', None)
+        if manager is not None:
+            manager.admitted = self.socket_admitted
 
     def viewer_can_send(self) -> bool:
         return True if self.demo else self.service.viewer_can_send()
@@ -136,6 +143,10 @@ class AuthGuard:
         if self.demo:
             return ANONYMOUS_VIEWER, None, False
         return None, None, False
+
+    def resolve_request(self, req) -> Optional[Principal]:
+        """Whose request this is, before Flask sees it (app/web/gate.py)."""
+        return self._resolve(req.cookies, req.headers.get(TOKEN_HEADER), req.remote_addr)[0]
 
     def current(self) -> Optional[Principal]:
         return getattr(g, 'mc_principal', None)
@@ -174,6 +185,9 @@ class AuthGuard:
         rule = request.url_rule.rule if request.url_rule is not None else None
         key = roles.rule_key(request.method, rule)
         if roles.is_public(key):
+            # A password or a code: anyone may send it, nobody needs more.
+            request.max_content_length = PUBLIC_BODY_MAX
+            self._refuse_large_body()
             return None
         if bad_token:
             return self._refuse('invalid_token', 401)
@@ -182,12 +196,20 @@ class AuthGuard:
         refusal = roles.decide(principal.role if principal else None, key, self.viewer_can_send())
         if refusal:
             return self._refuse(refusal, 401 if refusal == 'auth_required' else 403)
+        self._refuse_large_body()
         g.mc_rule_key = key
         needs_csrf = request.method not in roles.SAFE_METHODS or key in roles.TRANSMITTING_GETS
         if (principal.kind == 'session' and needs_csrf
                 and not self.service.check_csrf(session_id, request.headers.get(CSRF_HEADER))):
             return self._refuse('csrf_failed', 403)
         return None
+
+    @staticmethod
+    def _refuse_large_body() -> None:
+        """413 before a route reads (and some catch) anything."""
+        limit = request.max_content_length
+        if limit is not None and (request.content_length or 0) > limit:
+            raise RequestEntityTooLarge()
 
     def _after_request(self, response):
         session_id = getattr(g, 'mc_session_id', None)
@@ -215,12 +237,13 @@ class AuthGuard:
     # ------------------------------------------------------------ Socket.IO
 
     @staticmethod
-    def origin_allowed() -> bool:
+    def origin_allowed(req=None) -> bool:
         """A browser's Socket.IO connect must come from a page of this server
         (audit 10.7 item 6). Compared by host, not scheme: behind a TLS proxy
         that sends no X-Forwarded-Proto the page is https and we see http.
         Native clients send no Origin."""
-        origin = request.headers.get('Origin')
+        req = req if req is not None else request
+        origin = req.headers.get('Origin')
         if not origin:
             return True
         try:
@@ -229,7 +252,7 @@ class AuthGuard:
             return False
         # request.host only: ProxyFix rewrites it from X-Forwarded-Host when
         # MC_TRUST_PROXY is on; the raw header is the client's to forge.
-        hosts = {_norm_netloc(request.host)}
+        hosts = {_norm_netloc(req.host)}
         from app.config import config
         if config.MC_PUBLIC_URL:
             hosts.add(_norm_netloc(urlsplit(config.MC_PUBLIC_URL).netloc))
@@ -240,6 +263,8 @@ class AuthGuard:
         if not self.origin_allowed():
             return False, 'bad_origin'
         if not self.enabled:
+            with self._lock:
+                self._sockets[sid] = LiveSocket(namespace, AUTH_OFF, None)
             return True, ''
         auth = auth if isinstance(auth, dict) else {}
         token = auth.get('token') or request.headers.get(TOKEN_HEADER)
@@ -254,7 +279,19 @@ class AuthGuard:
             return False, 'forbidden'
         with self._lock:
             self._sockets[sid] = LiveSocket(namespace, principal, session_id)
+        # Look it up again now that a revocation would find the socket: one that
+        # landed in between found nothing to drop (as for /api/v1/ws).
+        again = self._resolve(request.cookies, token, None)[0]
+        if again != principal:
+            self.socket_disconnect(sid)
+            return False, 'auth_required'
         return True, ''
+
+    def socket_admitted(self, sid: str) -> bool:
+        """May this Socket.IO client receive anything: admitted by its connect
+        handler and not dropped (revoked, expired) since."""
+        with self._lock:
+            return sid in self._sockets
 
     def socket_disconnect(self, sid: str) -> None:
         with self._lock:
@@ -367,6 +404,8 @@ class AuthGuard:
             while not self._stop.wait(REVALIDATE_SECONDS):
                 try:
                     self.revalidate_sockets()
+                    for hook in self.sweep_hooks:
+                        hook()
                 except Exception:
                     logger.exception("auth socket sweep failed")
 

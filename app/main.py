@@ -38,6 +38,8 @@ from app.api.v1.errors import install_app as install_v1_errors
 from app.auth.guard import AuthGuard, current_principal
 from app.auth.instance import InstanceKeys, load_or_create as load_instance_secret
 from app.auth.service import AuthService
+from app.web.gate import Gate
+from app.web.socket_manager import AdmittedOnlyManager, bound_websocket_messages
 from app.web.wiring import wire_event_subscribers
 from app import version as app_version  # resolved on first use, not at import
 
@@ -70,6 +72,9 @@ def configure_logging():
     logging.getLogger('app.device_manager').setLevel(logging.DEBUG)
     logging.getLogger('app.radio').setLevel(logging.DEBUG)
     logging.getLogger('app.services').setLevel(logging.DEBUG)
+
+# Largest request body Flask accepts (see create_app)
+MAX_BODY = 1024 * 1024
 
 # Initialize SocketIO globally
 socketio = SocketIO()
@@ -364,13 +369,9 @@ def create_app(testing=False, database=None, manager=None, server_database=None,
     app.config['DEBUG'] = config.FLASK_DEBUG
     app.config['TESTING'] = testing
 
-    # Behind a reverse proxy (Nginx Proxy Manager, see docs/https-setup.md) every
-    # request arrives from the proxy over plain HTTP, so without this the app sees
-    # the proxy's address as the client and thinks the scheme is http. One hop only:
-    # the proxy is the single trusted intermediary.
-    if config.MC_TRUST_PROXY:
-        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1, x_prefix=1)
-        logger.info("Trusting X-Forwarded-* headers from one proxy hop (MC_TRUST_PROXY=true)")
+    # No route takes an upload: the largest legitimate body is a settings
+    # document of a few KB. Public routes get less (app/auth/guard.py).
+    app.config['MAX_CONTENT_LENGTH'] = MAX_BODY
 
     _log_retired_settings()
 
@@ -407,7 +408,10 @@ def create_app(testing=False, database=None, manager=None, server_database=None,
     install_v1_errors(app)
 
     # Initialize SocketIO
-    socketio.init_app(app, cors_allowed_origins="*", async_mode='threading')
+    # A manager of its own per app: emits reach admitted clients only.
+    socketio.init_app(app, cors_allowed_origins="*", async_mode='threading',
+                      client_manager=AdmittedOnlyManager())
+    bound_websocket_messages(socketio.server.eio)
 
     # One bus per app: create_app() runs many times in tests, while `socketio`
     # is module-global, so a shared bus would collect duplicate subscribers.
@@ -472,6 +476,18 @@ def create_app(testing=False, database=None, manager=None, server_database=None,
     mode = auth or ('off' if testing else config.MC_AUTH)
     auth_guard = AuthGuard(auth_service, mode=mode, demo=config.MC_DEMO)
     auth_guard.install(app, socketio)
+    # In front of Socket.IO and Flask: who may hold a thread, and how long.
+    gate = Gate(app.wsgi_app, auth_guard, socketio.server.eio)
+    auth_guard.sweep_hooks.append(gate.drop_revoked)
+    app.gate = app.wsgi_app = gate
+    # Behind a reverse proxy (Nginx Proxy Manager, see docs/https-setup.md) every
+    # request arrives from the proxy over plain HTTP, so without this the app sees
+    # the proxy's address as the client and thinks the scheme is http. One hop only:
+    # the proxy is the single trusted intermediary. Outermost: the gate, Socket.IO
+    # and Flask all see the client's address and host.
+    if config.MC_TRUST_PROXY:
+        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1, x_prefix=1)
+        logger.info("Trusting X-Forwarded-* headers from one proxy hop (MC_TRUST_PROXY=true)")
     app.auth = auth_service
     app.auth_guard = auth_guard
     if auth_guard.enabled:
@@ -641,11 +657,9 @@ def _socket_auth(namespace: str, auth) -> None:
     guard = current_app.extensions.get('mc_auth')
     if guard is None:
         return
+    # How many connections may be open is counted where they take a thread
+    # (app/web/gate.py), not per namespace.
     ok, reason = guard.socket_connect(namespace, auth, flask_request.sid)
-    if ok:
-        from app.web.connections import limiter
-        if not limiter.acquire(('sio', flask_request.sid, namespace)):
-            ok, reason = False, 'busy'
     if not ok:
         if reason == 'bad_origin':
             logger.warning("Refused %s socket connection from Origin %s (Host %s): set "
@@ -659,8 +673,6 @@ def _socket_auth(namespace: str, auth) -> None:
 
 def _socket_gone() -> None:
     from flask import current_app
-    from app.web.connections import limiter
-    limiter.release(('sio', flask_request.sid, flask_request.namespace))
     guard = current_app.extensions.get('mc_auth')
     if guard is not None:
         guard.socket_disconnect(flask_request.sid)

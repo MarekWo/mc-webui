@@ -6,8 +6,9 @@ the hub (app/web/ws_hub.py) only fills the client's bounded queue.
 
 Protocol (also in the OpenAPI document):
 
-1. Connect. Past a connection limit (unauthenticated sockets: 8 in all and
-   4 per address; 8 per address in all; the long-lived limit, of which
+1. Connect. Past a connection limit (sockets without a valid ``X-MC-Token``
+   or session cookie in the handshake: 8 in all and 4 per address until
+   their auth frame; 8 per address in all; the long-lived limit, of which
    viewers get half): close 1013. A browser page of another origin: 1008.
 2. Auth on: the first frame within 3 s is ``{"type": "auth", "token": ...}``
    (an app) or ``{"type": "auth", "csrf": ...}`` (a browser, with its session
@@ -69,10 +70,9 @@ SERVER_OPTIONS = {'ping_interval': PING_INTERVAL, 'max_message_size': MAX_MESSAG
 # shared long-lived limiter: they have their own small pool and a per-address
 # cap, and a short deadline. After auth a socket takes a shared slot; viewers
 # and anonymous (demo) clients together get at most half of the shared limit.
-PRE_AUTH = connections.CountLimiter(8)          # key: 'all'
+PRE_AUTH = connections.CountLimiter(connections.pre_auth_limit())      # key: 'all'; 8
 PRE_AUTH_PER_IP = connections.CountLimiter(4)
 PER_IP = connections.CountLimiter(8)
-NON_OWNERS = connections.CountLimiter(1 << 30)  # key: 'all'; cap is half the shared limit
 
 
 class _SendAll:
@@ -112,7 +112,7 @@ def _frame(raw):
         return None
     try:
         value = json.loads(raw)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     return value if isinstance(value, dict) else None
 
@@ -128,8 +128,8 @@ class _Held:
     def __init__(self):
         self._held = []
 
-    def take(self, limiter, key) -> bool:
-        if not limiter.acquire(key):
+    def take(self, limiter, key, *args) -> bool:
+        if not limiter.acquire(key, *args):
             return False
         self._held.append((limiter, key))
         return True
@@ -203,8 +203,13 @@ def _serve(ws, held: _Held):
     guard, hub = app.auth_guard, app.ws_hub
     ip = client_ip() or '?'
     conn = ('ws', id(ws))
-    if not (held.take(PER_IP, ip) and held.take(PRE_AUTH, 'all')
-            and held.take(PRE_AUTH_PER_IP, ip)):
+    # A client whose handshake already carries a valid credential (a browser's
+    # cookie, an app's X-MC-Token) does not queue with strangers for the auth
+    # frame it still has to send: they cannot keep it out.
+    known = guard.current()
+    known = known is not None and known.kind != 'anonymous'
+    if not (held.take(PER_IP, ip) and (known or (
+            held.take(PRE_AUTH, 'all') and held.take(PRE_AUTH_PER_IP, ip)))):
         _close(ws, CLOSE_BUSY, 'too many connections')
         return
     if not guard.origin_allowed():
@@ -221,8 +226,7 @@ def _serve(ws, held: _Held):
         _close(ws, CLOSE_BUSY, 'too many connections')
         return
     if not principal.is_owner:
-        if NON_OWNERS.count('all') >= max(1, connections.limiter.limit // 2) \
-                or not held.take(NON_OWNERS, 'all'):
+        if not held.take(connections.non_owners, 'all', connections.non_owner_limit()):
             _close(ws, CLOSE_BUSY, 'too many viewer connections')
             return
     client = WsClient(principal, principal_key(principal), principal.role,

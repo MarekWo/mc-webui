@@ -159,6 +159,12 @@ def install_app(app) -> None:
     app.register_error_handler(404, _app_http_error)
     app.register_error_handler(405, _app_http_error)
 
+    @app.errorhandler(413)
+    def _too_large(exc):
+        if request.path.startswith('/api/') and not is_v1_path(request.path):
+            return jsonify({'success': False, 'error': 'request_entity_too_large'}), 413
+        return _app_http_error(exc)
+
 
 def refusal(code: str, status: int, retry_after: float = 0, required_role: Optional[str] = None):
     """A guard refusal in the v1 shape (app/auth/guard.py)."""
