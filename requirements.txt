@@ -17,7 +17,7 @@ qrcode==7.4.2
 pypng==0.20220715.0
 
 # HTTP client (update check, diagnostics upload)
-requests==2.31.0
+requests==2.34.2
 
 # Owner password hashing (v3 R13, ADR-003: Argon2id). No armv7 wheels for
 # argon2-cffi-bindings/cffi: the image build compiles them (gcc + libffi-dev)
