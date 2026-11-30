@@ -191,6 +191,7 @@ mc-webui/
 │   ├── contacts_cache.py           # Persistent contacts cache (DB-backed)
 │   ├── read_status.py              # Server-side read status manager (DB-backed)
 │   ├── notify_profiles.py          # Notification profiles: rule matching, validation, storage
+│   ├── qr.py                       # QR codes as PNG (qrcode + pypng, no Pillow)
 │   ├── redact.py                   # Masks passwords in log lines and console history
 │   ├── version.py                  # Git-based version management
 │   ├── migrate_v1.py               # Migration script from v1 flat files to v2 SQLite
