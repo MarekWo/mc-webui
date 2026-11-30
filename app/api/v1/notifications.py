@@ -103,7 +103,10 @@ def update_channel(channel_id):
     has_m, muted = _bool_field(body, 'muted')
     has_f, favorite = _bool_field(body, 'favorite')
     has_p = 'notify_profile' in body
-    profile = body.get('notify_profile') if has_p else None
+    # '' means null too (J11): generated clients cannot send an explicit null
+    profile = (body.get('notify_profile') if has_p else None)
+    if profile == '':
+        profile = None
     if has_p and profile is not None:
         notifications = getattr(current_app, 'notifications', None)
         known = {p['id'] for p in (notifications.profiles() if notifications else [])}

@@ -65,6 +65,15 @@ def make_cursor(radio: str) -> str:
     return radio
 
 
+def radio_of(db) -> Optional[str]:
+    """The public key of the radio this database belongs to (J3); None before
+    its first connect. A client's cache belongs to one radio: channel ids are
+    hashes of the key, so Public has the same id on every radio."""
+    get = getattr(db, 'get_device_info', None)
+    row = get() if get else None
+    return ((row or {}).get('public_key') or '').lower() or None
+
+
 class SyncService:
     def __init__(self, db: Callable):
         self._db = db   # callable -> Database (anything with read_events)
@@ -74,10 +83,13 @@ class SyncService:
         if not 1 <= int(limit) <= MAX_LIMIT:
             raise ValueError(f'limit must be between 1 and {MAX_LIMIT}')
         radio = parse_cursor(since)
-        page = self._db().read_events(radio, int(limit))
+        db = self._db()
+        page = db.read_events(radio, int(limit))
         return {
             'events': [public_event(e) for e in page.events if visible_to(role, e['type'])],
             'cursor': make_cursor(page.cursor),
             'more': page.more,
             'resync_required': page.resync_required,
+            'resync_reason': page.reason,
+            'radio': radio_of(db),
         }

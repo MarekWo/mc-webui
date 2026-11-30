@@ -42,7 +42,7 @@ def test_without_a_cursor_resync_at_the_head(sync, db):
     db.mark_read('chan_0', 1)
     page = sync.page(None)
     assert page == {'events': [], 'cursor': db.event_cursor(), 'more': False,
-                    'resync_required': True}
+                    'resync_required': True, 'resync_reason': 'no_cursor', 'radio': None}
     assert sync.page('x' * 257)['resync_required']
 
 

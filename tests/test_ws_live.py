@@ -104,7 +104,8 @@ def ready(app, role='owner', cursor=None, paired=None):
     ws = connect(app)
     send(ws, type='auth', token=paired['token'])
     hello = recv(ws)
-    assert hello == {'type': 'ready', 'role': role, 'auth': 'on', 'ping_interval': 25}
+    assert hello == {'type': 'ready', 'role': role, 'auth': 'on', 'ping_interval': 25,
+                     'radio': None}
     send(ws, type='resume', cursor=cursor)
     return ws, paired
 
@@ -234,7 +235,8 @@ def test_browser_session_needs_csrf_and_foreign_origin_is_1008(live):
 def test_auth_off_needs_no_auth_frame(live):
     app = live(auth='off')
     ws = connect(app)
-    assert recv(ws) == {'type': 'ready', 'role': 'owner', 'auth': 'off', 'ping_interval': 25}
+    assert recv(ws) == {'type': 'ready', 'role': 'owner', 'auth': 'off', 'ping_interval': 25,
+                        'radio': None}
     send(ws, type='auth', token='ignored')
     send(ws, type='resume')
     assert recv_until(ws, 'caught_up')[0]['type'] == 'resync_required'

@@ -29,7 +29,12 @@ def ref(name: str) -> dict:
 def nullable(schema: dict) -> dict:
     """OpenAPI 3.0 ignores siblings of $ref, so a nullable ref is an allOf."""
     if '$ref' in schema:
-        return {'nullable': True, 'allOf': [schema]}
+        # With a type: generators that ignore a bare allOf still see an object
+        return {'type': 'object', 'nullable': True, 'allOf': [schema]}
+    if 'enum' in schema:
+        # 3.0.3: a nullable enum lists null itself
+        return {**schema, 'nullable': True,
+                'enum': [v for v in schema['enum'] if v is not None] + [None]}
     return {**schema, 'nullable': True}
 
 
@@ -50,6 +55,8 @@ B = {'type': 'boolean'}
 NS = nullable(S)
 NI = nullable(I)
 NN = nullable({'type': 'number'})
+# A free-form object: its values may be null (a generated Map<String, Object?>)
+FREE = {'type': 'object', 'additionalProperties': {'nullable': True}}
 ROLE = {'type': 'string', 'enum': ['owner', 'viewer']}
 ROOM_ROLES = ('admin', 'read_write', 'read_only', 'guest')
 VIEWER_MODES_DOC = ('hidden', 'read', 'post')
@@ -58,6 +65,10 @@ VIEWER_MODES_DOC = ('hidden', 'read', 'post')
 def array(items: dict) -> dict:
     return {'type': 'array', 'items': items}
 
+
+RADIO_KEY = {**NS, 'description': 'Public key of the radio this data belongs to; null before '
+             'its first connect. Keep one cache per radio: the same channel has the same id '
+             'on every radio'}
 
 OPERATION_FIELDS = {
     'id': S, 'kind': S,
@@ -81,7 +92,11 @@ SCHEMAS = {
         'name': S,
         'version': {'type': 'string', 'description': 'Release (SemVer) of the server'},
         'build': {'type': 'string', 'description': 'Build string the update checker compares'},
-        'api_version': {'type': 'integer', 'enum': [1]},
+        'api_version': {'type': 'integer', 'description': '1: the /api/v1 of this document'},
+        'api_revision': {'type': 'integer', 'description': 'Grows with every additive change '
+                         'of v1. For messages and support; test features, not this'},
+        'min_app': {**NS, 'description': 'Oldest app release (SemVer) this server still '
+                    'serves; null: any. An older app tells its user to update the app'},
         'instance': {'type': 'string', 'description': 'Public, stable id of this server'},
         'features': {**array(S), 'description': 'What this server supports; '
                      'clients test features, not versions, and ignore unknown ones'},
@@ -91,7 +106,7 @@ SCHEMAS = {
             'demo': B,
             'methods': {**array({'type': 'string', 'enum': ['pairing_code', 'password']}),
                         'description': 'How a native client obtains a token'},
-            'token_header': {'type': 'string', 'enum': [TOKEN_HEADER]},
+            'token_header': {'type': 'string', 'description': f'{TOKEN_HEADER}'},
         }),
     }),
     'OpenApiDocument': {'type': 'object', 'additionalProperties': True,
@@ -134,7 +149,7 @@ SCHEMAS = {
     'NotificationProfileList': obj({'profiles': array(ref('NotificationProfile'))}),
     'ChannelUpdate': obj({
         'muted': B, 'favorite': B,
-        'notify_profile': {**NS, 'description': 'A profile id, or null for every message. '
+        'notify_profile': {**NS, 'description': 'A profile id, or null (or empty) for every message. '
                            'Choosing a profile unmutes the channel'},
     }, required=[]),
     'NotifyFrame': obj({
@@ -163,7 +178,7 @@ SCHEMAS = {
     'PairingStatus': obj({'pairing': nullable(ref('PairingState'))}),
     'Cancelled': obj({'cancelled': I}),
     'PasswordChange': obj({'current': S, 'new': S}),
-    'PasswordChanged': obj({'changed': {'type': 'boolean', 'enum': [True]}, 'sessions_ended': I}),
+    'PasswordChanged': obj({'changed': B, 'sessions_ended': I}),
     'AuthSettings': obj({'viewer_can_send': B, 'password_managed_by_env': B, 'demo': B}),
     'AuthSettingsUpdate': obj({'viewer_can_send': B}, required=[]),
     'Ended': obj({'ended': I}),
@@ -175,7 +190,7 @@ SCHEMAS = {
         'kind': {'type': 'string', 'description': 'What the id names'},
         'id': S,
         'conversation': {**NS, 'description': 'c:<channel id> | d:<public key>'},
-        'data': nullable({'type': 'object', 'additionalProperties': True}),
+        'data': nullable(FREE),
     }, description='What changed, not the new state: re-read the resource'),
     'SyncPage': obj({
         'events': array(ref('SyncEvent')),
@@ -185,6 +200,10 @@ SCHEMAS = {
                  '(a viewer page may be empty and still have more)'},
         'resync_required': {'type': 'boolean', 'description': 'Keep the cursor, drop '
                             'local state, re-read the resources, then follow /sync'},
+        'resync_reason': {**NS, 'description': 'no_cursor; log_changed (another radio, or a '
+                          'restored database: compare radio); expired (older than the '
+                          'kept events); ahead (the database went back in time)'},
+        'radio': RADIO_KEY,
     }),
     # -- read model (R16) ----------------------------------------------------------
     'Delivery': obj({
@@ -275,7 +294,8 @@ SCHEMAS = {
         'conversation': S,
     }),
     'ContactEnvelope': obj({'contact': ref('Contact')}),
-    'ContactList': obj({'contacts': array(ref('Contact'))}),
+    'ContactList': obj({'contacts': array(ref('Contact')), 'has_more': {
+        'type': 'boolean', 'description': 'More follow after the last key (with limit)'}}),
     'Radio': obj({
         'public_key': NS, 'name': NS,
         'connected': B,
@@ -296,13 +316,14 @@ SCHEMAS = {
     # -- operations (R16) ----------------------------------------------------------
     'Operation': obj(OPERATION_FIELDS),
     'OperationWithResult': obj({**OPERATION_FIELDS, 'result': {
-        'nullable': True, 'description': 'Kind-specific; null unless succeeded'}}),
+        'nullable': True, 'description': 'Kind-specific; null unless succeeded, absent on '
+        'a 202'}}, required=list(OPERATION_FIELDS)),
     'OperationEnvelope': obj({'operation': ref('Operation')}),
     'OperationResultEnvelope': obj({'operation': ref('OperationWithResult')}),
     'OperationList': obj({'operations': {**array(ref('Operation')), 'description': 'Newest first'}}),
     'OperationRequest': obj({
         'kind': {'type': 'string', 'description': 'One of GET /capabilities'},
-        'params': {'type': 'object', 'additionalProperties': True},
+        'params': FREE,
     }, required=['kind']),
     'Capability': obj({
         'kind': S, 'cancellable': B,
@@ -478,7 +499,13 @@ op('GET', f'{V1}/messages/{{message_id}}', 'getMessage', 'One message', tag='con
    role='viewer', ok=(200, 'MessageEnvelope'), errors=(404,),
    params={'message_id': {'type': 'string', 'description': 'cm:<n> | dm:<n>'}})
 op('GET', f'{V1}/contacts', 'listContacts', 'Known contacts', tag='contacts', role='viewer',
-   ok=(200, 'ContactList'))
+   ok=(200, 'ContactList'), errors=(400,),
+   query={'limit': ({'type': 'integer', 'minimum': 1, 'maximum': 1000},
+                    'Page size, in key order; without it every contact (it can be '
+                    'thousands)'),
+          'after': ({'type': 'string'}, 'The last public key of the page before'),
+          'type': ({'type': 'integer'}, 'Only this node type'),
+          'source': ({'type': 'string'}, 'Only this source, e.g. device')})
 op('GET', f'{V1}/contacts/{{public_key}}', 'getContact', 'One contact', tag='contacts',
    role='viewer', ok=(200, 'ContactEnvelope'), errors=(404,),
    params={'public_key': {'type': 'string', 'description': '64 hex'}})
@@ -536,7 +563,7 @@ op('GET', f'{V1}/operations/{{op_id}}', 'getOperation', 'An operation and its re
    params=OP_ID, description='404 also after a restart: operations live in memory, an '
    'hour after they finish.')
 op('POST', f'{V1}/operations', 'startOperation', 'Start an operation', tag='operations',
-   role='owner', ok=[(200, 'OperationResultEnvelope'), (202, 'OperationEnvelope')],
+   role='owner', ok=[(200, 'OperationResultEnvelope'), (202, 'OperationResultEnvelope')],
    errors=(400, 429, 503), body='OperationRequest',
    description='Validates first (400 starts nothing). 202 with the running operation; '
                'a quick kind finished within 5 s is answered 200 with its outcome, '
@@ -582,13 +609,14 @@ WS_PROTOCOL = '''A WebSocket (JSON text frames). Not callable as plain HTTP (400
    session cookie travels with the handshake). Anything else, a bad
    credential or nothing in time: close 4001. With auth off nothing is
    needed (an auth frame is ignored). The server answers
-   {"type": "ready", "role": "owner|viewer", "auth": "on|off", "ping_interval": 25}.
+   {"type": "ready", "role": "owner|viewer", "auth": "on|off", "ping_interval": 25,
+   "radio": "<public key>|null"}.
 3. Within 10 s (else 1008) send {"type": "resume", "cursor": "<cursor>"} with the cursor of /sync or
    of the last event received. The server replays the events after it as
    {"type": "event", "event": <SyncEvent>} and then sends
    {"type": "caught_up", "cursor": "<cursor>"}. Without a usable cursor it
-   sends {"type": "resync_required", "cursor": "<head>"} first: keep that
-   cursor, re-read the resources. Nothing is lost or repeated between the
+   sends {"type": "resync_required", "cursor": "<head>", "reason", "radio"} first
+   (as in /sync): keep that cursor, re-read the resources. Nothing is lost or repeated between the
    replay and the live events. A replay longer than 20 pages of /sync is
    cut with 4008: catch up with /sync, then resume.
 4. Live frames: event (as above; viewers do not get owner-only types, see
@@ -636,7 +664,18 @@ def build() -> dict:
             'description': (
                 'The versioned API of mc-webui for native clients (docs/v3/adr-003). '
                 'Errors are {"error": {"code", "message"}}; clients branch on the code '
-                'and the status, ignore unknown fields, event types and features.'),
+                'and the status.\n\n'
+                'v1 only grows. Clients ignore unknown fields, features, event types, frame '
+                'types and enum values of responses (an enum lists what is known today; '
+                'generate with an unknown-value default), and test features of '
+                'GET /server, not versions. A 404 that is not JSON from GET /server is a '
+                '2.x server (GET /api/version names it).\n\n'
+                'In PATCH bodies an absent field is unchanged; where null clears a field, '
+                'an empty string does too.\n\n'
+                'Any write may carry X-MC-Radio: <public key>: when the server drives '
+                'another radio (or none yet) the answer is 409 radio_changed and nothing '
+                'is done. Send it with what the user wrote for a conversation of that '
+                'radio.'),
         },
         'tags': [{'name': t} for t in sorted({o['tags'][0] for ops in PATHS.values()
                                               for o in ops.values()})],

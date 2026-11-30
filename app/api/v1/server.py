@@ -12,10 +12,18 @@ from app.api.v1 import openapi
 from app.auth.guard import TOKEN_HEADER
 
 API_VERSION = 1
+# Grows with every additive change of v1 (J4). Clients still test features;
+# the revision is for messages ("update the server") and support.
+API_REVISION = 2
+# Oldest app release this server still serves, or None: the server's half of
+# "which side must be updated". Set only when v1 drops something an app needs.
+MIN_APP = None
 
 # Appended to by the commits that add a capability (sync, ws, ...).
 FEATURES = ['auth', 'pairing', 'openapi', 'sync', 'conversations', 'contacts', 'channels',
-            'device', 'send', 'read_markers', 'operations', 'ws', 'notify', 'rooms']
+            'device', 'send', 'read_markers', 'operations', 'ws', 'notify', 'rooms',
+            # revision 2
+            'radio_identity', 'contacts.paged']
 
 
 @api_v1_bp.route('/server', methods=['GET'])
@@ -27,6 +35,8 @@ def get_server():
         'version': app_version.RELEASE_VERSION,
         'build': app_version.VERSION_STRING,
         'api_version': API_VERSION,
+        'api_revision': API_REVISION,
+        'min_app': MIN_APP,
         'instance': current_app.instance_keys.instance_id,
         'features': list(FEATURES),
         'auth': {

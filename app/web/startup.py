@@ -44,7 +44,9 @@ def response(head: bytes, what: str) -> bytes:
         body = json.dumps({'status': 'ok', 'reason': 'database_upgrade'}).encode()
     elif path.startswith((b'/api/', b'/socket.io')):
         status, ctype = '503 Service Unavailable', 'application/json'
-        body = json.dumps({'success': False, 'error': 'upgrading'}).encode()
+        body = json.dumps({'error': {'code': 'upgrading', 'message': 'the database is being upgraded'}}
+                          if path.startswith(b'/api/v1/')
+                          else {'success': False, 'error': 'upgrading'}).encode()
     else:
         status, ctype, body = '503 Service Unavailable', 'text/html; charset=utf-8', PAGE
     lines = [f'HTTP/1.1 {status}', f'Content-Type: {ctype}', f'Content-Length: {len(body)}',

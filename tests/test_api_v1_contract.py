@@ -148,8 +148,8 @@ def to_json_schema(node):
         node['additionalProperties'] = False
     if node.pop('nullable', False):
         if 'enum' in node:
-            node['enum'] = list(node['enum']) + [None]
-        if 'type' in node:
+            node['enum'] = [v for v in node['enum'] if v is not None] + [None]
+        if 'type' in node and 'allOf' not in node:
             node['type'] = [node['type'], 'null']
         else:
             node = {'anyOf': [{'type': 'null'}, node]}
@@ -463,6 +463,7 @@ CASES = [
     Case('GET', f'{V1}/messages/{{message_id}}', 404, 'viewer', url=f'{V1}/messages/cm:999'),
     Case('GET', f'{V1}/contacts', 200, 'viewer', setup=_conversations,
          check=lambda ctx, b: b['contacts'][0]['public_key'] == CONTACT_PK),
+    Case('GET', f'{V1}/contacts', 400, 'viewer', url=f'{V1}/contacts?limit=0'),
     Case('GET', f'{V1}/contacts/{{public_key}}', 200, 'viewer', setup=_conversations,
          url=f'{V1}/contacts/{CONTACT_PK}',
          check=lambda ctx, b: b['contact']['lat'] == 52.1),

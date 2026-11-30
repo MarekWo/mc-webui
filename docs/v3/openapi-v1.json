@@ -160,7 +160,7 @@
             "type": "boolean"
           },
           "notify_profile": {
-            "description": "A profile id, or null for every message. Choosing a profile unmutes the channel",
+            "description": "A profile id, or null (or empty) for every message. Choosing a profile unmutes the channel",
             "nullable": true,
             "type": "string"
           }
@@ -265,10 +265,15 @@
               "$ref": "#/components/schemas/Contact"
             },
             "type": "array"
+          },
+          "has_more": {
+            "description": "More follow after the last key (with limit)",
+            "type": "boolean"
           }
         },
         "required": [
-          "contacts"
+          "contacts",
+          "has_more"
         ],
         "type": "object"
       },
@@ -310,7 +315,8 @@
                 "$ref": "#/components/schemas/Message"
               }
             ],
-            "nullable": true
+            "nullable": true,
+            "type": "object"
           },
           "muted": {
             "type": "boolean"
@@ -334,7 +340,8 @@
               }
             ],
             "description": "Room conversations only",
-            "nullable": true
+            "nullable": true,
+            "type": "object"
           },
           "unread_count": {
             "type": "integer"
@@ -399,7 +406,8 @@
               "admin",
               "read_write",
               "read_only",
-              "guest"
+              "guest",
+              null
             ],
             "nullable": true,
             "type": "string"
@@ -654,7 +662,8 @@
               }
             ],
             "description": "Who wrote a room post (R18); null for anything else",
-            "nullable": true
+            "nullable": true,
+            "type": "object"
           },
           "conversation": {
             "description": "c:<channel id> | d:<public key>; null for a DM whose contact is unknown",
@@ -667,7 +676,8 @@
                 "$ref": "#/components/schemas/Delivery"
               }
             ],
-            "nullable": true
+            "nullable": true,
+            "type": "object"
           },
           "echoes": {
             "description": "Repeats heard (channel messages)",
@@ -1076,7 +1086,9 @@
             "type": "string"
           },
           "params": {
-            "additionalProperties": true,
+            "additionalProperties": {
+              "nullable": true
+            },
             "type": "object"
           }
         },
@@ -1125,7 +1137,7 @@
             "type": "string"
           },
           "result": {
-            "description": "Kind-specific; null unless succeeded",
+            "description": "Kind-specific; null unless succeeded, absent on a 202",
             "nullable": true
           },
           "state": {
@@ -1151,7 +1163,6 @@
           "finished_at",
           "id",
           "kind",
-          "result",
           "state",
           "target"
         ],
@@ -1276,7 +1287,8 @@
                 "$ref": "#/components/schemas/PairingState"
               }
             ],
-            "nullable": true
+            "nullable": true,
+            "type": "object"
           }
         },
         "required": [
@@ -1302,9 +1314,6 @@
       "PasswordChanged": {
         "properties": {
           "changed": {
-            "enum": [
-              true
-            ],
             "type": "boolean"
           },
           "sessions_ended": {
@@ -1447,7 +1456,8 @@
               "admin",
               "read_write",
               "read_only",
-              "guest"
+              "guest",
+              null
             ],
             "nullable": true,
             "type": "string"
@@ -1550,7 +1560,8 @@
               "admin",
               "read_write",
               "read_only",
-              "guest"
+              "guest",
+              null
             ],
             "nullable": true,
             "type": "string"
@@ -1607,10 +1618,12 @@
       },
       "ServerInfo": {
         "properties": {
+          "api_revision": {
+            "description": "Grows with every additive change of v1. For messages and support; test features, not this",
+            "type": "integer"
+          },
           "api_version": {
-            "enum": [
-              1
-            ],
+            "description": "1: the /api/v1 of this document",
             "type": "integer"
           },
           "auth": {
@@ -1637,9 +1650,7 @@
                 "type": "boolean"
               },
               "token_header": {
-                "enum": [
-                  "X-MC-Token"
-                ],
+                "description": "X-MC-Token",
                 "type": "string"
               }
             },
@@ -1667,6 +1678,11 @@
             "description": "Public, stable id of this server",
             "type": "string"
           },
+          "min_app": {
+            "description": "Oldest app release (SemVer) this server still serves; null: any. An older app tells its user to update the app",
+            "nullable": true,
+            "type": "string"
+          },
           "name": {
             "type": "string"
           },
@@ -1676,11 +1692,13 @@
           }
         },
         "required": [
+          "api_revision",
           "api_version",
           "auth",
           "build",
           "features",
           "instance",
+          "min_app",
           "name",
           "version"
         ],
@@ -1699,7 +1717,9 @@
             "type": "string"
           },
           "data": {
-            "additionalProperties": true,
+            "additionalProperties": {
+              "nullable": true
+            },
             "nullable": true,
             "type": "object"
           },
@@ -1747,6 +1767,16 @@
             "description": "Another page follows at once (a viewer page may be empty and still have more)",
             "type": "boolean"
           },
+          "radio": {
+            "description": "Public key of the radio this data belongs to; null before its first connect. Keep one cache per radio: the same channel has the same id on every radio",
+            "nullable": true,
+            "type": "string"
+          },
+          "resync_reason": {
+            "description": "no_cursor; log_changed (another radio, or a restored database: compare radio); expired (older than the kept events); ahead (the database went back in time)",
+            "nullable": true,
+            "type": "string"
+          },
           "resync_required": {
             "description": "Keep the cursor, drop local state, re-read the resources, then follow /sync",
             "type": "boolean"
@@ -1756,6 +1786,8 @@
           "cursor",
           "events",
           "more",
+          "radio",
+          "resync_reason",
           "resync_required"
         ],
         "type": "object"
@@ -1826,7 +1858,7 @@
     }
   },
   "info": {
-    "description": "The versioned API of mc-webui for native clients (docs/v3/adr-003). Errors are {\"error\": {\"code\", \"message\"}}; clients branch on the code and the status, ignore unknown fields, event types and features.",
+    "description": "The versioned API of mc-webui for native clients (docs/v3/adr-003). Errors are {\"error\": {\"code\", \"message\"}}; clients branch on the code and the status.\n\nv1 only grows. Clients ignore unknown fields, features, event types, frame types and enum values of responses (an enum lists what is known today; generate with an unknown-value default), and test features of GET /server, not versions. A 404 that is not JSON from GET /server is a 2.x server (GET /api/version names it).\n\nIn PATCH bodies an absent field is unchanged; where null clears a field, an empty string does too.\n\nAny write may carry X-MC-Radio: <public key>: when the server drives another radio (or none yet) the answer is 409 radio_changed and nothing is done. Send it with what the user wrote for a conversation of that radio.",
     "title": "mc-webui API",
     "version": "1.0.0"
   },
@@ -2560,6 +2592,46 @@
     "/api/v1/contacts": {
       "get": {
         "operationId": "listContacts",
+        "parameters": [
+          {
+            "description": "Page size, in key order; without it every contact (it can be thousands)",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The last public key of the page before",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only this node type",
+            "in": "query",
+            "name": "type",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Only this source, e.g. device",
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -2570,6 +2642,9 @@
               }
             },
             "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
           },
           "401": {
             "$ref": "#/components/responses/Error"
@@ -3227,7 +3302,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/OperationEnvelope"
+                  "$ref": "#/components/schemas/OperationResultEnvelope"
                 }
               }
             },
@@ -3674,7 +3749,7 @@
     },
     "/api/v1/ws": {
       "get": {
-        "description": "A WebSocket (JSON text frames). Not callable as plain HTTP (400).\n\n1. Connect to ws(s)://<server>/api/v1/ws. Past a connection limit it closes\n   1013 (retry later): sockets before their auth frame 8 in all and 4 per\n   address, 8 per address in all, and the long-lived limit of the server,\n   of which viewers get half. For a handshake that carries a valid X-MC-Token\n   (recommended for apps) or session cookie only the last one applies; the\n   auth frame is needed all the same. A browser page of another origin is closed 1008.\n2. With auth on, send within 3 s {\"type\": \"auth\", \"token\": \"<device token>\"}\n   (apps) or {\"type\": \"auth\", \"csrf\": \"<CSRF value>\"} (a browser page; the\n   session cookie travels with the handshake). Anything else, a bad\n   credential or nothing in time: close 4001. With auth off nothing is\n   needed (an auth frame is ignored). The server answers\n   {\"type\": \"ready\", \"role\": \"owner|viewer\", \"auth\": \"on|off\", \"ping_interval\": 25}.\n3. Within 10 s (else 1008) send {\"type\": \"resume\", \"cursor\": \"<cursor>\"} with the cursor of /sync or\n   of the last event received. The server replays the events after it as\n   {\"type\": \"event\", \"event\": <SyncEvent>} and then sends\n   {\"type\": \"caught_up\", \"cursor\": \"<cursor>\"}. Without a usable cursor it\n   sends {\"type\": \"resync_required\", \"cursor\": \"<head>\"} first: keep that\n   cursor, re-read the resources. Nothing is lost or repeated between the\n   replay and the live events. A replay longer than 20 pages of /sync is\n   cut with 4008: catch up with /sync, then resume.\n4. Live frames: event (as above; viewers do not get owner-only types, see\n   /sync), and for owners {\"type\": \"operation\", \"event\":\n   \"operation.started|operation.progress|operation.finished\", \"operation\":\n   <Operation>}; the client that started an operation also gets\n   {\"type\": \"operation.result\", \"operation\": <OperationWithResult>} (never for\n   sensitive kinds: read those with GET /operations/{id});\n   {\"type\": \"device_status\", \"status\": {\"connected\": <bool>}};\n   {\"type\": \"notify\", \"notify\": <NotifyFrame>} for an incoming message that\n   calls for attention (R17: decided on the server from the channel's mute\n   and notification profile; every DM; room posts unless the room is muted\n   or the post is part of the backlog a room re-sends after a login). Live only: not in /sync, no cursor,\n   nothing replayed after a reconnect (use attention_count). Viewers get only\n   what they may read; a paired device with notifications off gets none.\n   {\"type\": \"ping\"} is answered {\"type\": \"pong\"}; unexpected frames get\n   {\"type\": \"error\", \"code\", \"message\"}. The server pings at protocol level\n   every 25 s and closes 1008 without a pong. Client frames are at most 4096\n   bytes (1009); one that keeps sending without reading is closed 1008.\n\nClose codes: 1001 server shutting down; 1008 origin or missing pong; 1009\nframe too big; 1011 internal error; 1013 busy; 4001 authentication failed\nor the credential was revoked (do not retry with it); 4008 lagging (the\nclient did not keep up or stopped reading for 10 s: catch up with /sync from\nthe last cursor and resume); 4009 the\nevent log changed (radio swapped or restored: resync).",
+        "description": "A WebSocket (JSON text frames). Not callable as plain HTTP (400).\n\n1. Connect to ws(s)://<server>/api/v1/ws. Past a connection limit it closes\n   1013 (retry later): sockets before their auth frame 8 in all and 4 per\n   address, 8 per address in all, and the long-lived limit of the server,\n   of which viewers get half. For a handshake that carries a valid X-MC-Token\n   (recommended for apps) or session cookie only the last one applies; the\n   auth frame is needed all the same. A browser page of another origin is closed 1008.\n2. With auth on, send within 3 s {\"type\": \"auth\", \"token\": \"<device token>\"}\n   (apps) or {\"type\": \"auth\", \"csrf\": \"<CSRF value>\"} (a browser page; the\n   session cookie travels with the handshake). Anything else, a bad\n   credential or nothing in time: close 4001. With auth off nothing is\n   needed (an auth frame is ignored). The server answers\n   {\"type\": \"ready\", \"role\": \"owner|viewer\", \"auth\": \"on|off\", \"ping_interval\": 25,\n   \"radio\": \"<public key>|null\"}.\n3. Within 10 s (else 1008) send {\"type\": \"resume\", \"cursor\": \"<cursor>\"} with the cursor of /sync or\n   of the last event received. The server replays the events after it as\n   {\"type\": \"event\", \"event\": <SyncEvent>} and then sends\n   {\"type\": \"caught_up\", \"cursor\": \"<cursor>\"}. Without a usable cursor it\n   sends {\"type\": \"resync_required\", \"cursor\": \"<head>\", \"reason\", \"radio\"} first\n   (as in /sync): keep that cursor, re-read the resources. Nothing is lost or repeated between the\n   replay and the live events. A replay longer than 20 pages of /sync is\n   cut with 4008: catch up with /sync, then resume.\n4. Live frames: event (as above; viewers do not get owner-only types, see\n   /sync), and for owners {\"type\": \"operation\", \"event\":\n   \"operation.started|operation.progress|operation.finished\", \"operation\":\n   <Operation>}; the client that started an operation also gets\n   {\"type\": \"operation.result\", \"operation\": <OperationWithResult>} (never for\n   sensitive kinds: read those with GET /operations/{id});\n   {\"type\": \"device_status\", \"status\": {\"connected\": <bool>}};\n   {\"type\": \"notify\", \"notify\": <NotifyFrame>} for an incoming message that\n   calls for attention (R17: decided on the server from the channel's mute\n   and notification profile; every DM; room posts unless the room is muted\n   or the post is part of the backlog a room re-sends after a login). Live only: not in /sync, no cursor,\n   nothing replayed after a reconnect (use attention_count). Viewers get only\n   what they may read; a paired device with notifications off gets none.\n   {\"type\": \"ping\"} is answered {\"type\": \"pong\"}; unexpected frames get\n   {\"type\": \"error\", \"code\", \"message\"}. The server pings at protocol level\n   every 25 s and closes 1008 without a pong. Client frames are at most 4096\n   bytes (1009); one that keeps sending without reading is closed 1008.\n\nClose codes: 1001 server shutting down; 1008 origin or missing pong; 1009\nframe too big; 1011 internal error; 1013 busy; 4001 authentication failed\nor the credential was revoked (do not retry with it); 4008 lagging (the\nclient did not keep up or stopped reading for 10 s: catch up with /sync from\nthe last cursor and resume); 4009 the\nevent log changed (radio swapped or restored: resync).",
         "operationId": "openEventStream",
         "responses": {
           "101": {

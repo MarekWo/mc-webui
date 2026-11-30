@@ -161,7 +161,7 @@ class Gate:
             # connection ends when the credential does.
             return self._serve(environ, start_response, _Live(environ, still_valid=resolve))
         if refusal:
-            return _refuse(start_response, *refusal)
+            return _refuse(environ, start_response, *refusal)
         if _anonymous(principal):
             who, seconds, valid = connections.address_key(req.remote_addr), SHARED_SECONDS, None
         else:
@@ -169,7 +169,7 @@ class Gate:
             who, seconds, valid = principal_key(principal), VIEWER_SECONDS, resolve
         live = _Live(environ, deadline=time.monotonic() + seconds, still_valid=valid)
         if not (self._take(live, pool, who) or self._wait_for(live, pool, who)):
-            return _refuse(start_response, 503, 'busy')
+            return _refuse(environ, start_response, 503, 'busy')
         return self._serve(environ, start_response, live)
 
     def _take(self, live, pool, who) -> bool:
@@ -197,15 +197,15 @@ class Gate:
 
     def _socketio(self, req, environ, start_response, principal, resolve):
         if principal is None:
-            return _refuse(start_response, 401, 'auth_required')
+            return _refuse(environ, start_response, 401, 'auth_required')
         if not self.guard.origin_allowed(req):
             logger.warning("Refused a Socket.IO request from Origin %s (Host %s): set MC_PUBLIC_URL "
                            "to the address browsers use if this is your own page",
                            (req.headers.get('Origin') or '')[:100], req.host)
-            return _refuse(start_response, 403, 'bad_origin')
+            return _refuse(environ, start_response, 403, 'bad_origin')
         query = parse_qs(environ.get('QUERY_STRING', ''))
         if _anonymous(principal) and 'sid' not in query and self._too_many_sessions(req):
-            return _refuse(start_response, 503, 'busy')       # a session costs a thread or two
+            return _refuse(environ, start_response, 503, 'busy')       # a session costs a thread or two
         upgrade = (environ.get('HTTP_UPGRADE') or '').lower() == 'websocket'
         if not upgrade and not (req.method == 'GET' and 'sid' in query):
             # Opening a session or posting packets: short, like any request.
@@ -213,7 +213,7 @@ class Gate:
         live = _Live(environ, still_valid=resolve)
         if not self._take_long_lived(live, principal, req.remote_addr):
             self._release(live)
-            return _refuse(start_response, 503, 'busy')
+            return _refuse(environ, start_response, 503, 'busy')
         return self._serve(environ, start_response, live)
 
     def _too_many_sessions(self, req) -> bool:
@@ -330,10 +330,16 @@ _STATUS = {400: '400 Bad Request', 401: '401 Unauthorized', 403: '403 Forbidden'
            503: '503 Service Unavailable'}
 
 
-def _refuse(start_response, status: int, code: str):
-    """A refusal before the app runs, in the 2.x error shape. Never
-    WWW-Authenticate: the Android wrapper would open a Basic-auth dialog."""
-    body = ('{"success": false, "error": "%s"}' % code).encode()
+def _refuse(environ, start_response, status: int, code: str):
+    """A refusal before the app runs, in the error shape of the API asked for
+    (/api/v1 or 2.x). Never WWW-Authenticate: the Android wrapper would open
+    a Basic-auth dialog."""
+    path = environ.get('PATH_INFO') or ''
+    if path.startswith('/api/v1/'):
+        body = '{"error": {"code": "%s", "message": "%s"}}' % (code, code.replace('_', ' '))
+    else:
+        body = '{"success": false, "error": "%s"}' % code
+    body = body.encode()
     headers = [('Content-Type', 'application/json'), ('Content-Length', str(len(body))),
                ('Cache-Control', 'no-store')]
     if status == 503:

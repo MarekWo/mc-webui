@@ -14,11 +14,11 @@ Protocol (also in the OpenAPI document):
    (an app) or ``{"type": "auth", "csrf": ...}`` (a browser, with its session
    cookie). Anything else, a bad credential or no frame in time: close 4001.
    Auth off: nothing to send (an auth frame is ignored).
-   -> ``{"type": "ready", "role", "auth", "ping_interval"}``
+   -> ``{"type": "ready", "role", "auth", "ping_interval", "radio"}``
 3. Within 10 s (else 1008), ``{"type": "resume", "cursor": <from /sync or the last event>}``: the
    events after it (``{"type": "event", "event": SyncEvent}``), then
    ``{"type": "caught_up", "cursor"}``. A missing or unusable cursor answers
-   ``{"type": "resync_required", "cursor"}`` (keep it, re-read the
+   ``{"type": "resync_required", "cursor", "reason", "radio"}`` (keep it, re-read the
    resources) and then caught_up. No event is lost or repeated between the
    replay and the live stream.
 4. Live: ``event`` frames; for owners ``{"type": "operation", "event":
@@ -47,7 +47,7 @@ from simple_websocket import ConnectionClosed
 from app.api.v1 import api_v1_bp
 from app.auth.guard import client_ip
 from app.auth.service import principal_key
-from app.services.sync import MAX_LIMIT, SyncService, make_cursor
+from app.services.sync import MAX_LIMIT, SyncService, make_cursor, radio_of
 from app.web import connections, sockets
 from app.web.ws_hub import CLOSE_LAGGING, CLOSE_LOG_CHANGED, CLOSE_REVOKED, WsClient
 
@@ -229,7 +229,8 @@ def _serve(ws, held: _Held):
                 _close(ws, CLOSE_REVOKED, 'revoked')
                 return
         _send(ws, {'type': 'ready', 'role': principal.role,
-                   'auth': 'on' if guard.enabled else 'off', 'ping_interval': PING_INTERVAL})
+                   'auth': 'on' if guard.enabled else 'off', 'ping_interval': PING_INTERVAL,
+                   'radio': radio_of(app.db)})
         cursor = _wait_for_resume(ws, client)
         if cursor is False:
             return
@@ -286,7 +287,8 @@ def _replay(ws, db, hub, client: WsClient, cursor):
     if page['resync_required']:
         hub.register(client)
         head = db.event_cursor()            # read after registering: nothing falls between
-        _send(ws, {'type': 'resync_required', 'cursor': make_cursor(head)})
+        _send(ws, {'type': 'resync_required', 'cursor': make_cursor(head),
+                   'reason': page['resync_reason'], 'radio': radio_of(db)})
         last = head
     else:
         last = _send_pages(ws, sync, page, role, client)

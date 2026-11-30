@@ -39,6 +39,7 @@ class SyncPage:
     cursor: str = ''
     more: bool = False
     resync_required: bool = False
+    reason: Optional[str] = None      # no_cursor, log_changed, expired, ahead
 
 
 def cursor_of(event: dict) -> str:
@@ -113,10 +114,12 @@ class EventLog:
                 their_log, their_seq = (since or '').rsplit('.', 1)
                 their_seq = int(their_seq)
             except ValueError:
-                return SyncPage(cursor=head, resync_required=True)
-            pruned = self._pruned(conn)
-            if their_log != log_id or their_seq < pruned or their_seq > top:
-                return SyncPage(cursor=head, resync_required=True)
+                return SyncPage(cursor=head, resync_required=True, reason='no_cursor')
+            reason = ('log_changed' if their_log != log_id
+                      else 'expired' if their_seq < self._pruned(conn)
+                      else 'ahead' if their_seq > top else None)
+            if reason:
+                return SyncPage(cursor=head, resync_required=True, reason=reason)
             rows = conn.execute(
                 """SELECT seq, ts, type, entity_kind, entity_id, conversation, data FROM events
                    WHERE seq > ? ORDER BY seq LIMIT ?""", (their_seq, limit + 1)).fetchall()

@@ -67,10 +67,43 @@ def get_message(message_id):
 @api_v1_bp.route('/contacts', methods=['GET'])
 def list_contacts():
     db = current_app.db
+    rows, more = _contact_page(db.get_contacts())
     ignored, blocked = db.get_ignored_keys(), db.get_blocked_keys()
     return jsonify({'contacts': [
         dto.contact(c, ignored=c['public_key'] in ignored, blocked=c['public_key'] in blocked)
-        for c in db.get_contacts()]})
+        for c in rows], 'has_more': more})
+
+
+MAX_CONTACTS = 1000
+
+
+def _contact_page(rows):
+    """The rows the query asks for, and whether more follow (J6). Without
+    ``limit`` everything, in the stored order; with it pages in key order."""
+    kind = request.args.get('type') or None
+    if kind is not None:
+        if not kind.isdigit() or len(kind) > 3:
+            raise ValueError('type must be a number (1 chat, 2 repeater, 3 room, 4 sensor)')
+        rows = [c for c in rows if int(c.get('type') or 0) == int(kind)]
+    source = request.args.get('source') or None
+    if source is not None:
+        rows = [c for c in rows if (c.get('source') or '') == source]
+    after = (request.args.get('after') or '').lower()
+    if after and not is_public_key(after):
+        raise ValueError('after must be a public key')
+    raw = request.args.get('limit')
+    if raw in (None, ''):
+        if after:
+            raise ValueError('after needs a limit')
+        return rows, False
+    try:
+        limit = int(raw)
+    except ValueError:
+        limit = 0
+    if not 1 <= limit <= MAX_CONTACTS:
+        raise ValueError(f'limit must be an integer from 1 to {MAX_CONTACTS}')
+    rows = sorted((c for c in rows if c['public_key'] > after), key=lambda c: c['public_key'])
+    return rows[:limit], len(rows) > limit
 
 
 @api_v1_bp.route('/contacts/<public_key>', methods=['GET'])
