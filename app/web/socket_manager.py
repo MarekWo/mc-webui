@@ -15,6 +15,8 @@ from typing import Callable, Optional
 import socketio
 from socketio import packet
 
+from app.web.sockets import MAX_MESSAGE_BYTES
+
 
 class AdmittedOnlyManager(socketio.Manager):
     admitted: Optional[Callable[[str], bool]] = None      # set by AuthGuard.install
@@ -52,3 +54,7 @@ class TextPacket(packet.Packet):
         if bad:
             self.packet_type, self.data, self.id = packet.DISCONNECT, None, None
         return 0
+
+
+# Arguments for SocketIO.init_app(), besides the manager
+SOCKETIO_OPTIONS = {'max_http_buffer_size': MAX_MESSAGE_BYTES, 'serializer': TextPacket}

@@ -39,7 +39,7 @@ from app.auth.guard import AuthGuard, current_principal
 from app.auth.instance import InstanceKeys, load_or_create as load_instance_secret
 from app.auth.service import AuthService
 from app.web.gate import Gate
-from app.web.socket_manager import AdmittedOnlyManager, TextPacket
+from app.web.socket_manager import AdmittedOnlyManager, SOCKETIO_OPTIONS
 from app.web.sockets import bound_engineio
 from app.web.wiring import wire_event_subscribers
 from app import version as app_version  # resolved on first use, not at import
@@ -411,7 +411,7 @@ def create_app(testing=False, database=None, manager=None, server_database=None,
     # Initialize SocketIO
     # A manager of its own per app: emits reach admitted clients only.
     socketio.init_app(app, cors_allowed_origins="*", async_mode='threading',
-                      client_manager=AdmittedOnlyManager(), serializer=TextPacket)
+                      client_manager=AdmittedOnlyManager(), **SOCKETIO_OPTIONS)
     bound_engineio(socketio.server.eio)
 
     # One bus per app: create_app() runs many times in tests, while `socketio`

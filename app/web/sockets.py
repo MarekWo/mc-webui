@@ -17,8 +17,11 @@ from engineio.async_drivers._websocket_wsgi import SimpleWebSocketWSGI
 from wsproto.frame_protocol import CloseReason
 
 SEND_SECONDS = 60.0
+# Socket.IO: browsers send console commands and nothing larger.
+# /api/v1/ws has its own limit (app/api/v1/ws.py, 4 KB).
+MAX_MESSAGE_BYTES = 64 * 1024
 MAX_UNREAD = 64                     # messages
-MAX_UNREAD_BYTES = 2 * 1024 * 1024
+MAX_UNREAD_BYTES = 4 * MAX_MESSAGE_BYTES
 SOCKET_KEYS = ('gunicorn.socket', 'werkzeug.socket')
 
 

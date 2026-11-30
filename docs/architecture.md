@@ -61,7 +61,7 @@ Developer documentation for the 3.0 server ("mc-server"; the repository and the 
 | Admission | `app/web/gate.py` | outermost WSGI layer but for ProxyFix: Socket.IO needs a credential and our Origin at the HTTP request (not in demo mode / `MC_AUTH=off`); everybody but the owner shares small pools (one address or device at most three quarters of one), must declare a body of at most 64 KB and is cut after 60 s (viewers 120 s); a revoked credential's connections are cut at once; `/health` is always answered |
 | WebSockets | `app/web/sockets.py` | both kinds: whole sends with a timeout (the worker's socket timeout would otherwise cut frames), bounded unread messages, a handler that always wakes when the connection is over. Socket.IO takes no binary events (`TextPacket`) |
 | Request reading | `app/web/worker.py` | the main loop reads the head and a body of up to 64 KB before a thread takes the request (20 s for both; 120 s per blocking read or write after that; 512 waiting connections, the one waiting longest is closed; no pipelining). Written against gunicorn 23.0.0: check it when gunicorn is updated |
-| Body limits | `app/main.py`, `app/auth/guard.py` | 1 MB (`MAX_CONTENT_LENGTH`), 16 KB on public routes; a Socket.IO message 1 MB, bounded while it arrives |
+| Body limits | `app/main.py`, `app/auth/guard.py` | 1 MB (`MAX_CONTENT_LENGTH`), 16 KB on public routes; a Socket.IO message 64 KB (`app/web/sockets.py`), a `/api/v1/ws` frame 4 KB, both bounded while they arrive |
 | Shutdown | `shutdown()` in `app/main.py` | called from the SIGTERM handler that `post_worker_init` in `gunicorn.conf.py` installs: guard, WebSocket hub (close 1001), radio (about 6 s at most), both databases, scheduler |
 
 ### Threads

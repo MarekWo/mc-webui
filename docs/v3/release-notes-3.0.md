@@ -265,7 +265,7 @@ docker logs --tail 80 mc-webui 2>&1 | grep -A5 -E "Refusing to start|MigrationEr
 - A Socket.IO client must send its token in the `X-MC-Token` header of the HTTP request
   (`auth.token` alone is no longer enough). Browsers are not affected; apps use
   `/api/v1/ws`, where sending the header in the handshake is recommended.
-- Socket.IO no longer accepts binary events; `/api/messages` and `/api/dm/messages` return at
+- Socket.IO accepts messages of at most 64 KB and no binary events; `/api/messages` and `/api/dm/messages` return at
   most 1000 messages; private answers carry `Cache-Control: private`; `X-Forwarded-Prefix`
   is ignored (the app never worked under a path prefix); an IPv6 /64 counts as one address.
 - With `MC_TRUST_PROXY=true` the Socket.IO Origin check compares with the host the proxy

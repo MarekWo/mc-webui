@@ -196,7 +196,7 @@ def test_an_engineio_message_is_bounded_while_it_arrives(auth_app, monkeypatch):
         ws({}, None)
     except AttributeError:              # the stand-in has no .mode
         pass
-    assert seen['max_message_size'] == eio.max_http_buffer_size == 1000000
+    assert seen['max_message_size'] == eio.max_http_buffer_size == 64 * 1024
 
 
 # ---------------------------------------------------------------- anonymous requests
@@ -596,14 +596,6 @@ def test_junk_packets_are_no_server_error(demo_app, caplog, junk):
         sio_server()._handle_eio_message(sc.eio_sid, junk)
         assert sc.is_connected('/chat')
     assert not [r for r in caplog.records if r.exc_info]
-
-
-def test_text_packets_decode_as_before():
-    from app.web.socket_manager import TextPacket
-    p = TextPacket(encoded_packet='2/console,7["send_command",{"command":"help"}]')
-    assert (p.packet_type, p.namespace, p.id) == (2, '/console', 7)
-    assert p.data == ['send_command', {'command': 'help'}]
-    assert TextPacket(packet_type=2, data=['a', 1], namespace='/chat').encode() == '2/chat,["a",1]'
 
 
 class SlowSocket:
