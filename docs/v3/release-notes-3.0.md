@@ -55,7 +55,8 @@ upgrade needs manual steps.
   cookie survives app restarts, background notifications still arrive.
 - The updater v3 on a real host (source and Docker Hub installs, `install.sh` re-run,
   a 2.x updater refused with the reinstall hint).
-- The arm/v7 image build (argon2-cffi compiles there), and the NPM HTTPS profile.
+- The arm/v7 image on real hardware (the Dockerfile builds and the app imports under QEMU,
+  2026-11-30; the published multi-arch build has not run), and the NPM HTTPS profile.
 - The web UI's notification popups now follow the server's decision (R17): check in a
   browser and in the Android wrapper that a profile channel alerts on a passing message
   only, a muted one not at all, and a DM always.
@@ -148,6 +149,11 @@ upgrade needs manual steps.
   channel keys, an imported private key), as in 2.20.0. Received frames are not masked: a
   DEBUG log can still show channel keys, an exported private key or a CLI reply that
   echoes a password.
+- Dependencies updated (Flask, Werkzeug, requests, the Socket.IO stack); no known
+  vulnerabilities in `requirements.txt` as of 2026-11-30. Two ways to exhaust the server
+  over Socket.IO without logging in, and unlimited multipart forms on `/login`, are closed.
+- QR codes are drawn without Pillow. **Fixes QR codes on arm/v7 (32-bit Raspberry Pi OS)**,
+  broken in the published 2.20.0 image.
 - The service worker no longer precaches pages (`/`, `/console`).
 - Repeater requests that transmit (status, telemetry, settings, regions, neighbours,
   clock) need the page's CSRF value like writes do; the web UI sends it.
