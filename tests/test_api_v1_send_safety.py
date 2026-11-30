@@ -440,3 +440,81 @@ def test_old_rows_go_beyond_the_newest_thousand(db, monkeypatch):
     for i in range(20):
         db.begin_send('me', f'many{i}', 'c:x', 'h', 'b', later)
     assert len(ids()) <= 7
+
+
+# ------------------------------------------------- 11. the database is another one
+
+@pytest.fixture
+def swapper(env, db, tmp_path, monkeypatch):
+    """swap(): another radio's file, with the same channel and a row in each table."""
+    first = db.db_path
+
+    class Swapper:
+        done = False
+
+        def swap(self):
+            if self.done:
+                return
+            self.done = True
+            db.db_path = tmp_path / 'other.db'
+            db._init_db()
+            db.upsert_channel(1, '#test', KEY)
+            db.upsert_contact(PK, 'Kosu', type=1)
+            self.rows = self.count()
+
+        def count(self):
+            with db._connect() as conn:
+                return [conn.execute(f'SELECT COUNT(*) FROM {t}').fetchone()[0] for t in (
+                    'channel_messages', 'direct_messages', 'send_requests', 'dm_retries', 'events')]
+
+        def after(self, command):
+            real = env.device.dm.execute
+
+            def execute(coro, timeout=30):
+                event = real(coro, timeout)
+                if command in env.device.commands.names():
+                    self.swap()
+                return event
+            monkeypatch.setattr(env.device.dm, 'execute', execute)
+
+        def back(self):
+            db.db_path = first
+    return Swapper()
+
+
+@pytest.mark.parametrize('kind', KINDS)
+def test_the_database_is_swapped_after_the_packet(env, db, swapper, kind):
+    swapper.after(env.command[kind])
+    before = len(env.device.commands.called('send_msg'))
+    assert env.post(kind)[:2] == (504, 'radio_timeout')
+    env.device.settle()
+    assert swapper.count() == swapper.rows          # nothing in the other file
+    assert env.on_air(kind) == 1 and len(env.device.commands.called('send_msg')) <= before + 1
+    swapper.back()
+    status, code, _ = env.post(kind)
+    # A resend stores nothing: its message is there when its radio is back
+    assert (status, code) == ((200, None) if kind == 'resend' else (504, 'radio_timeout'))
+    assert env.on_air(kind) == 1
+
+
+@pytest.mark.parametrize('kind', ['channel', 'dm'])
+def test_the_database_is_swapped_after_the_row(env, db, swapper, kind, monkeypatch):
+    """The answer never is a row of the other file; back on the radio it is found."""
+    real = db.finish_send
+    monkeypatch.setattr(db, 'finish_send', lambda *a: (real(*a), swapper.swap())[0])
+    assert env.post(kind)[:2] == (504, 'radio_timeout')
+    env.device.settle()
+    swapper.back()
+    status, _, body = env.post(kind)
+    assert status == 200 and body['message']['text'] == 'hi' and env.on_air(kind) == 1
+
+
+def test_a_scope_without_an_answer_has_its_own_code(env, monkeypatch):
+    """504 like a lost reply, but nothing can be on air and the id is free."""
+    with monkeypatch.context() as m:
+        m.setattr(env.device.dm, 'set_flood_scope_key', lambda key: TIMED_OUT)
+        m.setattr(env.device.dm, 'force_reconnect', lambda: True)
+        assert env.post('channel')[:2] == (504, 'scope_timeout')
+        assert env.device.dm.send_channel_message(1, 'x')['error_kind'] == 'timeout'    # 2.x
+    assert env.on_air('channel') == 0
+    assert env.post('channel')[0] == 201 and env.on_air('channel') == 1

@@ -50,6 +50,7 @@ from app.domain.contacts import (  # noqa: F401  (re-exported: app.main, tests)
 )
 from app.domain.contacts import is_chat_type
 from app.events.bus import OWNER_ONLY
+from app.services.contact_admin import ContactAdmin
 from app.services.contacts import ContactsService
 from app.services.paths import PathsService
 from app.services.messaging import ChannelMessagingService
@@ -118,6 +119,7 @@ class DeviceManager:
         self.regions = RegionsService(self, lambda: self.db)
         self.telemetry = TelemetryService(self)
         self.contacts = ContactsService(self, lambda: self.db)
+        self.contact_admin = ContactAdmin(self, lambda: self.db)      # /api/v1 (G4)
         self.paths = PathsService(self, lambda: self.db, slot=None)
         self.messaging = ChannelMessagingService(
             self, lambda: self.db, run_db=lambda fn, *a, **k: self._db(fn, *a, **k),
@@ -534,6 +536,8 @@ class DeviceManager:
             # and request threads start using the database once they see the
             # connection.
             (await self._db(self._store_device_identity))
+            self.direct.drop_foreign()      # DM retries of the radio that was here before
+            (await self._db(self.contacts.pending_reset))
             self._connected = True
 
             # Fetch device_info for max_channels and FIRMWARE_VER_CODE.
@@ -824,7 +828,7 @@ class DeviceManager:
                 type=contact.get('type', 0),
                 flags=contact.get('flags', 0),
                 out_path=contact.get('out_path', ''),
-                out_path_len=contact.get('out_path_len', 0),
+                out_path_len=contact.get('out_path_len'),
                 last_advert=last_advert_val,
                 adv_lat=contact.get('adv_lat'),
                 adv_lon=contact.get('adv_lon'),
@@ -1175,6 +1179,7 @@ class DeviceManager:
                     'last_advert': int(time.time()),
                 }
                 logger.info(f"Cache contact added to pending (advert): {name} ({pubkey[:8]}...)")
+                await self._note_pending(pubkey)
                 if self.events:
                     self._publish('pending_contact', {
                         'public_key': pubkey,
@@ -1218,6 +1223,11 @@ class DeviceManager:
                 await self.mc.ensure_contacts(follow=True)
             except Exception as e:
                 logger.warning(f"Failed to refresh contacts after path update: {e}")
+
+            contact = (self.mc.contacts or {}).get(pubkey)
+            if contact:
+                await self._db(self.paths.store_device_path, pubkey,
+                               contact.get('out_path', ''), contact.get('out_path_len'))
 
             # Invalidate contacts cache so UI gets fresh path data
             self._publish('contacts.changed')
@@ -1360,6 +1370,11 @@ class DeviceManager:
             pass
         return False
 
+    async def _note_pending(self, pubkey: str) -> None:
+        """Log that a contact became pending (sync feed), once."""
+        if self.contacts.became_pending(pubkey):
+            await self._db(self.contacts.pending_changed, [pubkey])
+
     async def _on_new_contact(self, event):
         """Handle new contact discovered.
 
@@ -1419,7 +1434,7 @@ class DeviceManager:
                         type=data.get('type', data.get('adv_type', 0)),
                         flags=on_device.get('flags'),
                         out_path=on_device.get('out_path', ''),
-                        out_path_len=on_device.get('out_path_len', 0),
+                        out_path_len=on_device.get('out_path_len'),
                         adv_lat=data.get('adv_lat'),
                         adv_lon=data.get('adv_lon'),
                         last_advert=last_advert_val,
@@ -1466,6 +1481,7 @@ class DeviceManager:
                         logger.warning(f"Failed to auto-ignore {pubkey[:8]}: {e}")
                     return  # no socket emit -> no badge -> no notification
 
+                await self._note_pending(pubkey)
                 if self.events:
                     self._publish('pending_contact', {
                         'public_key': pubkey,
@@ -1489,13 +1505,14 @@ class DeviceManager:
                 type=data.get('type', data.get('adv_type', 0)),
                 flags=data.get('flags'),
                 out_path=data.get('out_path', ''),
-                out_path_len=data.get('out_path_len', 0),
+                out_path_len=data.get('out_path_len'),
                 adv_lat=data.get('adv_lat'),
                 adv_lon=data.get('adv_lon'),
                 last_advert=last_advert_val,
                 source='device',
             ))
             logger.info(f"New contact (auto-add): {name} ({pubkey[:8]}...)")
+            await self._note_pending(pubkey)
 
         except Exception as e:
             logger.error(f"Error handling new contact: {e}")
@@ -1597,7 +1614,7 @@ class DeviceManager:
             return {'success': False, 'error': str(e), 'error_kind': 'not_found'}
         return {'success': True, 'message': 'Retry cancelled', 'id': dm_id}
 
-    async def _change_path_async(self, contact, path_hex: str, hash_size: int = 1):
+    async def _change_path_async(self, contact, path_hex: str, hash_size: int = 1) -> Any:
         return await self.direct._change_path_async(contact, path_hex, hash_size)
 
     async def _restore_primary_path(self, contact, contact_pubkey: str):

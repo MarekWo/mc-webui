@@ -237,7 +237,7 @@ class Ctx:
 
 
 # A value every path converter accepts: the guard rows only need a route match.
-PARAM_SAMPLES = {'device_id': '1'}
+PARAM_SAMPLES = {'device_id': '1', 'path_id': '1'}
 DEFAULT_PARAM = '1'
 
 V1 = '/api/v1'
@@ -707,10 +707,11 @@ CASES = [
          url=f'{V1}/operations/{{op}}/cancel'),
 ]
 
-from tests import v1_cases_channels, v1_cases_messages  # noqa: E402
+from tests import v1_cases_channels, v1_cases_contacts, v1_cases_messages  # noqa: E402
 
 CASES += v1_cases_messages.cases(Case)
 CASES += v1_cases_channels.cases(Case)
+CASES += v1_cases_contacts.cases(Case)
 
 # (operationId, status): why no case drives it
 NOT_COVERED = {
@@ -718,6 +719,7 @@ NOT_COVERED = {
     ('issueToken', '429'): 'rate limit, tests/test_auth_web.py',
     ('changePassword', '429'): 'rate limit, tests/test_auth.py',
     ('startOperation', '429'): 'operation caps, tests/test_operations.py',
+    ('approvePendingContacts', '429'): 'operation caps, tests/test_operations.py',
     ('loginRoom', '429'): 'operation caps, tests/test_operations.py',
     ('openEventStream', '101'): 'a WebSocket, tests/test_ws_live.py',
 }

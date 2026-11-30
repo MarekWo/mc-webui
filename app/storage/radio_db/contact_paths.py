@@ -85,8 +85,10 @@ class ContactPathRepository:
             )
             return cursor.lastrowid
 
-    def update_contact_path(self, path_id: int, **kwargs) -> bool:
-        """Update fields on a contact path (path_hex, hash_size, label, is_primary)."""
+    def update_contact_path(self, path_id: int, contact_pubkey: Optional[str] = None,
+                            **kwargs) -> bool:
+        """Update fields on a contact path (path_hex, hash_size, label, is_primary);
+        with ``contact_pubkey`` only a path of that contact (J10)."""
         allowed = {'path_hex', 'hash_size', 'label', 'is_primary', 'sort_order'}
         updates = {k: v for k, v in kwargs.items() if k in allowed}
         if not updates:
@@ -94,6 +96,8 @@ class ContactPathRepository:
         if 'path_hex' in updates:
             updates['path_hex'] = _normalize_path_hex(updates['path_hex'])
         with self._connect() as conn:
+            if not self._is_of(conn, path_id, contact_pubkey):
+                return False
             # If setting as primary, clear others first
             if updates.get('is_primary'):
                 row = conn.execute(
@@ -111,9 +115,18 @@ class ContactPathRepository:
             )
             return cursor.rowcount > 0
 
-    def delete_contact_path(self, path_id: int) -> bool:
-        """Delete a single configured path."""
+    @staticmethod
+    def _is_of(conn, path_id: int, contact_pubkey: Optional[str]) -> bool:
+        return contact_pubkey is None or conn.execute(
+            "SELECT 1 FROM contact_paths WHERE id = ? AND contact_pubkey = ?",
+            (path_id, contact_pubkey.lower())).fetchone() is not None
+
+    def delete_contact_path(self, path_id: int, contact_pubkey: Optional[str] = None) -> bool:
+        """Delete a single configured path; with ``contact_pubkey`` only one of
+        that contact."""
         with self._connect() as conn:
+            if not self._is_of(conn, path_id, contact_pubkey):
+                return False
             cursor = conn.execute(
                 "DELETE FROM contact_paths WHERE id = ?", (path_id,)
             )

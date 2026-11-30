@@ -689,15 +689,20 @@ class TestContactSync:
         device.dm._sync_contacts_to_db()
         assert db.get_contact(KOSU)['name'] == 'Kosu'
 
-    @pytest.mark.pinned_bug('new-sync-flood-keeps-stale-path')
-    def test_flood_on_device_does_not_clear_the_stored_path(self, device, db):
-        """out_path '' and out_path_len <= 0 never overwrite: a reset path stays in the DB."""
+    def test_flood_on_device_clears_the_stored_path(self, device, db):
+        """Was pinned_bug new-sync-flood-keeps-stale-path (J5): the device's path,
+        flood included, replaces the stored one."""
         from tests.fakes import contact
         db.upsert_contact(KOSU, 'Kosu', out_path='5e34', out_path_len=2, source='device')
         device.mc.add(contact(KOSU, out_path='', out_path_len=-1))
         device.dm._sync_contacts_to_db()
         kosu = db.get_contact(KOSU)
-        assert (kosu['out_path'], kosu['out_path_len']) == ('5e34', 2)
+        assert (kosu['out_path'], kosu['out_path_len']) == ('', -1)
+        db.upsert_contact(KOSU, 'Kosu', source='advert')        # says nothing about the path
+        db.upsert_contact(ANNA, 'Anna', out_path='5e34', out_path_len=2, source='device')
+        db.upsert_contact(ANNA, 'Anna', source='advert')
+        assert db.get_contact(KOSU)['out_path_len'] == -1
+        assert (db.get_contact(ANNA)['out_path'], db.get_contact(ANNA)['out_path_len']) == ('5e34', 2)
 
     @pytest.mark.pinned_bug('new-sync-zero-position-overwrites')
     def test_zero_position_overwrites_a_stored_one(self, device, db):

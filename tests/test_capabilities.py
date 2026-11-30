@@ -164,4 +164,5 @@ def test_every_capability_is_owner_only_and_described():
     assert {'path.trace', 'node.ping', 'mesh.discover', 'path.discover', 'path.advert',
             'contact.telemetry', 'contact.neighbours', 'device.telemetry', 'contact.flags',
             'device.autoadd', 'device.autoadd.set', 'device.cli', 'repeater.mma',
-            'repeater.acl', 'repeater.owner', 'dm.cancel_retry', 'room.login'} == set(CAPABILITIES)
+            'repeater.acl', 'repeater.owner', 'dm.cancel_retry', 'room.login',
+            'contacts.approve'} == set(CAPABILITIES)

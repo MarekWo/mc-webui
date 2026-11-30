@@ -46,6 +46,18 @@ class EchoRepository:
             ).fetchone()
             return dict(row) if row else None
 
+    def claim_ack(self, dm_id: int, expected_ack: str) -> Optional[Dict]:
+        """Give the newest ACK of this code that is nobody's to a DM; the row,
+        None when there is none."""
+        with self._connect() as conn:
+            row = conn.execute(
+                """SELECT * FROM acks WHERE expected_ack = ? AND dm_id IS NULL
+                   ORDER BY id DESC LIMIT 1""", (expected_ack,)).fetchone()
+            if row is None:
+                return None
+            conn.execute("UPDATE acks SET dm_id = ? WHERE id = ?", (dm_id, row['id']))
+            return dict(row)
+
     def insert_echo(self, pkt_payload: str, **kwargs) -> None:
         """Store a heard repeat, linked to its channel message when it is known.
 

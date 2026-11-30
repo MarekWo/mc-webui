@@ -69,6 +69,18 @@ class PathsService(RadioService):
             raise
         return dict(getattr(event, 'payload', None) or {})
 
+    def store_device_path(self, public_key: str, out_path: str, out_path_len) -> None:
+        """The one place the stored contact follows its path on the radio (J5):
+        hops -1 = flood, 0 = direct. Best effort; off the radio loop."""
+        store = getattr(self._db(), 'set_contact_out_path', None)
+        if store is None or out_path_len is None:
+            return
+        hops = int(out_path_len)
+        try:
+            store(public_key, (out_path or '').lower() if hops > 0 else '', hops)
+        except Exception as e:
+            logger.warning(f"Device path of {public_key[:12]} not stored: {e}")
+
     def contact_info(self, name_or_key: str) -> Dict:
         """Get full info for a contact."""
         if not self._radio.is_connected:

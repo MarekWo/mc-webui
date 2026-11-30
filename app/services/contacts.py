@@ -17,6 +17,8 @@ from app.services.base import RadioService
 
 logger = logging.getLogger(__name__)
 
+MAX_PENDING_EVENTS = 200
+
 
 class ContactsService(RadioService):
     """Contact management. ``radio`` is the DeviceManager facade."""
@@ -24,6 +26,44 @@ class ContactsService(RadioService):
     def __init__(self, radio, db):
         super().__init__(radio, logger)
         self._db = db   # callable -> Database
+        self._announced = None      # pending keys in the sync feed; None: never connected
+
+    # -- pending contacts in the sync feed (J9) -------------------------------
+
+    def became_pending(self, pubkey: str) -> bool:
+        """True once per contact that is newly pending and not on the radio."""
+        mc = self.mc
+        if mc is None or pubkey not in (mc.pending_contacts or {}) \
+                or pubkey in (mc.contacts or {}):
+            return False
+        if self._announced is None:
+            self._announced = set()
+        if pubkey in self._announced:
+            return False
+        self._announced.add(pubkey)
+        return True
+
+    def pending_changed(self, keys) -> None:
+        """Log that these became pending or are not any more; never fails what
+        changed them. Off the radio loop."""
+        record = getattr(self._db(), 'record_pending_changed', None)
+        if record is None or not keys:
+            return
+        try:
+            record(keys)
+        except Exception as e:
+            logger.warning(f"Pending contacts not logged: {e}")
+
+    def no_longer_pending(self, keys) -> None:
+        for key in keys:
+            (self._announced or set()).discard(key)
+        self.pending_changed(keys if len(keys) <= MAX_PENDING_EVENTS else ['*'])
+
+    def pending_reset(self) -> None:
+        """At connect: the library starts with an empty list."""
+        if self._announced is None or self._announced:
+            self.pending_changed(['*'])
+        self._announced = set()
 
     def get_contacts_from_device(self) -> List[Dict]:
         """Refresh contacts from device and return the list."""
@@ -123,6 +163,8 @@ class ContactsService(RadioService):
             logger.info(f"Executing reset_path for {pubkey[:12]}...")
             result = self._radio.execute(self.mc.commands.reset_path(pubkey))
             logger.info(f"reset_path result: {result}")
+            if not _event_failed(result):
+                self._radio.paths.store_device_path(pubkey, '', -1)
             return {'success': True, 'message': 'Path reset'}
         except Exception as e:
             logger.error(f"Failed to reset path: {e}")
@@ -233,6 +275,8 @@ class ContactsService(RadioService):
                 adv_lat=contact.get('adv_lat'),
                 adv_lon=contact.get('adv_lon'),
                 last_advert=last_advert_val,
+                out_path=contact['out_path'],
+                out_path_len=contact['out_path_len'],
                 source='device',
             )
             # Re-link orphaned DMs (from previous ON DELETE SET NULL)
@@ -241,6 +285,7 @@ class ContactsService(RadioService):
 
             # Remove from pending list after successful approval
             self.mc.pending_contacts.pop(pubkey, None)
+            self.no_longer_pending([pubkey])
             return {'success': True, 'message': 'Contact approved'}
         except Exception as e:
             logger.error(f"Failed to approve contact: {e}")
@@ -308,6 +353,8 @@ class ContactsService(RadioService):
                 adv_lat=contact['adv_lat'],
                 adv_lon=contact['adv_lon'],
                 last_advert=str(contact['last_advert'] or int(time.time())),
+                out_path=contact['out_path'],
+                out_path_len=contact['out_path_len'],
                 source='device',
             )
             # Re-link orphaned DMs
@@ -327,6 +374,7 @@ class ContactsService(RadioService):
         try:
             removed = self.mc.pending_contacts.pop(pubkey, None)
             if removed:
+                self.no_longer_pending([pubkey])
                 return {'success': True, 'message': 'Contact rejected'}
             # Also check DB cache - remove cache-only contacts on reject
             db_contact = self._db().get_contact(pubkey)
@@ -343,7 +391,9 @@ class ContactsService(RadioService):
         try:
             count = len(self.mc.pending_contacts) if self.mc and self.mc.pending_contacts else 0
             if self.mc and self.mc.pending_contacts is not None:
+                keys = list(self.mc.pending_contacts)
                 self.mc.pending_contacts.clear()
+                self.no_longer_pending(keys)
             return {'success': True, 'message': f'Cleared {count} pending contacts'}
         except Exception as e:
             logger.error(f"Failed to clear pending contacts: {e}")

@@ -234,6 +234,25 @@ class Database:
     def set_contact_flags(self, *args, **kwargs):
         return self._evwrite('set_contact_flags', self.contact_repo.set_contact_flags, args, kwargs)
 
+    def set_contact_out_path(self, *args, **kwargs):
+        return self._evwrite('set_contact_out_path', self.contact_repo.set_contact_out_path, args, kwargs)
+
+    def set_contact_state(self, *args, **kwargs):
+        return self._evwrite('set_contact_state', self.contact_repo.set_contact_state, args, kwargs)
+
+    def get_blocked_contacts(self, *args, **kwargs):
+        return self.contact_repo.get_blocked_contacts(*args, **kwargs)
+
+    def record_pending_changed(self, keys) -> None:
+        """Log that contacts became pending or stopped being so ('*': read the
+        list again). Pending contacts live in the radio library, not here."""
+        def job():
+            with self._provider.transaction() as conn:
+                for key in keys:
+                    self.events.append(conn, 'contact.pending_changed', 'contact', key.lower(),
+                                       coalesce=True)
+        self._writer.call(job)
+
     def set_contact_protected(self, *args, **kwargs):
         return self._evwrite('set_contact_protected', self.contact_repo.set_contact_protected, args, kwargs)
 
@@ -559,6 +578,9 @@ class Database:
 
     def insert_ack(self, *args, **kwargs):
         return self._evwrite('insert_ack', self.echo_repo.insert_ack, args, kwargs)
+
+    def claim_ack(self, *args, **kwargs):
+        return self._evwrite('claim_ack', self.echo_repo.claim_ack, args, kwargs)
 
     def get_ack_for_dm(self, *args, **kwargs):
         return self.echo_repo.get_ack_for_dm(*args, **kwargs)

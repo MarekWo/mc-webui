@@ -38,6 +38,7 @@ repeater query, a CLI command. It gets an id at once; its state changes are even
 | `device.cli` | `command` | `{reply}` (redacted) | no | sensitive: never pushed over the WebSocket |
 | `repeater.mma`, `repeater.acl`, `repeater.owner` | `contact` | library data | no | request slot |
 | `room.login` | `public_key`, `password`, `save` | role; a warning when a guest-only login was not saved | no | sensitive; password never recorded |
+| `contacts.approve` | `public_keys` (1 to 100) | `{outcomes: [{public_key, outcome}]}` | yes | progress per contact; `POST /contacts/pending/approve` |
 | `dm.cancel_retry` | `dm_id` | `{dm_id, cancelled}` | no | 404 when no retry runs |
 
 All kinds are owner-only.

@@ -15,8 +15,9 @@ the request saw when it came in (radio, database, channel) and goes out only
 if that still holds (409 radio_changed).
 
 A failed send raises what app/api/v1/errors.py maps: 503 not connected,
-504 no answer (the message may still have gone out), 502 refused by the
-radio, 404 an unknown recipient, 400 a bad text. A room post (R18) is 409
+504 radio_timeout no answer (the message may still have gone out), 504
+scope_timeout no answer to the region command before it (nothing was sent),
+502 refused by the radio, 404 an unknown recipient, 400 a bad text. A room post (R18) is 409
 login_required without a session and 409 read_only for a role that cannot
 post, both before anything is sent.
 """
@@ -36,8 +37,8 @@ from app.services.conversations import (DM_OWNER_ONLY, ROOM_TYPE, ConversationSe
 
 from app.services.messaging import FirmwareTooOld, NotResendable
 from app.services.rooms import LoginRequired, ReadOnly
-from app.services.sends import (MessageGone, NotSent, RadioChanged, check_client_id, previous,
-                                send_once)
+from app.services.sends import (MessageGone, NotSent, RadioChanged, ScopeTimeout,
+                                check_client_id, db_path, previous, send_once)
 
 ROOM_NOT_SHARED = 'Posting in this room is owner-only'
 
@@ -61,10 +62,9 @@ def _raise_for(result: dict) -> None:
     text = result.get('error') or 'Send failed'
     issued = {'timeout': RadioTimeout, 'device': RadioRejected}
     if kind in issued:                    # the command was given, unless it says not
-        failure = issued[kind](text)
         if result.get('not_sent'):
-            raise NotSent(failure)
-        raise failure
+            raise NotSent(ScopeTimeout(text) if kind == 'timeout' else issued[kind](text))
+        raise issued[kind](text)
     failures = {'not_connected': NotConnected, 'radio_changed': RadioChanged,
                 'not_found': LookupError, 'ambiguous': ValueError, 'invalid': ValueError,
                 'not_resendable': NotResendable, 'firmware': FirmwareTooOld}
@@ -81,10 +81,17 @@ def caller_key() -> str:
 
 
 def sent_message(service, message_id, status):
-    """The answer of a send that went through, now or at its first attempt."""
+    """The answer of a send that went through, now or at its first attempt;
+    504 when its database is not the open one any more: the id is a row of
+    that file. (Back on that radio, a repeat of the client_id finds it.)"""
+    gone = None
     try:
         space, row = service.message(message_id)
-    except LookupError:
+    except LookupError as e:
+        gone = e
+    if db_path(current_app.db) != expected().db_path:
+        raise RadioTimeout('the radio was swapped meanwhile; the message may have gone out')
+    if gone is not None:
         raise MessageGone('it was sent; it has been deleted since, or is hidden now') from None
     return jsonify({'message': dto.message(space, row)}), status
 

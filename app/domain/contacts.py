@@ -1,6 +1,7 @@
 """Contact records and flags: pure helpers (moved from app/device_manager.py in R9)."""
-from typing import Dict, Optional
-from urllib.parse import parse_qs, urlparse
+import struct
+from typing import Dict, Optional, Tuple
+from urllib.parse import parse_qs, quote, urlparse
 
 
 # Contact flag bits (firmware ContactInfo.h). 0x10 is new in firmware 1.18: a
@@ -155,6 +156,122 @@ def parse_meshcore_uri(uri: str) -> Optional[Dict]:
         }
     except (ValueError, IndexError, KeyError):
         return None
+
+
+MAX_DEVICE_NAME = 31            # bytes: the firmware keeps 32 with the NUL
+MAX_PATH_HOPS = {1: 63, 2: 32, 3: 21}      # 64 bytes; the hop count has 6 bits
+_URI_SAFE = "-_.!~*'()"         # what encodeURIComponent leaves alone
+
+
+def short_name(name: str) -> str:
+    """``name`` cut to what the firmware stores, between characters."""
+    raw = (name or '').replace('\x00', '').strip().encode('utf-8', 'ignore')[:MAX_DEVICE_NAME]
+    return raw.decode('utf-8', 'ignore')
+
+
+def check_contact_path(path, hash_size=None, empty: bool = False) -> Tuple[str, int]:
+    """(lower-case hex, bytes per hop) of a route, or ValueError. ``empty``:
+    '' is allowed (direct)."""
+    size = 1 if hash_size is None else hash_size
+    if isinstance(size, bool) or not isinstance(size, int) or size not in MAX_PATH_HOPS:
+        raise ValueError('hash_size must be 1, 2 or 3')
+    if not isinstance(path, str):
+        raise ValueError('path must be a string of hex characters')
+    path = path.strip().lower()
+    if not path and empty:
+        return '', size
+    if not path or set(path) - set('0123456789abcdef'):
+        raise ValueError('path must be hex characters')
+    if len(path) % (2 * size):
+        raise ValueError(f'path must be a multiple of {2 * size} hex characters (hash_size {size})')
+    if len(path) // (2 * size) > MAX_PATH_HOPS[size]:
+        raise ValueError(f'path must be at most {MAX_PATH_HOPS[size]} hops (hash_size {size})')
+    return path, size
+
+
+def device_path(out_path, out_path_len) -> Tuple[Optional[str], Optional[int]]:
+    """(hex, bytes per hop) of a stored device path: (None, None) for flood or
+    unknown, ('', None) for direct."""
+    if not isinstance(out_path_len, int) or out_path_len < 0:
+        return None, None
+    if out_path_len == 0:
+        return '', None
+    path = out_path.lower() if isinstance(out_path, str) else ''
+    size, rest = divmod(len(path), 2 * out_path_len)
+    if rest or size not in MAX_PATH_HOPS:
+        return path or None, None
+    return path, size
+
+
+def contact_uri(public_key: str, name: str, contact_type: int) -> str:
+    """The contact URI of QR codes (MeshCore docs/qr_codes.md)."""
+    kind = contact_type if contact_type in (1, 2, 3, 4) else 1
+    return (f'meshcore://contact/add?name={quote(name, safe=_URI_SAFE)}'
+            f'&public_key={public_key}&type={kind}')
+
+
+def contact_card(public_key: str, name: str, contact_type: int) -> Optional[str]:
+    """The share card of the web UI (static/js/share-tokens.js), for the text
+    of a message; None without a name."""
+    for char in '>\n\r':
+        name = name.replace(char, '')
+    kind = contact_type if contact_type in (1, 2, 3, 4) else 1
+    return f'<{public_key}:{kind}:{name.strip()}>' if name.strip() else None
+
+
+_PAYLOAD_TYPE_ADVERT = 4
+_MAX_ADVERT_DATA = 32
+
+
+def parse_advert_blob(uri: str) -> Dict:
+    """The contact in a ``meshcore://<hex>`` URI (or the hex alone): a whole
+    advert packet, its signature checked. ValueError.
+
+    Decoded here instead of by the radio (CMD_IMPORT_CONTACT): that one only
+    queues the packet, as if heard, and whether a contact comes of it depends
+    on the auto-add settings.
+    """
+    bad = ValueError('uri must be a meshcore:// contact or a signed advert in hex')
+    text = uri[len('meshcore://'):] if uri.startswith('meshcore://') else uri
+    try:
+        raw = bytes.fromhex(text)
+        i = 1
+        if (raw[0] >> 2) & 0x0F != _PAYLOAD_TYPE_ADVERT:
+            raise bad
+        if raw[0] & 0x03 in (0, 3):             # transport codes
+            i += 4
+        i += 1 + (raw[i] & 0x3F) * ((raw[i] >> 6) + 1)
+        payload = raw[i:]
+        key, stamp, signature, data = payload[:32], payload[32:36], payload[36:100], payload[100:]
+        data = data[:_MAX_ADVERT_DATA]
+        flags = data[0]
+    except (ValueError, IndexError):
+        raise bad from None
+    _check_signature(key, signature, key + stamp + data)
+    i = 1
+    lat = lon = None
+    if flags & 0x10:
+        if len(data) < 9:
+            raise bad
+        lat, lon = (v / 1e6 for v in struct.unpack('<ii', data[1:9]))
+        if abs(lat) > 90 or abs(lon) > 180:
+            lat = lon = None
+        i += 8
+    i += 2 * bool(flags & 0x20) + 2 * bool(flags & 0x40)
+    name = short_name(data[i:].decode('utf-8', 'ignore')) if flags & 0x80 else ''
+    if not name:
+        raise ValueError('the advert has no name')
+    kind = flags & 0x0F
+    return {'public_key': key.hex(), 'adv_name': name, 'type': kind if kind in (1, 2, 3, 4) else 1,
+            'adv_lat': lat, 'adv_lon': lon, 'last_advert': struct.unpack('<I', stamp)[0]}
+
+
+def _check_signature(key: bytes, signature: bytes, message: bytes) -> None:
+    from Crypto.Signature import eddsa
+    try:
+        eddsa.new(eddsa.import_public_key(key), 'rfc8032').verify(message, signature)
+    except ValueError:
+        raise ValueError('the advert is not signed by its sender') from None
 
 
 def _to_str(val) -> str:

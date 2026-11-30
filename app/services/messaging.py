@@ -42,6 +42,7 @@ from app.radio.commands import (
 )
 from app.radio.raw import send_expect_ok
 from app.services.base import RadioService
+from app.services.sends import DatabaseSwapped, db_path, in_database
 
 logger = logging.getLogger(__name__)
 
@@ -496,7 +497,8 @@ class ChannelMessagingService(RadioService):
 
         A failure carries ``error_kind`` as send_dm() does (R16): 'not_connected',
         'timeout' (the message may still have gone out), 'device' (the radio
-        refused the scope or the message), 'exception'.
+        refused the scope or the message), 'exception'; ``not_sent`` with a
+        failure of the scope, which comes before the message.
 
         ``expect`` (/api/v1, app/services/sends.py Expected): what the request
         saw when it came in. It is checked last thing before the packet
@@ -542,6 +544,8 @@ class ChannelMessagingService(RadioService):
                     refused = expect.refusal(self._radio, mc, self._database(), channel_idx)
                     if refused:
                         return refused
+                database = self._database()
+                path = expect.db_path if expect is not None else db_path(database)
                 # The packet's own timestamp, so the snapshot and the echo
                 # candidates below are of the packet that goes on air.
                 ts = int(time.time())
@@ -576,14 +580,22 @@ class ChannelMessagingService(RadioService):
                         'error': f'Device did not accept the message: {reason}'}
 
             # Store the sent message in database
-            msg_id = self._database().insert_channel_message(
-                channel_idx=channel_idx,
-                sender=sender,
-                content=text,
-                timestamp=ts,
-                is_own=True,
-                pkt_payload=getattr(event, 'payload', {}).get('pkt_payload') if event else None,
-            )
+            try:
+                msg_id = in_database(
+                    database, path, database.insert_channel_message,
+                    channel_idx=channel_idx,
+                    sender=sender,
+                    content=text,
+                    timestamp=ts,
+                    is_own=True,
+                    pkt_payload=getattr(event, 'payload', {}).get('pkt_payload') if event else None,
+                )
+            except DatabaseSwapped as e:
+                # On air, but its database is not open any more
+                logger.error(f"Message on channel {channel_idx} not stored: {e}")
+                return {'success': False, 'timed_out': True, 'error_kind': 'timeout',
+                        'error': 'The radio was swapped while it was sending; '
+                                 'the message may have gone out'}
 
             # Pre-compute expected pkt_payloads for echo correlation.
             # ts is the packet's own timestamp; ±3 s stays as a margin.
@@ -616,7 +628,8 @@ class ChannelMessagingService(RadioService):
                         path_hash_size=self._radio.path_hash_size,
                     )
                     if raw_packet:
-                        self._database().update_message_raw_packet(msg_id, raw_packet)
+                        in_database(database, path, database.update_message_raw_packet,
+                                    msg_id, raw_packet)
                 except Exception as e:
                     logger.warning(f"Failed to build raw_packet for msg #{msg_id}: {e}")
 

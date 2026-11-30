@@ -57,6 +57,12 @@ def _contact_row(a, conn):
         ((a.get('public_key') or a.get('contact_pubkey') or '').lower(),)).fetchone()
 
 
+def _path_owner(a, conn):
+    row = conn.execute("SELECT contact_pubkey FROM contact_paths WHERE id = ?",
+                       (a['path_id'],)).fetchone()
+    return row[0] if row else None
+
+
 def _contact_changed(a, r, conn, before):
     """Only a real change: last_seen / last_advert / lastmod are not news."""
     after = _contact_row(a, conn)
@@ -160,6 +166,7 @@ EVENTS = {
     'update_dm_delivery_status': [_dm_updated()],
     'insert_ack': [Spec('message.updated', 'direct_message', _ack_dm, coalesce=True,
                         conversation=lambda a, r, c, b: _dm_conv(c, _ack_dm(a, r, c, b)))],
+    'claim_ack': [_dm_updated(when=_yes)],
     'dm_retry_set_attempt': [_dm_updated()],
     'dm_retry_finish': [_dm_updated(when=_yes)],
     'dm_retry_confirm': [_dm_updated(when=_yes)],
@@ -181,6 +188,11 @@ EVENTS = {
                                        before=_contact_row, coalesce=True)],
     'set_contact_protected': [Spec('contact.changed', 'contact', _contact_changed,
                                    before=_contact_row, coalesce=True)],
+    'set_contact_out_path': [Spec('contact.changed', 'contact', _contact_changed,
+                                  before=_contact_row, coalesce=True)],
+    'set_contact_state': [Spec('contact.changed', 'contact',
+                               lambda a, r, c, b: a['public_key'].lower() if r else None,
+                               coalesce=True)],
     'set_contact_flags': [Spec('contact.changed', 'contact', _contact_changed,
                                before=_contact_row, coalesce=True)],
     'set_name_blocked': [Spec('blocklist.changed', 'blocklist', lambda a, r, c, b: 'names',
@@ -192,10 +204,12 @@ EVENTS = {
                                       coalesce=True)],
     'reorder_contact_paths': [Spec('contact.paths_changed', 'contact',
                                    lambda a, r, c, b: a['contact_pubkey'].lower(), coalesce=True)],
-    'delete_contact_path': [Spec('contact.paths_changed', 'contact_path',
-                                 lambda a, r, c, b: a['path_id'] if r else None)],
-    'update_contact_path': [Spec('contact.paths_changed', 'contact_path',
-                                 lambda a, r, c, b: a['path_id'] if r else None, coalesce=True)],
+    'delete_contact_path': [Spec('contact.paths_changed', 'contact',
+                                 lambda a, r, c, b: b if r else None, before=_path_owner,
+                                 coalesce=True)],
+    'update_contact_path': [Spec('contact.paths_changed', 'contact',
+                                 lambda a, r, c, b: b if r else None, before=_path_owner,
+                                 coalesce=True)],
     # -- channels and read state ------------------------------------------------
     'mark_read': [Spec('read_marker.moved', 'read_marker', _read_marker_moved,
                        before=_read_marker_before, coalesce=True,
@@ -263,6 +277,7 @@ IN_REPOSITORY = {
     'insert_dm_with_retry': 'message.added for the DM, one job with the retry row (database.py)',
     'insert_echo': 'message.echoes_changed per message, coalesced (echoes.py)',
     'cleanup_old_messages': 'messages.pruned and the event-log prune (maintenance.py)',
+    'record_pending_changed': 'contact.pending_changed per key (database.py): the list is in RAM',
     'record_operation_finished': 'operation.finished for submitted operations (database.py, R15)',
 }
 

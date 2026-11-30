@@ -13,8 +13,10 @@ import json
 import logging
 import time
 import uuid
+from collections import OrderedDict
 from concurrent.futures import TimeoutError as FuturesTimeoutError
-from typing import Dict, List, Optional
+from dataclasses import dataclass
+from typing import Any, Dict, List, Optional
 
 from app.domain.contacts import _to_str
 from app.radio.commands import (
@@ -22,8 +24,35 @@ from app.radio.commands import (
 )
 from app.radio.raw import wait_for_dispatcher
 from app.services.base import RadioService
+from app.services.sends import DatabaseSwapped, db_path, in_database, live_radio
 
 logger = logging.getLogger(__name__)
+
+
+MAX_STRAYS = 256
+
+
+class RetryAbandoned(Exception):
+    """The DM went out on another radio, or its row is in another file."""
+
+
+@dataclass(frozen=True, eq=False)
+class Home:
+    """Where a DM went out: its retries go there too, or nowhere. A reconnect
+    to the same radio is the same home; a radio whose key is not known is
+    told by its connection."""
+    mc: Any
+    radio: str
+    db_path: str
+
+    def same_file(self, db) -> bool:
+        return db_path(db) == self.db_path
+
+    def holds(self, manager, db) -> bool:
+        if not self.same_file(db):
+            return False
+        radio = live_radio(manager)
+        return radio == self.radio if radio or self.radio else manager.mc is self.mc
 
 
 class DirectMessagingService(RadioService):
@@ -42,20 +71,49 @@ class DirectMessagingService(RadioService):
         self._rotated = set()         # contact keys switched to a configured path
         self._cancel_requested = set()  # dm_ids whose retry the user cancelled
         self._delivered = set()       # dm_ids confirmed while their task still runs
+        self._homes = {}              # {dm_id: Home} of DMs with a retry
+        # ACKs stored as nobody's, newest last: {code: n-th}; the count so far
+        self._strays = OrderedDict()
+        self._stray_count = 0
+        # {db file: dm_ids} of retries given up after a radio swap: closed by
+        # the sweep when that file is opened again
+        self._abandoned = {}
 
     # -- persisted state (R11) -------------------------------------------------
 
     def _has_state(self) -> bool:
         return hasattr(self._database(), 'dm_retry_confirm')
 
-    async def _persist(self, method: str, *args, **kwargs):
+    def _home(self, mc, expect=None) -> Home:
+        if expect is not None:
+            return Home(mc, expect.radio, expect.db_path)
+        return Home(mc, live_radio(self._radio), db_path(self._database()))
+
+    def _require_home(self, home: Optional[Home]) -> None:
+        """Raise RetryAbandoned when the radio on the line is not the one the
+        DM went out on. On the loop: nothing can change before the caller's
+        next await."""
+        if home is not None and not home.holds(self._radio, self._database()):
+            raise RetryAbandoned('another radio was connected meanwhile')
+
+    async def _at_home(self, home: Optional[Home], fn, *args, **kwargs):
+        """One database job, in the file the DM is in or not at all."""
+        def job():
+            if home is not None and not home.same_file(self._database()):
+                raise RetryAbandoned('another database was opened meanwhile')
+            return fn(*args, **kwargs)
+        return await self._run_db(job)
+
+    async def _persist(self, method: str, *args, home: Optional[Home] = None, **kwargs):
         """Write retry state through the writer; best effort, never fails a send."""
         db = self._database()
         fn = getattr(db, method, None)
         if fn is None:
             return None
         try:
-            return await self._run_db(fn, *args, **kwargs)
+            return await self._at_home(home, fn, *args, **kwargs)
+        except RetryAbandoned:
+            raise
         except Exception as e:
             logger.warning(f"DM retry state not saved ({method}): {e}")
             return None
@@ -114,10 +172,13 @@ class DirectMessagingService(RadioService):
                 timestamp = int(time.time())
 
             mc = self.mc
+            db = self._database()
             if expect is not None:
-                refused = expect.refusal(self._radio, mc, self._database())
+                refused = expect.refusal(self._radio, mc, db)
                 if refused:
                     return refused
+            home = self._home(mc, expect)
+            strays = self._stray_count
             try:
                 event = self._radio.execute(
                     mc.commands.send_msg(contact, text, timestamp=timestamp, attempt=0))
@@ -157,15 +218,31 @@ class DirectMessagingService(RadioService):
                 expected_ack=ack or None,
                 pkt_payload=_to_str(event_data.get('pkt_payload')) or None,
             )
-            if self._has_state():
-                dm_id = self._database().insert_dm_with_retry(
-                    dm_row, dict(boot_id=self.boot_id, code=ack or None, now=timestamp))
-            else:
-                dm_id = self._database().insert_direct_message(**dm_row)
+            try:
+                if self._has_state():
+                    dm_id = in_database(
+                        db, home.db_path, db.insert_dm_with_retry,
+                        dm_row, dict(boot_id=self.boot_id, code=ack or None, now=timestamp))
+                else:
+                    dm_id = in_database(db, home.db_path, db.insert_direct_message, **dm_row)
+            except DatabaseSwapped as e:
+                # On air, but its database is not open any more
+                logger.error(f"DM to {recipient_pubkey[:12]} not stored: {e}")
+                return {'success': False, 'timed_out': True, 'error_kind': 'timeout',
+                        'error': 'The radio was swapped while it was sending; '
+                                 'the message may have gone out'}
+
+            # What an earlier DM with this id (in another file) left behind
+            self._delivered.discard(dm_id)
+            self._cancel_requested.discard(dm_id)
+            self._homes[dm_id] = home
 
             # Register ack → dm_id mapping for _on_ack handler
             if ack:
                 self._pending_acks[ack] = dm_id
+                if self._confirm_early_ack(home, dm_id, ack, strays, contact):
+                    return {'success': True, 'message': 'DM sent', 'id': dm_id,
+                            'expected_ack': ack}
 
             # Launch background retry task
             task = asyncio.run_coroutine_threadsafe(
@@ -176,6 +253,7 @@ class DirectMessagingService(RadioService):
                 self._radio._loop
             )
             self._retry_tasks[dm_id] = task
+            task.add_done_callback(lambda _: self._forget_home(dm_id, home))
 
             return {
                 'success': True,
@@ -188,32 +266,102 @@ class DirectMessagingService(RadioService):
             logger.error(f"Failed to send DM: {e}")
             return {'success': False, 'error_kind': 'exception', 'error': str(e)}
 
-    async def _change_path_async(self, contact, path_hex: str, hash_size: int = 1):
-        """Change contact path on device with proper hash_size encoding."""
+    def _forget_home(self, dm_id: int, home: Home) -> None:
+        if self._homes.get(dm_id) is home:
+            self._homes.pop(dm_id, None)
+
+    def _stray(self, code) -> None:
+        """On the writer thread: an ACK that is (so far) nobody's."""
+        self._stray_count += 1
+        self._strays[code] = self._stray_count
+        self._strays.move_to_end(code)
+        while len(self._strays) > MAX_STRAYS:
+            self._strays.popitem(last=False)
+
+    def _confirm_early_ack(self, home: Home, dm_id: int, code: str, after: int, contact) -> bool:
+        """An ACK that came before the code was registered was stored as
+        nobody's: give it to its DM. True when there was one: the DM is
+        delivered and needs no retries."""
+        db = self._database()
+        # The writer runs the ACK's job before the DM's insert (then it is a
+        # stray here by now) or after it (then it finds the code in the row)
+        if self._strays.get(code, 0) <= after:
+            return False
+        try:
+            early = in_database(db, home.db_path, db.claim_ack, dm_id, code)
+        except DatabaseSwapped:
+            return False
+        if early is None:
+            return False
+        hops = contact.get('out_path_len', -1)
+        mode = contact.get('out_path_hash_mode', 0)
+        self._retry_context[dm_id] = {
+            'attempt': 1, 'max_attempts': 1,
+            'path': self._extract_path_hex(contact.get('out_path', ''), hops, mode),
+            'hash_size': mode + 1 if hops > 0 and mode >= 0 else 1}
+        asyncio.run_coroutine_threadsafe(
+            self.confirm(code, early, source='ack', dm_id=dm_id, claimed=True), self._radio._loop)
+        return True
+
+    async def _change_path_async(self, contact, path_hex: str, hash_size: int = 1,
+                                 home: Optional[Home] = None):
+        """Change contact path on device with proper hash_size encoding.
+        Returns the radio's reply."""
         path_hash_mode = hash_size - 1  # 0=1B, 1=2B, 2=3B
-        await self.mc.commands.change_contact_path(contact, path_hex, path_hash_mode=path_hash_mode)
+        self._require_home(home)
+        event = await self.mc.commands.change_contact_path(contact, path_hex,
+                                                           path_hash_mode=path_hash_mode)
         # Invalidate contacts cache so UI gets fresh path data
         self._radio._publish('contacts.changed')
+        await self._path_changed(event, contact, path_hex, len(path_hex) // (2 * hash_size), home)
+        return event
 
-    async def _restore_primary_path(self, contact, contact_pubkey: str):
-        """Restore the primary configured path on the device after retry exhaustion."""
+    async def _reset_path(self, contact, home: Optional[Home]) -> None:
+        self._require_home(home)
         try:
-            primary = (await self._run_db(self._database().get_primary_contact_path, contact_pubkey))
+            event = await self.mc.commands.reset_path(contact)
+        except Exception:
+            return
+        await self._path_changed(event, contact, '', -1, home)
+
+    async def _path_changed(self, event, contact, path_hex: str, hops: int,
+                            home: Optional[Home]) -> None:
+        """The stored contact follows the device path (J5); best effort."""
+        key = contact.get('public_key') if isinstance(contact, dict) else None
+        if _event_failed(event) or not key:
+            return
+        try:
+            await self._at_home(home or self._home(self.mc), self._radio.paths.store_device_path,
+                                key, path_hex, hops)
+        except Exception as e:
+            logger.debug(f"Device path of {key[:12]} not stored: {e}")
+
+    async def _restore_primary_path(self, contact, contact_pubkey: str,
+                                    home: Optional[Home] = None):
+        """Restore the primary configured path on the device after retry exhaustion."""
+        self._require_home(home)
+        try:
+            primary = (await self._at_home(home, self._database().get_primary_contact_path,
+                                           contact_pubkey))
             if primary:
-                await self._change_path_async(contact, primary['path_hex'], primary['hash_size'])
+                await self._change_path_async(contact, primary['path_hex'], primary['hash_size'],
+                                              home)
                 logger.info(f"Restored primary path for {contact_pubkey[:12]}")
             else:
                 logger.debug(f"No primary path to restore for {contact_pubkey[:12]}")
             self._rotated.discard(contact_pubkey)
+        except RetryAbandoned:
+            raise
         except Exception as e:
             logger.warning(f"Failed to restore primary path for {contact_pubkey[:12]}: {e}")
 
     async def _dm_retry_send_and_wait(self, contact, text, timestamp, attempt,
-                                       dm_id, suggested_timeout, min_wait):
+                                       dm_id, suggested_timeout, min_wait, home=None):
         """Send a DM retry attempt and wait for ACK. Returns True if delivered."""
 
         logger.debug(f"DM retry attempt #{attempt}: sending dm_id={dm_id}")
 
+        self._require_home(home)
         try:
             result = await self.mc.commands.send_msg(
                 contact, text, timestamp=timestamp, attempt=attempt
@@ -228,10 +376,12 @@ class DirectMessagingService(RadioService):
 
         retry_ack = _to_str(result.payload.get('expected_ack'))
         if retry_ack:
+            self._require_home(home)
             self._pending_acks[retry_ack] = dm_id
             ctx = self._retry_context.get(dm_id) or {}
             await self._persist('dm_retry_add_code', dm_id, retry_ack, ctx.get('attempt', attempt + 1),
-                                ctx.get('path', ''), ctx.get('hash_size', 1), int(time.time()))
+                                ctx.get('path', ''), ctx.get('hash_size', 1), int(time.time()),
+                                home=home)
             new_timeout = result.payload.get('suggested_timeout', suggested_timeout)
             wait_s = max(new_timeout / 1000 * 1.2, min_wait)
 
@@ -309,8 +459,10 @@ class DirectMessagingService(RadioService):
 
     async def delayed_path_backfill(self, dm_id: int, pubkey: str, delay: float = 3.0):
         """After a FLOOD delivery with empty path, wait and read the contact's updated path."""
+        home = self._homes.get(dm_id) or self._home(self.mc)
         try:
             await asyncio.sleep(delay)
+            self._require_home(home)
             if not self.mc or not self.mc.contacts:
                 return
             contact = self.mc.contacts.get(pubkey)
@@ -325,10 +477,10 @@ class DirectMessagingService(RadioService):
                 logger.debug(f"Delayed path backfill: still no path for dm_id={dm_id}")
                 return
             # Check DB — only update if delivery_path is still empty
-            dm = (await self._run_db(self._database().get_dm_by_id, dm_id))
+            dm = (await self._at_home(home, self._database().get_dm_by_id, dm_id))
             if not dm or dm.get('delivery_path'):
                 return  # already has a path, skip
-            (await self._run_db(self._database().update_dm_delivery_info, 
+            (await self._at_home(home, self._database().update_dm_delivery_info,
                 dm_id,
                 dm.get('delivery_attempt') or 1,
                 dm.get('delivery_max_attempts') or 1,
@@ -368,7 +520,13 @@ class DirectMessagingService(RadioService):
         if not self._has_state():
             return 0
         db = self._database()
-        rows = await self._run_db(db.dm_retry_left_over, self.boot_id)
+        path = db_path(db)
+        given_up = self._abandoned.pop(path, set())
+        try:
+            rows = await self._run_db(db.dm_retry_left_over, self.boot_id, sorted(given_up))
+        except Exception:
+            self._abandoned.setdefault(path, set()).update(given_up)
+            raise
         if not rows:
             return 0
         now = int(time.time())
@@ -429,27 +587,81 @@ class DirectMessagingService(RadioService):
         gets its primary path back and the bookkeeping is released.
         """
         contact_pubkey = (contact.get('public_key') or '').lower()
+        home = self._homes.get(dm_id)
+        if home is None:
+            home = self._homes[dm_id] = self._home(self.mc)
         try:
-            await self._retry_body(dm_id, contact, text, timestamp, initial_ack,
-                                   suggested_timeout)
-        finally:
-            await self._retry_cleanup(dm_id, contact, contact_pubkey, initial_ack)
+            try:
+                await self._retry_body(dm_id, contact, text, timestamp, initial_ack,
+                                       suggested_timeout, home)
+            finally:
+                await self._retry_cleanup(dm_id, contact, contact_pubkey, initial_ack, home)
+        except RetryAbandoned as e:
+            logger.warning(f"DM retry given up: dm_id={dm_id}: {e}")
+            await self._close_abandoned(dm_id, contact_pubkey, initial_ack, home)
 
-    async def _retry_cleanup(self, dm_id, contact, contact_pubkey, initial_ack):
+    def drop_foreign(self) -> None:
+        """At connect, before anything is sent on it: give up the retries of
+        another radio or database (on the loop)."""
+        for dm_id, home in list(self._homes.items()):
+            if not home.holds(self._radio, self._database()):
+                task = self._retry_tasks.get(dm_id)
+                self._give_up(dm_id, home)
+                if task is not None and not task.done():
+                    task.cancel()
+
+    def _give_up(self, dm_id: int, home: Home) -> None:
+        """Forget a retry whose radio is gone: nothing of it may match a DM or
+        an ACK of the radio that is there now."""
+        self._abandoned.setdefault(home.db_path, set()).add(dm_id)
+        if self._homes.get(dm_id) is not home:
+            return                      # the id is another file's DM already
+        self._homes.pop(dm_id, None)
+        self._retry_tasks.pop(dm_id, None)
+        self._retry_context.pop(dm_id, None)
+        self._cancel_requested.discard(dm_id)
+        self._delivered.discard(dm_id)
+        for code in [k for k, v in self._pending_acks.items() if v == dm_id]:
+            self._pending_acks.pop(code, None)
+
+    async def _close_abandoned(self, dm_id: int, contact_pubkey: str, initial_ack: str,
+                               home: Home) -> None:
+        """Mark it failed if its file is still the open one, else the sweep
+        does when that file is opened again. A rotated path stays marked in
+        its row: the sweep restores it on the radio it is on."""
+        ctx = self._retry_context.get(dm_id) or {}
+        self._give_up(dm_id, home)
+        self._rotated.discard(contact_pubkey)
+        now = int(time.time())
+        try:
+            closed = await self._persist('dm_retry_finish', dm_id, 'interrupted', now,
+                                         accept_until=now + await self._grace_period(),
+                                         home=home)
+        except RetryAbandoned:
+            return
+        if closed:
+            self._emit_retry_failed(dm_id, initial_ack, ctx.get('attempt', 0),
+                                    ctx.get('max_attempts', 0))
+
+    async def _retry_cleanup(self, dm_id, contact, contact_pubkey, initial_ack, home):
+        self._require_home(home)
         if contact_pubkey in self._rotated and self._radio.is_connected:
             try:
-                await asyncio.wait_for(self._restore_primary_path(contact, contact_pubkey), 10)
+                await asyncio.wait_for(
+                    self._restore_primary_path(contact, contact_pubkey, home), 10)
+            except RetryAbandoned:
+                raise
             except Exception as e:
                 logger.warning(f"DM retry: primary path not restored for {contact_pubkey[:12]}: {e}")
         if dm_id in self._cancel_requested:
             self._cancel_requested.discard(dm_id)
             now = int(time.time())
             grace = 60
-            saved = await self._persist('get_setting_json', 'dm_retry_settings', {})
+            saved = await self._persist('get_setting_json', 'dm_retry_settings', {}, home=home)
             if isinstance(saved, dict) and saved.get('grace_period') is not None:
                 grace = int(saved['grace_period'])
             closed = await self._persist('dm_retry_finish', dm_id, 'cancelled', now,
-                                         accept_until=now + grace)
+                                         accept_until=now + grace, home=home)
             if closed:
                 logger.info(f"DM retry cancelled by the user: dm_id={dm_id}")
                 ctx = self._retry_context.get(dm_id) or {}
@@ -459,8 +671,10 @@ class DirectMessagingService(RadioService):
         if still_rotated:
             logger.warning(f"DM retry: {contact_pubkey[:12]} left on a rotated path "
                            "(radio gone); the next start restores it")
-        await self._persist('dm_retry_set_path_rotated', dm_id, still_rotated, int(time.time()))
+        await self._persist('dm_retry_set_path_rotated', dm_id, still_rotated, int(time.time()),
+                            home=home)
         self._rotated.discard(contact_pubkey)
+        self._forget_home(dm_id, home)
         self._retry_tasks.pop(dm_id, None)
         self._retry_context.pop(dm_id, None)
         self._delivered.discard(dm_id)
@@ -472,7 +686,7 @@ class DirectMessagingService(RadioService):
 
     async def _retry_body(self, dm_id: int, contact, text: str,
                           timestamp: int, initial_ack: str,
-                          suggested_timeout: int):
+                          suggested_timeout: int, home: Home):
         """Background retry with same timestamp for dedup on receiver.
 
         4-scenario matrix based on (has_path × has_configured_paths):
@@ -492,8 +706,14 @@ class DirectMessagingService(RadioService):
             'flood_max_retries': 3, 'direct_interval': 30,
             'flood_interval': 60, 'grace_period': 60,
         }
-        saved = (await self._run_db(self._database().get_setting_json, 'dm_retry_settings', {}))
+        self._require_home(home)
+        saved = (await self._at_home(home, self._database().get_setting_json, 'dm_retry_settings', {}))
         cfg = {**_defaults, **(saved or {})}
+        if self._has_state():
+            # An ACK may have confirmed it before this task was registered
+            row = await self._at_home(home, self._database().get_dm_retry, dm_id)
+            if row and row['state'] != 'active':
+                return
 
         contact_pubkey = contact.get('public_key', '').lower()
         has_path = contact.get('out_path_len', -1) > 0
@@ -504,8 +724,8 @@ class DirectMessagingService(RadioService):
         original_out_path_hash_mode = contact.get('out_path_hash_mode', 0)
 
         # Load user-configured paths and no_auto_flood flag
-        configured_paths = (await self._run_db(self._database().get_contact_paths, contact_pubkey)) if contact_pubkey else []
-        no_auto_flood = (await self._run_db(self._database().get_contact_no_auto_flood, contact_pubkey)) if contact_pubkey else False
+        configured_paths = (await self._at_home(home, self._database().get_contact_paths, contact_pubkey)) if contact_pubkey else []
+        no_auto_flood = (await self._at_home(home, self._database().get_contact_no_auto_flood, contact_pubkey)) if contact_pubkey else False
         has_configured_paths = bool(configured_paths)
 
         min_wait = float(cfg['direct_interval']) if has_path else float(cfg['flood_interval'])
@@ -575,6 +795,7 @@ class DirectMessagingService(RadioService):
         async def _retry(attempt_num, min_wait_s):
             if dm_id in self._delivered:
                 return True   # a handler confirmed it while the previous wait ended
+            self._require_home(home)
             display = attempt_num + 1  # attempt 0 = initial send = display 1
             self._retry_context[dm_id] = {
                 'attempt': display, 'max_attempts': max_attempts,
@@ -582,10 +803,10 @@ class DirectMessagingService(RadioService):
             }
             self._emit_retry_status(dm_id, initial_ack, display, max_attempts)
             await self._persist('dm_retry_set_attempt', dm_id, display, max_attempts,
-                                path_desc, path_hash_size, int(time.time()))
+                                path_desc, path_hash_size, int(time.time()), home=home)
             return await self._dm_retry_send_and_wait(
                 contact, text, timestamp, attempt_num, dm_id,
-                suggested_timeout, min_wait_s
+                suggested_timeout, min_wait_s, home
             )
 
         # ── Wait for initial ACK (attempt 1) ──
@@ -596,7 +817,7 @@ class DirectMessagingService(RadioService):
         }
         self._emit_retry_status(dm_id, initial_ack, 1, max_attempts)
         await self._persist('dm_retry_set_attempt', dm_id, 1, max_attempts,
-                            path_desc, path_hash_size, int(time.time()))
+                            path_desc, path_hash_size, int(time.time()), home=home)
         if initial_ack:
             logger.debug(f"DM retry: waiting {wait_s:.0f}s for initial ACK {initial_ack[:8]}...")
             ack_event = await wait_for_dispatcher(
@@ -632,11 +853,8 @@ class DirectMessagingService(RadioService):
 
             # Phase 2: Optional FLOOD fallback (controlled by no_auto_flood)
             if not no_auto_flood:
-                try:
-                    await self.mc.commands.reset_path(contact)
-                    logger.info("DM retry: direct exhausted, resetting to FLOOD")
-                except Exception:
-                    pass
+                logger.info("DM retry: direct exhausted, resetting to FLOOD")
+                await self._reset_path(contact, home)
                 path_desc = ''
                 path_hash_size = 1
                 for _ in range(cfg['direct_flood_retries']):
@@ -661,13 +879,17 @@ class DirectMessagingService(RadioService):
 
             for path_info in rotation_order:
                 try:
-                    await self._change_path_async(contact, path_info['path_hex'], path_info['hash_size'])
+                    await self._change_path_async(contact, path_info['path_hex'],
+                                                  path_info['hash_size'], home)
                     label = path_info.get('label', '')
                     path_desc = path_info['path_hex']
                     path_hash_size = path_info['hash_size']
                     logger.info(f"DM retry: switched to path '{label}' ({path_info['path_hex']})")
                     self._rotated.add(contact_pubkey)
-                    await self._persist('dm_retry_set_path_rotated', dm_id, True, int(time.time()))
+                    await self._persist('dm_retry_set_path_rotated', dm_id, True, int(time.time()),
+                                        home=home)
+                except RetryAbandoned:
+                    raise
                 except Exception as e:
                     logger.warning(f"DM retry: failed to switch path: {e}")
                     continue
@@ -675,11 +897,11 @@ class DirectMessagingService(RadioService):
                 for _ in range(retries_per_path):
                     attempt += 1
                     if await _retry(attempt, direct_interval):
-                        await self._restore_primary_path(contact, contact_pubkey)
+                        await self._restore_primary_path(contact, contact_pubkey, home)
                         return
 
             # Restore primary path regardless of outcome
-            await self._restore_primary_path(contact, contact_pubkey)
+            await self._restore_primary_path(contact, contact_pubkey, home)
 
         # ════════════════════════════════════════════════════════════
         # Scenario 4: Has path + has configured paths → DIRECT on current path, configured path rotation, optional FLOOD
@@ -704,13 +926,17 @@ class DirectMessagingService(RadioService):
                     continue
 
                 try:
-                    await self._change_path_async(contact, path_info['path_hex'], path_info['hash_size'])
+                    await self._change_path_async(contact, path_info['path_hex'],
+                                                  path_info['hash_size'], home)
                     label = path_info.get('label', '')
                     path_desc = path_info['path_hex']
                     path_hash_size = path_info['hash_size']
                     logger.info(f"DM retry: switched to path '{label}' ({path_info['path_hex']})")
                     self._rotated.add(contact_pubkey)
-                    await self._persist('dm_retry_set_path_rotated', dm_id, True, int(time.time()))
+                    await self._persist('dm_retry_set_path_rotated', dm_id, True, int(time.time()),
+                                        home=home)
+                except RetryAbandoned:
+                    raise
                 except Exception as e:
                     logger.warning(f"DM retry: failed to switch path: {e}")
                     continue
@@ -718,39 +944,36 @@ class DirectMessagingService(RadioService):
                 for _ in range(retries_per_path):
                     attempt += 1
                     if await _retry(attempt, direct_interval):
-                        await self._restore_primary_path(contact, contact_pubkey)
+                        await self._restore_primary_path(contact, contact_pubkey, home)
                         return
 
             # Phase 3: Optional FLOOD fallback (controlled by no_auto_flood)
             if not no_auto_flood:
-                try:
-                    await self.mc.commands.reset_path(contact)
-                    logger.info("DM retry: all paths exhausted, falling back to FLOOD")
-                except Exception:
-                    pass
+                logger.info("DM retry: all paths exhausted, falling back to FLOOD")
+                await self._reset_path(contact, home)
                 path_desc = ''
                 path_hash_size = 1
                 for _ in range(cfg['flood_max_retries']):
                     attempt += 1
                     if await _retry(attempt, float(cfg['flood_interval'])):
-                        await self._restore_primary_path(contact, contact_pubkey)
+                        await self._restore_primary_path(contact, contact_pubkey, home)
                         return
 
             # Restore primary path regardless of outcome
-            await self._restore_primary_path(contact, contact_pubkey)
+            await self._restore_primary_path(contact, contact_pubkey, home)
 
         # ── Common epilogue: mark failed, grace period for late ACKs ──
         now = int(time.time())
         closed = await self._persist('dm_retry_finish', dm_id, 'failed', now,
                                      accept_until=now + int(cfg['grace_period']),
-                                     attempt=attempt + 1, max_attempts=max_attempts)
+                                     attempt=attempt + 1, max_attempts=max_attempts, home=home)
         if closed is False or dm_id in self._delivered:
             # Confirmed while the last wait was ending (ACK handler or PATH):
             # the retry is delivered, not failed.
             logger.info(f"DM retry: dm_id={dm_id} was confirmed during the last wait")
             return
-        (await self._run_db(self._database().update_dm_delivery_info, dm_id, attempt + 1, max_attempts, ''))
-        (await self._run_db(self._database().update_dm_delivery_status, dm_id, 'failed'))
+        (await self._at_home(home, self._database().update_dm_delivery_info, dm_id, attempt + 1, max_attempts, ''))
+        (await self._at_home(home, self._database().update_dm_delivery_status, dm_id, 'failed'))
         self._emit_retry_failed(dm_id, initial_ack, attempt + 1, max_attempts)
         logger.warning(f"DM retry exhausted ({attempt + 1} total attempts, scenario={scenario}) "
                        f"for dm_id={dm_id}")
@@ -793,7 +1016,8 @@ class DirectMessagingService(RadioService):
                                    dm_id=row['dm_id'], contact_pubkey=pubkey)
 
     async def confirm(self, code: Optional[str], data: dict, *, source: str,
-                      dm_id: Optional[int] = None, contact_pubkey: Optional[str] = None):
+                      dm_id: Optional[int] = None, contact_pubkey: Optional[str] = None,
+                      claimed: bool = False):
         """The one way a DM becomes delivered (audit section 2, R11).
 
         ``source``: 'ack' (the ACK handler), 'wait' (the retry task saw its
@@ -801,6 +1025,7 @@ class DirectMessagingService(RadioService):
         the acks row, the retry transition and the DM row's delivery fields,
         so whichever path comes first wins and the others change nothing.
         A late ACK after 'failed' still confirms inside the accept window.
+        ``claimed``: the acks row is there already and was given to this DM.
         Returns 'confirmed', 'already', 'stored' (an ACK of no DM), or
         'other' (PATH: this DM is not to that contact).
         """
@@ -821,17 +1046,23 @@ class DirectMessagingService(RadioService):
         # Known to this process: the code is still registered (live retry, or
         # its grace period); the database window is for codes from a restart.
         in_memory = dm_id is not None
+        home = self._homes.get(dm_id) if in_memory else None
 
         def job():
-            nonlocal dm_id
+            nonlocal dm_id, in_memory
             db = self._database()
             state = self._has_state()
+            if home is not None and not home.same_file(db):
+                # dm_id is of another radio's file, not of this one
+                if source != 'ack' or claimed:
+                    return 'other', None, None
+                dm_id, in_memory = None, False
             if source == 'path':
                 dm = db.get_dm_by_id(dm_id)
                 if not (dm and dm.get('contact_pubkey') == contact_pubkey
                         and dm.get('direction') == 'out'):
                     return 'other', None, None
-            if source in ('ack', 'path') and code and db.get_ack_for_dm(code):
+            if source in ('ack', 'path') and code and not claimed and db.get_ack_for_dm(code):
                 return 'already', None, None
             if dm_id is None and code and state:
                 row = db.dm_retry_lookup_code(code, now)
@@ -839,6 +1070,7 @@ class DirectMessagingService(RadioService):
                     dm_id = row['dm_id']
             if dm_id is None:
                 db.insert_ack(expected_ack=code, dm_id=None, **ack)
+                self._stray(code)
                 return 'stored', None, None
 
             ctx = self._retry_context.pop(dm_id, None)
@@ -902,7 +1134,7 @@ class DirectMessagingService(RadioService):
                 })
         if outcome == 'stored':
             return outcome
-        if dm_id in self._retry_tasks:
+        if dm_id in self._retry_tasks or (dm_id in self._homes and not claimed):
             self._delivered.add(dm_id)
 
         # A FLOOD delivery has no path yet: read it from the device shortly
@@ -920,4 +1152,6 @@ class DirectMessagingService(RadioService):
         for k in [k for k, v in self._pending_acks.items() if v == dm_id]:
             self._pending_acks.pop(k, None)
         self._retry_tasks.pop(dm_id, None)
+        if claimed and home is not None:
+            self._forget_home(dm_id, home)      # there is no task that would
         return outcome

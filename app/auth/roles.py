@@ -112,6 +112,10 @@ VIEWER_READ = frozenset({
     'GET /api/v1/analyzers',
     'GET /api/v1/contacts',
     'GET /api/v1/contacts/<public_key>',
+    'GET /api/v1/contacts/<public_key>/uri',       # key, type and name, as above
+    'GET /api/v1/contacts/<public_key>/paths',     # as 2.x
+    'GET /api/v1/contacts/pending',                # as 2.x
+    'GET /api/v1/blocklist',                       # as 2.x
     'GET /api/v1/channels',
     'GET /api/v1/channels/<channel_id>',
     'GET /api/v1/regions',             # names only, never the scope keys

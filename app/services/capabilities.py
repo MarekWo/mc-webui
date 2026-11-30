@@ -125,6 +125,16 @@ def _dm_cancel(dm, p, op):
     return {'dm_id': p['dm_id'], 'cancelled': True}
 
 
+def _approve_params(p):
+    from app.services.contact_admin import check_keys
+    return {'public_keys': check_keys(p.get('public_keys'))}
+
+
+def _approve(dm, p, op):
+    return dm.contact_admin.approve(
+        p['public_keys'], op, progress=lambda **info: dm.operations.progress(op, **info))
+
+
 def _no_params(p):
     return {}
 
@@ -169,6 +179,7 @@ CAPABILITIES: Dict[str, Capability] = {c.kind: c for c in (
                lambda p: None, quick=True),
     Capability('contact.flags', lambda dm, p, op: dm.paths.set_flags(p['contact'], **p['fields']),
                _flags_params, lambda p: p['contact'], quick=True),
+    Capability('contacts.approve', _approve, _approve_params, lambda p: None, cancellable=True),
     Capability('device.autoadd', lambda dm, p, op: dm.contacts.auto_add_policy(), _no_params,
                lambda p: None, quick=True),
     Capability('device.autoadd.set', lambda dm, p, op: dm.contacts.set_auto_add_policy(**p),

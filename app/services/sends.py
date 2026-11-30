@@ -66,6 +66,15 @@ class RadioChanged(Exception):
     """The radio, its database or the channel is not the one the request saw."""
 
 
+class DatabaseSwapped(Exception):
+    """The database behind the facade is another radio's file meanwhile."""
+
+
+class ScopeTimeout(RadioTimeout):
+    """The radio did not answer the region command that comes before a channel
+    message: nothing was sent."""
+
+
 class NotSent(Exception):
     """Wraps a failure after which nothing can be on air; ``cause`` is raised."""
 
@@ -84,6 +93,18 @@ def live_radio(manager) -> str:
 
 def db_path(db) -> str:
     return str(getattr(db, 'db_path', ''))
+
+
+def in_database(db, path: str, fn, *args, **kwargs):
+    """Run a write as one writer job, if ``db`` is still the file ``path``
+    (the file is switched on the writer thread, so it cannot change meanwhile);
+    else DatabaseSwapped. For request threads."""
+    def job():
+        if db_path(db) != path:
+            raise DatabaseSwapped('another radio was connected meanwhile')
+        return fn(*args, **kwargs)
+    submit = getattr(db, 'submit', None)
+    return job() if submit is None else submit(job).result()
 
 
 @dataclass(frozen=True)

@@ -12,6 +12,7 @@ import math
 import time
 from typing import Dict, Optional
 
+from app.domain.contacts import device_path
 from app.domain.ids import conversation_for_channel, conversation_for_dm
 from app.geo import sanitize_latlon
 from app.services.message_meta import path_shape
@@ -229,10 +230,13 @@ def region(row: Dict) -> Dict:
     return {'id': int(row['id']), 'name': row['name'], 'is_default': bool(row['is_default'])}
 
 
-def contact(row: Dict, *, ignored: bool = False, blocked: bool = False) -> Dict:
+def contact(row: Dict, *, ignored: bool = False, blocked: bool = False,
+            on_device: bool = False, pending: bool = False) -> Dict:
     pk = (row.get('public_key') or '').lower()
     lat, lon = sanitize_latlon(row.get('adv_lat'), row.get('adv_lon'))
     out_len = _int(row.get('out_path_len'))
+    # A path is the radio's: what is left in the row of a cached contact is none
+    path, hash_size = device_path(row.get('out_path'), out_len) if on_device else (None, None)
     return {
         'public_key': pk,
         'name': row.get('name') or '',
@@ -250,7 +254,25 @@ def contact(row: Dict, *, ignored: bool = False, blocked: bool = False) -> Dict:
         'ignored': bool(ignored),
         'blocked': bool(blocked),
         'conversation': conversation_for_dm(pk),
+        'path': path,
+        'hash_size': hash_size,
+        'on_device': bool(on_device),
+        'pending': bool(pending),
     }
+
+
+def pending_contact(c: Dict) -> Dict:
+    """An entry of the radio library's pending list."""
+    lat, lon = sanitize_latlon(c.get('adv_lat'), c.get('adv_lon'))
+    return {'public_key': c['public_key'], 'name': c.get('name') or '',
+            'type': _int(c.get('type')) or 0, 'lat': lat, 'lon': lon,
+            'last_advert': _int(c.get('last_advert'))}
+
+
+def saved_path(row: Dict) -> Dict:
+    return {'id': row['id'], 'path': row.get('path_hex') or '',
+            'hash_size': _int(row.get('hash_size')) or 1, 'label': row.get('label') or '',
+            'primary': bool(row.get('is_primary')), 'order': _int(row.get('sort_order')) or 0}
 
 
 DEVICE_RADIO = ('tx_power', 'max_tx_power', 'radio_freq', 'radio_bw', 'radio_sf', 'radio_cr')

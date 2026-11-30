@@ -57,8 +57,9 @@ class ContactRepository:
             'name': name,
             'type': contact_type,
             'flags': flags,
-            'out_path': kwargs.get('out_path', ''),
-            'out_path_len': kwargs.get('out_path_len', 0),
+            # The device path: out_path_len None (not known) keeps the stored one
+            'out_path': kwargs.get('out_path') or '',
+            'out_path_len': kwargs.get('out_path_len'),
             'last_advert': kwargs.get('last_advert'),
             'adv_lat': adv_lat,
             'adv_lon': adv_lon,
@@ -71,14 +72,14 @@ class ContactRepository:
                 """INSERT INTO contacts (public_key, name, type, flags, out_path, out_path_len,
                        last_advert, adv_lat, adv_lon, source, is_protected)
                    VALUES (:public_key, :name, COALESCE(:type, 0), COALESCE(:flags, 0),
-                       :out_path, :out_path_len,
+                       :out_path, COALESCE(:out_path_len, 0),
                        :last_advert, :adv_lat, :adv_lon, :source, :is_protected)
                    ON CONFLICT(public_key) DO UPDATE SET
                        name = CASE WHEN excluded.name != '' THEN excluded.name ELSE contacts.name END,
                        type = CASE WHEN :type IS NULL THEN contacts.type ELSE excluded.type END,
                        flags = CASE WHEN :flags IS NULL THEN contacts.flags ELSE excluded.flags END,
-                       out_path = CASE WHEN excluded.out_path != '' THEN excluded.out_path ELSE contacts.out_path END,
-                       out_path_len = CASE WHEN excluded.out_path_len > 0 THEN excluded.out_path_len ELSE contacts.out_path_len END,
+                       out_path = CASE WHEN :out_path_len IS NOT NULL OR excluded.out_path != '' THEN excluded.out_path ELSE contacts.out_path END,
+                       out_path_len = COALESCE(:out_path_len, contacts.out_path_len),
                        last_advert = COALESCE(excluded.last_advert, contacts.last_advert),
                        adv_lat = COALESCE(excluded.adv_lat, contacts.adv_lat),
                        adv_lon = COALESCE(excluded.adv_lon, contacts.adv_lon),
@@ -183,6 +184,51 @@ class ContactRepository:
                 "UPDATE contacts SET flags = ?, lastmod = datetime('now') WHERE public_key = ?",
                 (int(flags) & 0xFF, public_key.lower()))
             return cursor.rowcount > 0
+
+    def set_contact_out_path(self, public_key: str, out_path: str, out_path_len: int) -> bool:
+        """Store the device path (J5): hops -1 = flood, 0 = direct."""
+        with self._connect() as conn:
+            cursor = conn.execute(
+                """UPDATE contacts SET out_path = ?, out_path_len = ?, lastmod = datetime('now')
+                   WHERE public_key = ?""", (out_path, int(out_path_len), public_key.lower()))
+            return cursor.rowcount > 0
+
+    def set_contact_state(self, public_key: str, protected: Optional[bool] = None,
+                          ignored: Optional[bool] = None, blocked: Optional[bool] = None,
+                          no_auto_flood: Optional[bool] = None) -> bool:
+        """Set any of a contact's switches (None = unchanged) in one transaction;
+        setting ignored clears blocked and the other way round. True when
+        something changed."""
+        pk = public_key.lower()
+        with self._connect() as conn:
+            if conn.execute("SELECT 1 FROM contacts WHERE public_key = ?", (pk,)).fetchone() is None:
+                return False
+            changed = 0
+            for column, value in (('is_protected', protected), ('no_auto_flood', no_auto_flood)):
+                if value is not None:
+                    changed += conn.execute(
+                        f"""UPDATE contacts SET {column} = ?, lastmod = datetime('now')
+                            WHERE public_key = ? AND COALESCE({column}, 0) != ?""",
+                        (int(value), pk, int(value))).rowcount
+            for table, other, value in (('ignored_contacts', 'blocked_contacts', ignored),
+                                        ('blocked_contacts', 'ignored_contacts', blocked)):
+                if value is None:
+                    continue
+                gone = other if value else table
+                changed += conn.execute(f"DELETE FROM {gone} WHERE public_key = ?", (pk,)).rowcount
+                if value:
+                    changed += conn.execute(
+                        f"INSERT OR IGNORE INTO {table} (public_key) VALUES (?)", (pk,)).rowcount
+            return changed > 0
+
+    def get_blocked_contacts(self) -> List[Dict]:
+        """{public_key, name} of the blocked contacts."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                """SELECT b.public_key, c.name FROM blocked_contacts b
+                   LEFT JOIN contacts c ON c.public_key = b.public_key
+                   ORDER BY b.public_key""").fetchall()
+            return [dict(r) for r in rows]
 
     def set_contact_protected(self, public_key: str, protected: bool) -> bool:
         with self._connect() as conn:

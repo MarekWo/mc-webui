@@ -91,6 +91,8 @@ SCHEMAS = {
                           'description': 'On a 403 from the role check'},
         'channel': {'type': 'string', 'description': 'On a 409 channel_exists: the id of the '
                     'channel that is there'},
+        'stored': {'type': 'boolean', 'description': 'On an error of PATCH /contacts/{public_key}: '
+                   'true when the switches are stored and only the radio failed'},
     }, required=['code', 'message'])}),
     'ServerInfo': obj({
         'name': S,
@@ -320,6 +322,11 @@ SCHEMAS = {
         'source': NS, 'out_path_len': NI,
         'protected': B, 'no_auto_flood': B, 'ignored': B, 'blocked': B,
         'conversation': S,
+        'path': {**NS, 'description': 'Its path on the radio (hex); empty: direct; null: flood, '
+                 'unknown or not on the radio'},
+        'hash_size': {**NI, 'description': 'Bytes per hop of path, 1 to 3'},
+        'on_device': {**B, 'description': 'On the radio (source is how it became known)'},
+        'pending': {**B, 'description': 'Waiting for approval (GET /contacts/pending)'},
     }),
     'ContactEnvelope': obj({'contact': ref('Contact')}),
     'ContactList': obj({'contacts': array(ref('Contact')), 'has_more': {
@@ -348,8 +355,8 @@ SCHEMAS = {
                                       'send_in_progress; 409 client_id_reused for another '
                                       'text. After an error before the radio was given the '
                                       'packet (400, 403, 404, 503, 409 radio_changed, '
-                                      'login_required or read_only, and 502 or 504 when '
-                                      'the region could not be set) the id is free. Kept '
+                                      'login_required or read_only, 504 scope_timeout, '
+                                      'and 502 when the region was refused) the id is free. Kept '
                                       'for a week or longer'}}, required=['text']),
     'ReadRequest': obj({
         'ts': {'type': 'integer', 'minimum': 0, 'description': 'Read up to (unix seconds); '
@@ -606,9 +613,11 @@ op('POST', f'{V1}/conversations/{{conversation_id}}/messages', 'sendMessage',
    ok=[(200, 'MessageEnvelope'), (201, 'MessageEnvelope')],
    errors=(400, 404, 409, 410, 502, 503, 504), params=CONV_ID, body='SendRequest',
    description='201 once the radio took it, 200 for a repeat of a client_id that was sent, '
-               '410 message_deleted when that message is gone. 504: no answer from the radio, '
-               '502: a refusal; the message may still have gone out (replies of the radio '
-               'name no command). 409 radio_changed, also without the header: the radio or '
+               '410 message_deleted when that message is gone. 504 radio_timeout: no answer '
+               'from the radio, or it was swapped right after; 502: a refusal; the message '
+               'may still have gone out (replies of the radio name no command). 504 '
+               'scope_timeout: no answer to the region command that comes first, nothing was '
+               'sent. 409 radio_changed, also without the header: the radio or '
                'the channel changed while the send waited, nothing was sent. A DM is then retried in the background; follow '
                'message.updated events and delivery. Viewers only with viewer_can_send, '
                'and only to chat contacts and to rooms shared with viewers post (403 for '
@@ -725,6 +734,7 @@ PATHS[f'{V1}/ws'] = {'get': {
 
 from app.api.v1 import openapi_messages  # noqa: E402,F401  (adds its schemas and operations)
 from app.api.v1 import openapi_channels  # noqa: E402,F401
+from app.api.v1 import openapi_contacts  # noqa: E402,F401
 
 
 def build() -> dict:

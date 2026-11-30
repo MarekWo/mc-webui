@@ -79,6 +79,61 @@
         },
         "type": "object"
       },
+      "BlockedContact": {
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "public_key": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "public_key"
+        ],
+        "type": "object"
+      },
+      "BlockedName": {
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "since": {
+            "description": "Unix seconds",
+            "nullable": true,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "since"
+        ],
+        "type": "object"
+      },
+      "Blocklist": {
+        "properties": {
+          "contacts": {
+            "description": "Blocked contacts (PATCH /contacts/{public_key}); channel messages under their names are hidden too",
+            "items": {
+              "$ref": "#/components/schemas/BlockedContact"
+            },
+            "type": "array"
+          },
+          "names": {
+            "description": "Sender names, blocked as such",
+            "items": {
+              "$ref": "#/components/schemas/BlockedName"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "contacts",
+          "names"
+        ],
+        "type": "object"
+      },
       "Cancelled": {
         "properties": {
           "cancelled": {
@@ -293,6 +348,11 @@
           "flags": {
             "type": "integer"
           },
+          "hash_size": {
+            "description": "Bytes per hop of path, 1 to 3",
+            "nullable": true,
+            "type": "integer"
+          },
           "ignored": {
             "type": "boolean"
           },
@@ -319,9 +379,22 @@
           "no_auto_flood": {
             "type": "boolean"
           },
+          "on_device": {
+            "description": "On the radio (source is how it became known)",
+            "type": "boolean"
+          },
           "out_path_len": {
             "nullable": true,
             "type": "integer"
+          },
+          "path": {
+            "description": "Its path on the radio (hex); empty: direct; null: flood, unknown or not on the radio",
+            "nullable": true,
+            "type": "string"
+          },
+          "pending": {
+            "description": "Waiting for approval (GET /contacts/pending)",
+            "type": "boolean"
           },
           "protected": {
             "type": "boolean"
@@ -343,6 +416,7 @@
           "conversation",
           "first_seen",
           "flags",
+          "hash_size",
           "ignored",
           "last_advert",
           "last_seen",
@@ -350,11 +424,103 @@
           "lon",
           "name",
           "no_auto_flood",
+          "on_device",
           "out_path_len",
+          "path",
+          "pending",
           "protected",
           "public_key",
           "source",
           "type"
+        ],
+        "type": "object"
+      },
+      "ContactCreate": {
+        "description": "uri, or public_key and name",
+        "properties": {
+          "flags": {
+            "description": "0 to 255, target device only. Bits: the operation contact.flags",
+            "nullable": true,
+            "type": "integer"
+          },
+          "hash_size": {
+            "description": "Bytes per hop; null: 1",
+            "enum": [
+              1,
+              2,
+              3,
+              null
+            ],
+            "nullable": true,
+            "type": "integer"
+          },
+          "name": {
+            "description": "At most 31 bytes of UTF-8",
+            "maxLength": 31,
+            "nullable": true,
+            "type": "string"
+          },
+          "path": {
+            "description": "Target device only. Hex, a multiple of hash_size bytes; at most 63, 32 or 21 hops of 1, 2 or 3 bytes; empty: direct; absent or null: flood",
+            "nullable": true,
+            "type": "string"
+          },
+          "public_key": {
+            "description": "64 hex",
+            "nullable": true,
+            "type": "string"
+          },
+          "target": {
+            "description": "Default device: the radio. cache: known to this server only, no radio needed",
+            "enum": [
+              "device",
+              "cache"
+            ],
+            "type": "string"
+          },
+          "type": {
+            "description": "1 chat (default), 2 repeater, 3 room, 4 sensor",
+            "enum": [
+              1,
+              2,
+              3,
+              4
+            ],
+            "type": "integer"
+          },
+          "uri": {
+            "description": "meshcore://contact/add?... or a signed advert as meshcore://<hex> (its signature is checked). Instead of the fields",
+            "maxLength": 1000,
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "ContactDeleted": {
+        "properties": {
+          "contact": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Contact"
+              }
+            ],
+            "description": "What is left of it here",
+            "nullable": true,
+            "type": "object"
+          },
+          "deleted": {
+            "description": "The public key",
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "contact",
+          "deleted",
+          "scope"
         ],
         "type": "object"
       },
@@ -366,6 +532,22 @@
         },
         "required": [
           "contact"
+        ],
+        "type": "object"
+      },
+      "ContactKeys": {
+        "properties": {
+          "public_keys": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "public_keys"
         ],
         "type": "object"
       },
@@ -385,6 +567,75 @@
         "required": [
           "contacts",
           "has_more"
+        ],
+        "type": "object"
+      },
+      "ContactOutcome": {
+        "properties": {
+          "outcome": {
+            "description": "rejected or not_pending",
+            "type": "string"
+          },
+          "public_key": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "outcome",
+          "public_key"
+        ],
+        "type": "object"
+      },
+      "ContactOutcomes": {
+        "properties": {
+          "outcomes": {
+            "items": {
+              "$ref": "#/components/schemas/ContactOutcome"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "outcomes"
+        ],
+        "type": "object"
+      },
+      "ContactUpdate": {
+        "properties": {
+          "blocked": {
+            "description": "Its messages are hidden; clears ignored",
+            "type": "boolean"
+          },
+          "ignored": {
+            "description": "Never pending; clears blocked",
+            "type": "boolean"
+          },
+          "no_auto_flood": {
+            "description": "DM retries keep the path",
+            "type": "boolean"
+          },
+          "protected": {
+            "description": "Not removed, ignored or blocked",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "ContactUri": {
+        "properties": {
+          "card": {
+            "description": "<public key:type:name>, the share card in the text of a message; null for a contact without a name",
+            "nullable": true,
+            "type": "string"
+          },
+          "uri": {
+            "description": "meshcore://contact/add?name=...&public_key=...&type=..., for a QR code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "card",
+          "uri"
         ],
         "type": "object"
       },
@@ -549,6 +800,18 @@
         ],
         "type": "object"
       },
+      "DeletedCount": {
+        "properties": {
+          "deleted": {
+            "description": "How many",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "deleted"
+        ],
+        "type": "object"
+      },
       "Delivery": {
         "description": "Delivery of an own direct message",
         "properties": {
@@ -681,6 +944,29 @@
         ],
         "type": "object"
       },
+      "DevicePath": {
+        "properties": {
+          "hash_size": {
+            "description": "Bytes per hop; null: 1",
+            "enum": [
+              1,
+              2,
+              3,
+              null
+            ],
+            "nullable": true,
+            "type": "integer"
+          },
+          "path": {
+            "description": "Hex, a multiple of hash_size bytes; at most 63, 32 or 21 hops of 1, 2 or 3 bytes; empty: direct, no repeater in between",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      },
       "DeviceUpdate": {
         "properties": {
           "name": {
@@ -799,6 +1085,10 @@
                   "owner"
                 ],
                 "type": "string"
+              },
+              "stored": {
+                "description": "On an error of PATCH /contacts/{public_key}: true when the switches are stored and only the radio failed",
+                "type": "boolean"
               }
             },
             "required": [
@@ -1603,6 +1893,56 @@
         ],
         "type": "object"
       },
+      "PendingContact": {
+        "properties": {
+          "last_advert": {
+            "description": "Unix seconds",
+            "nullable": true,
+            "type": "integer"
+          },
+          "lat": {
+            "nullable": true,
+            "type": "number"
+          },
+          "lon": {
+            "nullable": true,
+            "type": "number"
+          },
+          "name": {
+            "type": "string"
+          },
+          "public_key": {
+            "type": "string"
+          },
+          "type": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "last_advert",
+          "lat",
+          "lon",
+          "name",
+          "public_key",
+          "type"
+        ],
+        "type": "object"
+      },
+      "PendingList": {
+        "properties": {
+          "contacts": {
+            "description": "At most 500, the newest adverts first",
+            "items": {
+              "$ref": "#/components/schemas/PendingContact"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "contacts"
+        ],
+        "type": "object"
+      },
       "Radio": {
         "description": "The radio this server drives",
         "properties": {
@@ -1972,10 +2312,148 @@
         },
         "type": "object"
       },
+      "SavedPath": {
+        "description": "A path DM retries may use",
+        "properties": {
+          "hash_size": {
+            "type": "integer"
+          },
+          "id": {
+            "type": "integer"
+          },
+          "label": {
+            "type": "string"
+          },
+          "order": {
+            "description": "The order DM retries try them in",
+            "type": "integer"
+          },
+          "path": {
+            "description": "Hex",
+            "type": "string"
+          },
+          "primary": {
+            "description": "The path the contact goes back to after retries",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "hash_size",
+          "id",
+          "label",
+          "order",
+          "path",
+          "primary"
+        ],
+        "type": "object"
+      },
+      "SavedPathCreate": {
+        "properties": {
+          "hash_size": {
+            "description": "Bytes per hop; null: 1",
+            "enum": [
+              1,
+              2,
+              3,
+              null
+            ],
+            "nullable": true,
+            "type": "integer"
+          },
+          "label": {
+            "maxLength": 50,
+            "nullable": true,
+            "type": "string"
+          },
+          "path": {
+            "description": "Hex, a multiple of hash_size bytes; at most 63, 32 or 21 hops of 1, 2 or 3 bytes",
+            "type": "string"
+          },
+          "primary": {
+            "description": "Takes it from the path that has it",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      },
+      "SavedPathEnvelope": {
+        "properties": {
+          "path": {
+            "$ref": "#/components/schemas/SavedPath"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      },
+      "SavedPathList": {
+        "properties": {
+          "paths": {
+            "description": "In order, at most 50 added here",
+            "items": {
+              "$ref": "#/components/schemas/SavedPath"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "paths"
+        ],
+        "type": "object"
+      },
+      "SavedPathOrder": {
+        "properties": {
+          "ids": {
+            "description": "Every saved path of the contact, once",
+            "items": {
+              "type": "integer"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "ids"
+        ],
+        "type": "object"
+      },
+      "SavedPathUpdate": {
+        "properties": {
+          "hash_size": {
+            "description": "Null: unchanged",
+            "enum": [
+              1,
+              2,
+              3,
+              null
+            ],
+            "nullable": true,
+            "type": "integer"
+          },
+          "label": {
+            "description": "Null or empty: none",
+            "maxLength": 50,
+            "nullable": true,
+            "type": "string"
+          },
+          "path": {
+            "description": "Null: unchanged",
+            "nullable": true,
+            "type": "string"
+          },
+          "primary": {
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
       "SendRequest": {
         "properties": {
           "client_id": {
-            "description": "Your own id of this send: use a random UUID. Ids are per radio and per paired device, browser session or, without a login, client address. Repeating a send with the same id and text never transmits twice, and is answered even when the conversation is gone: 200 with the first message; 410 message_deleted when that is gone; 504 again when the radio never answered and 502 again when it refused (either way it may be on air: a new id only when the user says so); 409 send_in_progress; 409 client_id_reused for another text. After an error before the radio was given the packet (400, 403, 404, 503, 409 radio_changed, login_required or read_only, and 502 or 504 when the region could not be set) the id is free. Kept for a week or longer",
+            "description": "Your own id of this send: use a random UUID. Ids are per radio and per paired device, browser session or, without a login, client address. Repeating a send with the same id and text never transmits twice, and is answered even when the conversation is gone: 200 with the first message; 410 message_deleted when that is gone; 504 again when the radio never answered and 502 again when it refused (either way it may be on air: a new id only when the user says so); 409 send_in_progress; 409 client_id_reused for another text. After an error before the radio was given the packet (400, 403, 404, 503, 409 radio_changed, login_required or read_only, 504 scope_timeout, and 502 when the region was refused) the id is free. Kept for a week or longer",
             "maxLength": 64,
             "nullable": true,
             "pattern": "^[A-Za-z0-9._:-]{1,64}$",
@@ -2838,6 +3316,151 @@
         "x-mc-role": "public"
       }
     },
+    "/api/v1/blocklist": {
+      "get": {
+        "description": "Messages of blocked senders are in no list: after blocklist.changed, and after contact.changed of a contact whose blocked changed, read the conversations again.",
+        "operationId": "getBlocklist",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Blocklist"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Blocked sender names and contacts",
+        "tags": [
+          "contacts"
+        ],
+        "x-mc-role": "viewer"
+      }
+    },
+    "/api/v1/blocklist/names/{name}": {
+      "delete": {
+        "description": "A name that is not blocked is no error. Messages of blocked senders are in no list: after blocklist.changed, and after contact.changed of a contact whose blocked changed, read the conversations again.",
+        "operationId": "unblockName",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "description": "URL-encoded; surrounding blanks do not count",
+              "maxLength": 64,
+              "type": "string"
+            }
+          },
+          {
+            "description": "Public key of the radio this write is meant for; another radio: 409 radio_changed, nothing is done",
+            "in": "header",
+            "name": "X-MC-Radio",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Blocklist"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Unblock a sender name",
+        "tags": [
+          "contacts"
+        ],
+        "x-mc-role": "owner"
+      },
+      "put": {
+        "description": "For senders whose key is not known; the name must match exactly. Messages of blocked senders are in no list: after blocklist.changed, and after contact.changed of a contact whose blocked changed, read the conversations again.",
+        "operationId": "blockName",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "description": "URL-encoded; surrounding blanks do not count",
+              "maxLength": 64,
+              "type": "string"
+            }
+          },
+          {
+            "description": "Public key of the radio this write is meant for; another radio: 409 radio_changed, nothing is done",
+            "in": "header",
+            "name": "X-MC-Radio",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Blocklist"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Block a sender name",
+        "tags": [
+          "contacts"
+        ],
+        "x-mc-role": "owner"
+      }
+    },
     "/api/v1/capabilities": {
       "get": {
         "operationId": "listCapabilities",
@@ -3253,9 +3876,313 @@
           "contacts"
         ],
         "x-mc-role": "viewer"
+      },
+      "post": {
+        "description": "The reply of the radio is checked against the contact read back from it. 409 radio_changed, also without the header: the radio changed meanwhile. 409 contact_exists: it is on the radio (or, for the cache, known) already; 409 contacts_full: the radio has no room. A contact that is ignored or blocked stays so. After an error nothing is stored; after a 504 it may be on the radio: repeating the request adds no second one.",
+        "operationId": "addContact",
+        "parameters": [
+          {
+            "description": "Public key of the radio this write is meant for; another radio: 409 radio_changed, nothing is done",
+            "in": "header",
+            "name": "X-MC-Radio",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ContactCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContactEnvelope"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          },
+          "504": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Add a contact to the radio or to the cache",
+        "tags": [
+          "contacts"
+        ],
+        "x-mc-role": "owner"
+      }
+    },
+    "/api/v1/contacts/pending": {
+      "get": {
+        "description": "Heard while the radio does not add contacts by itself; without the ignored and blocked ones. The list lives in memory: a reconnect empties it. Read it again after contact.pending_changed (its id is the contact, or \"*\" for many: read the contact or the contacts again too) and after contact.changed.",
+        "operationId": "listPendingContacts",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PendingList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Contacts waiting for approval",
+        "tags": [
+          "contacts"
+        ],
+        "x-mc-role": "viewer"
+      }
+    },
+    "/api/v1/contacts/pending/approve": {
+      "post": {
+        "description": "Starts the operation contacts.approve (cancellable between contacts; progress per contact). Its result: {\"outcomes\": [{\"public_key\", \"outcome\"}]}, outcome approved, on_device, not_pending, contacts_full, radio_rejected, radio_timeout, not_connected, radio_changed or failed. Once the radio is full, gone or another one, the rest gets that outcome untried.",
+        "operationId": "approvePendingContacts",
+        "parameters": [
+          {
+            "description": "Public key of the radio this write is meant for; another radio: 409 radio_changed, nothing is done",
+            "in": "header",
+            "name": "X-MC-Radio",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ContactKeys"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OperationEnvelope"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Add pending contacts to the radio",
+        "tags": [
+          "contacts"
+        ],
+        "x-mc-role": "owner"
+      }
+    },
+    "/api/v1/contacts/pending/reject": {
+      "post": {
+        "description": "Nothing is sent. The next advert of a contact brings it back: ignore it to keep it out.",
+        "operationId": "rejectPendingContacts",
+        "parameters": [
+          {
+            "description": "Public key of the radio this write is meant for; another radio: 409 radio_changed, nothing is done",
+            "in": "header",
+            "name": "X-MC-Radio",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ContactKeys"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContactOutcomes"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Take contacts off the pending list",
+        "tags": [
+          "contacts"
+        ],
+        "x-mc-role": "owner"
       }
     },
     "/api/v1/contacts/{public_key}": {
+      "delete": {
+        "description": "The reply of the radio is checked against the contact read back from it. 409 radio_changed, also without the header: the radio changed meanwhile. Nothing to do on the radio is no error. 409 protected. The radio first: after an error nothing is forgotten here. A forgotten contact is not ignored or blocked any more; its messages stay and come back with it.",
+        "operationId": "deleteContact",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "public_key",
+            "required": true,
+            "schema": {
+              "description": "64 hex",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Public key of the radio this write is meant for; another radio: 409 radio_changed, nothing is done",
+            "in": "header",
+            "name": "X-MC-Radio",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Required. device: off the radio, still known here; cache: forget a contact that is not on the radio (409 on_device otherwise); all: both",
+            "in": "query",
+            "name": "scope",
+            "required": false,
+            "schema": {
+              "enum": [
+                "device",
+                "cache",
+                "all"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContactDeleted"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          },
+          "504": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Remove a contact",
+        "tags": [
+          "contacts"
+        ],
+        "x-mc-role": "owner"
+      },
       "get": {
         "operationId": "getContact",
         "parameters": [
@@ -3291,6 +4218,931 @@
           }
         },
         "summary": "One contact",
+        "tags": [
+          "contacts"
+        ],
+        "x-mc-role": "viewer"
+      },
+      "patch": {
+        "description": "ignored and blocked exclude each other, and 409 protected refuses both for a protected contact (unless protected: false comes along). The switches are stored first, all or none; a contact on the radio that is now ignored or blocked is then removed from it, and stays known here. When the radio fails that, the error has stored: true, the switches are in effect, and the same request again finishes it. Messages of blocked senders are in no list: after blocklist.changed, and after contact.changed of a contact whose blocked changed, read the conversations again.",
+        "operationId": "updateContact",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "public_key",
+            "required": true,
+            "schema": {
+              "description": "64 hex",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Public key of the radio this write is meant for; another radio: 409 radio_changed, nothing is done",
+            "in": "header",
+            "name": "X-MC-Radio",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ContactUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContactEnvelope"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          },
+          "504": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Protect, ignore or block a contact, keep its path",
+        "tags": [
+          "contacts"
+        ],
+        "x-mc-role": "owner"
+      }
+    },
+    "/api/v1/contacts/{public_key}/move-to-cache": {
+      "post": {
+        "description": "The reply of the radio is checked against the contact read back from it. 409 radio_changed, also without the header: the radio changed meanwhile. Not on the radio: 200. 409 protected.",
+        "operationId": "moveContactToCache",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "public_key",
+            "required": true,
+            "schema": {
+              "description": "64 hex",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Public key of the radio this write is meant for; another radio: 409 radio_changed, nothing is done",
+            "in": "header",
+            "name": "X-MC-Radio",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContactEnvelope"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          },
+          "504": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Take a contact off the radio",
+        "tags": [
+          "contacts"
+        ],
+        "x-mc-role": "owner"
+      }
+    },
+    "/api/v1/contacts/{public_key}/path": {
+      "delete": {
+        "description": "The reply of the radio is checked against the contact read back from it. 409 radio_changed, also without the header: the radio changed meanwhile. 409 not_on_device. The saved paths stay.",
+        "operationId": "resetContactPath",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "public_key",
+            "required": true,
+            "schema": {
+              "description": "64 hex",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Public key of the radio this write is meant for; another radio: 409 radio_changed, nothing is done",
+            "in": "header",
+            "name": "X-MC-Radio",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContactEnvelope"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          },
+          "504": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Back to flood",
+        "tags": [
+          "contacts"
+        ],
+        "x-mc-role": "owner"
+      },
+      "put": {
+        "description": "The reply of the radio is checked against the contact read back from it. 409 radio_changed, also without the header: the radio changed meanwhile. 409 not_on_device.",
+        "operationId": "setContactPath",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "public_key",
+            "required": true,
+            "schema": {
+              "description": "64 hex",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Public key of the radio this write is meant for; another radio: 409 radio_changed, nothing is done",
+            "in": "header",
+            "name": "X-MC-Radio",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DevicePath"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContactEnvelope"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          },
+          "504": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Set the path of a contact on the radio",
+        "tags": [
+          "contacts"
+        ],
+        "x-mc-role": "owner"
+      }
+    },
+    "/api/v1/contacts/{public_key}/paths": {
+      "delete": {
+        "operationId": "clearContactPaths",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "public_key",
+            "required": true,
+            "schema": {
+              "description": "64 hex",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Public key of the radio this write is meant for; another radio: 409 radio_changed, nothing is done",
+            "in": "header",
+            "name": "X-MC-Radio",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeletedCount"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Delete every saved path",
+        "tags": [
+          "contacts"
+        ],
+        "x-mc-role": "owner"
+      },
+      "get": {
+        "description": "Read again after contact.paths_changed (its id is the contact).",
+        "operationId": "listContactPaths",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "public_key",
+            "required": true,
+            "schema": {
+              "description": "64 hex",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedPathList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Saved paths of a contact",
+        "tags": [
+          "contacts"
+        ],
+        "x-mc-role": "viewer"
+      },
+      "post": {
+        "description": "409 duplicate_path: the contact has it (same path and hash_size); 409 too_many_paths: 50.",
+        "operationId": "addContactPath",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "public_key",
+            "required": true,
+            "schema": {
+              "description": "64 hex",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Public key of the radio this write is meant for; another radio: 409 radio_changed, nothing is done",
+            "in": "header",
+            "name": "X-MC-Radio",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SavedPathCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedPathEnvelope"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Save a path",
+        "tags": [
+          "contacts"
+        ],
+        "x-mc-role": "owner"
+      }
+    },
+    "/api/v1/contacts/{public_key}/paths/order": {
+      "put": {
+        "operationId": "orderContactPaths",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "public_key",
+            "required": true,
+            "schema": {
+              "description": "64 hex",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Public key of the radio this write is meant for; another radio: 409 radio_changed, nothing is done",
+            "in": "header",
+            "name": "X-MC-Radio",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SavedPathOrder"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedPathList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Order the saved paths",
+        "tags": [
+          "contacts"
+        ],
+        "x-mc-role": "owner"
+      }
+    },
+    "/api/v1/contacts/{public_key}/paths/{path_id}": {
+      "delete": {
+        "description": "404 also for a path of another contact.",
+        "operationId": "deleteContactPath",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "public_key",
+            "required": true,
+            "schema": {
+              "description": "64 hex",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "path_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Public key of the radio this write is meant for; another radio: 409 radio_changed, nothing is done",
+            "in": "header",
+            "name": "X-MC-Radio",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeletedCount"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Delete a saved path",
+        "tags": [
+          "contacts"
+        ],
+        "x-mc-role": "owner"
+      },
+      "patch": {
+        "description": "404 also for a path of another contact. 409 duplicate_path.",
+        "operationId": "updateContactPath",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "public_key",
+            "required": true,
+            "schema": {
+              "description": "64 hex",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "path_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Public key of the radio this write is meant for; another radio: 409 radio_changed, nothing is done",
+            "in": "header",
+            "name": "X-MC-Radio",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SavedPathUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedPathEnvelope"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Change a saved path",
+        "tags": [
+          "contacts"
+        ],
+        "x-mc-role": "owner"
+      }
+    },
+    "/api/v1/contacts/{public_key}/paths/{path_id}/apply": {
+      "post": {
+        "description": "The reply of the radio is checked against the contact read back from it. 409 radio_changed, also without the header: the radio changed meanwhile. 409 not_on_device.",
+        "operationId": "applyContactPath",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "public_key",
+            "required": true,
+            "schema": {
+              "description": "64 hex",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "path_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Public key of the radio this write is meant for; another radio: 409 radio_changed, nothing is done",
+            "in": "header",
+            "name": "X-MC-Radio",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContactEnvelope"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          },
+          "504": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Make a saved path the path of the contact on the radio",
+        "tags": [
+          "contacts"
+        ],
+        "x-mc-role": "owner"
+      }
+    },
+    "/api/v1/contacts/{public_key}/push": {
+      "post": {
+        "description": "The reply of the radio is checked against the contact read back from it. 409 radio_changed, also without the header: the radio changed meanwhile. Without its earlier flags. On the radio already: 200. 409 contacts_full. 400: it has no name.",
+        "operationId": "pushContact",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "public_key",
+            "required": true,
+            "schema": {
+              "description": "64 hex",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Public key of the radio this write is meant for; another radio: 409 radio_changed, nothing is done",
+            "in": "header",
+            "name": "X-MC-Radio",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContactEnvelope"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          },
+          "504": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Put a known contact on the radio",
+        "tags": [
+          "contacts"
+        ],
+        "x-mc-role": "owner"
+      }
+    },
+    "/api/v1/contacts/{public_key}/share": {
+      "post": {
+        "description": "One zero-hop packet. 409 not_on_device. 502: the radio has kept no advert of it (or no room to send). 504: it may have gone out.",
+        "operationId": "shareContact",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "public_key",
+            "required": true,
+            "schema": {
+              "description": "64 hex",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Public key of the radio this write is meant for; another radio: 409 radio_changed, nothing is done",
+            "in": "header",
+            "name": "X-MC-Radio",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContactEnvelope"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          },
+          "504": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Send the last advert of a contact to direct neighbours",
+        "tags": [
+          "contacts"
+        ],
+        "x-mc-role": "owner"
+      }
+    },
+    "/api/v1/contacts/{public_key}/uri": {
+      "get": {
+        "description": "From what is stored here; the radio is not asked.",
+        "operationId": "getContactUri",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "public_key",
+            "required": true,
+            "schema": {
+              "description": "64 hex",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContactUri"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "A contact as a link",
         "tags": [
           "contacts"
         ],
@@ -3443,7 +5295,7 @@
         "x-mc-role": "viewer"
       },
       "post": {
-        "description": "201 once the radio took it, 200 for a repeat of a client_id that was sent, 410 message_deleted when that message is gone. 504: no answer from the radio, 502: a refusal; the message may still have gone out (replies of the radio name no command). 409 radio_changed, also without the header: the radio or the channel changed while the send waited, nothing was sent. A DM is then retried in the background; follow message.updated events and delivery. Viewers only with viewer_can_send, and only to chat contacts and to rooms shared with viewers post (403 for repeaters, sensors and other rooms). A room post: 409 login_required without a session, 409 read_only for the guest role, before anything is sent.",
+        "description": "201 once the radio took it, 200 for a repeat of a client_id that was sent, 410 message_deleted when that message is gone. 504 radio_timeout: no answer from the radio, or it was swapped right after; 502: a refusal; the message may still have gone out (replies of the radio name no command). 504 scope_timeout: no answer to the region command that comes first, nothing was sent. 409 radio_changed, also without the header: the radio or the channel changed while the send waited, nothing was sent. A DM is then retried in the background; follow message.updated events and delivery. Viewers only with viewer_can_send, and only to chat contacts and to rooms shared with viewers post (403 for repeaters, sensors and other rooms). A room post: 409 login_required without a session, 409 read_only for the guest role, before anything is sent.",
         "operationId": "sendMessage",
         "parameters": [
           {

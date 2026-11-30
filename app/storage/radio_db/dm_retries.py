@@ -164,14 +164,17 @@ class DmRetryRepository:
                     AND {OPEN} ORDER BY r.dm_id LIMIT 1""", (pubkey.lower(), now)).fetchone()
             return dict(row) if row else None
 
-    def left_over(self, boot_id: str) -> List[Dict]:
-        """Retries another process left active or on a rotated path."""
+    def left_over(self, boot_id: str, given_up=()) -> List[Dict]:
+        """Retries another process left active or on a rotated path, and those
+        of ``given_up`` (dm ids this process gave up after a radio swap)."""
+        marks = ','.join('?' * len(given_up))
         with self._connect() as conn:
             rows = conn.execute(
-                """SELECT r.*, d.contact_pubkey, d.expected_ack FROM dm_retries r
+                f"""SELECT r.*, d.contact_pubkey, d.expected_ack FROM dm_retries r
                    JOIN direct_messages d ON d.id = r.dm_id
-                   WHERE r.boot_id != ? AND (r.state = 'active' OR r.path_rotated = 1)
-                   ORDER BY r.dm_id""", (boot_id,)).fetchall()
+                   WHERE (r.boot_id != ? OR r.dm_id IN ({marks}))
+                   AND (r.state = 'active' OR r.path_rotated = 1)
+                   ORDER BY r.dm_id""", (boot_id, *given_up)).fetchall()
             return [dict(r) for r in rows]
 
     def open_codes(self, now: int) -> Dict[str, int]:

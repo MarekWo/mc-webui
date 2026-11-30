@@ -11,6 +11,7 @@ from flask import current_app, jsonify, request
 
 from app.api.v1 import api_v1_bp, dto
 from app.auth.guard import current_role
+from app.api.v1.contacts import contacts_dto
 from app.api.v1.rooms import room_view
 from app.services.conversations import ConversationService, is_channel_id, is_public_key
 
@@ -66,12 +67,8 @@ def get_message(message_id):
 
 @api_v1_bp.route('/contacts', methods=['GET'])
 def list_contacts():
-    db = current_app.db
-    rows, more = _contact_page(db.get_contacts())
-    ignored, blocked = db.get_ignored_keys(), db.get_blocked_keys()
-    return jsonify({'contacts': [
-        dto.contact(c, ignored=c['public_key'] in ignored, blocked=c['public_key'] in blocked)
-        for c in rows], 'has_more': more})
+    rows, more = _contact_page(current_app.db.get_contacts())
+    return jsonify({'contacts': contacts_dto(rows), 'has_more': more})
 
 
 MAX_CONTACTS = 1000
@@ -108,13 +105,11 @@ def _contact_page(rows):
 
 @api_v1_bp.route('/contacts/<public_key>', methods=['GET'])
 def get_contact(public_key):
-    db = current_app.db
     key = (public_key or '').lower()
-    row = db.get_contact(key) if is_public_key(key) else None
+    row = current_app.db.get_contact(key) if is_public_key(key) else None
     if row is None:
         raise LookupError(f'No contact {public_key[:80]}')
-    return jsonify({'contact': dto.contact(row, ignored=db.is_contact_ignored(key),
-                                           blocked=db.is_contact_blocked(key))})
+    return jsonify({'contact': contacts_dto([row])[0]})
 
 
 # -- channels and the device ---------------------------------------------------------

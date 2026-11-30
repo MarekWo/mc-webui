@@ -105,3 +105,156 @@ class TestCancel:
         device.dm._connected = False
         r = device_client.post('/api/dm/messages/12345/cancel_retry')
         assert r.status_code == 503
+
+
+class TestSwap:
+    """The radio or its database is another one meanwhile: no further packet,
+    nothing in the other file, and the DM ends in its own."""
+
+    OTHER_RADIO = 'cd' * 32
+
+    def swap(self, device, db, tmp_path):
+        self.first = db.db_path
+        device.dm._self_info = {'name': 'B', 'public_key': self.OTHER_RADIO}
+        db.db_path = tmp_path / 'other.db'
+        db._init_db()
+
+    def back(self, device, db):
+        device.dm._self_info = dict(device.mc.self_info)
+        db.db_path = self.first
+
+    def held(self, device, db, number=1, **contact_kw):
+        """A DM whose retry task sits in its ``number``-th wait."""
+        add_contact(device, db, **contact_kw)
+        reached, gate = hold_wait(device, number)
+        if number == 1:
+            result = device.dm.send_dm(PUB, 'hello')
+        else:
+            result, _ = send(device)
+        assert reached.wait(5)
+        return result['id'], gate
+
+    @staticmethod
+    def radio_commands(device):
+        return [c for c in device.commands.names() if c in (
+            'send_msg', 'change_contact_path', 'reset_path')]
+
+    def test_the_retry_stops_and_the_sweep_closes_it(self, device, db, tmp_path):
+        dm_id, gate = self.held(device, db)
+        self.swap(device, db, tmp_path)
+        db.upsert_contact(PUB, 'Kosu', source='device')
+        other = db.insert_dm_with_retry(
+            dict(contact_pubkey=PUB, direction='out', content='x', timestamp=1),
+            dict(boot_id=device.dm.direct.boot_id, code='ee' * 4, now=1))
+        assert other == dm_id                      # same id, another DM
+        events = db.event_cursor()
+        gate.set()
+        device.settle()
+
+        assert self.radio_commands(device) == ['send_msg']
+        assert db.read_events(events).events == []
+        assert db.get_dm_retry(other)['state'] == 'active'
+        assert device.dm._retry_tasks == {} and device.dm._pending_acks == {}
+        device.receive(ack(code(device, 1)))       # heard on the other radio: nobody's
+        assert db.get_dm_by_id(other)['delivery_status'] != 'delivered'
+
+        self.back(device, db)
+        assert db.get_dm_retry(dm_id)['state'] == 'active'
+        assert device.loop.run(device.dm.direct.sweep()) == 1
+        assert db.get_dm_retry(dm_id)['state'] == 'interrupted'
+        assert db.get_dm_by_id(dm_id)['delivery_status'] == 'failed'
+        assert device.loop.run(device.dm.direct.sweep()) == 0
+
+    def test_another_radio_on_the_same_file(self, device, db):
+        dm_id, gate = self.held(device, db)
+        device.dm._self_info = {'name': 'B', 'public_key': self.OTHER_RADIO}
+        gate.set()
+        device.settle()
+        assert self.radio_commands(device) == ['send_msg']
+        assert db.get_dm_retry(dm_id)['state'] == 'interrupted'
+        assert db.get_dm_by_id(dm_id)['delivery_status'] == 'failed'
+
+    def test_a_rotated_path_is_left_alone_until_its_radio_is_back(self, device, db, tmp_path):
+        dm_id, gate = self.held(device, db, number=6,
+                                configured=[('aa', 1, True), ('bbcc', 2, False)])
+        assert db.get_dm_retry(dm_id)['path_rotated'] == 1
+        before = self.radio_commands(device)
+        self.swap(device, db, tmp_path)
+        gate.set()
+        device.settle()
+        assert self.radio_commands(device) == before
+        self.back(device, db)
+        device.loop.run(device.dm.direct.sweep())
+        assert path_changes(device)[-1] == ('aa', 0)
+        assert db.get_dm_retry(dm_id)['path_rotated'] == 0
+
+    def test_connecting_another_radio_ends_them_at_once(self, device, db, tmp_path):
+        dm_id, gate = self.held(device, db)
+        task = device.dm._retry_tasks[dm_id]
+        self.swap(device, db, tmp_path)
+
+        async def drop():
+            device.dm.direct.drop_foreign()
+        device.loop.run(drop())
+        assert task.cancelled() and device.dm.direct._homes == {}
+        assert device.dm._pending_acks == {} and device.dm._retry_tasks == {}
+        gate.set()
+        device.settle()
+        self.back(device, db)
+        assert device.loop.run(device.dm.direct.sweep()) == 1
+
+    def test_the_same_radio_on_a_new_connection_is_the_same(self, device, db):
+        from app.services.direct import Home
+        known = Home(object(), device.mc.self_info['public_key'], str(db.db_path))
+        unknown = Home(object(), '', str(db.db_path))
+        assert known.holds(device.dm, db) and not unknown.holds(device.dm, db)
+        device.dm._self_info = {}
+        assert not unknown.holds(device.dm, db)
+        assert Home(device.mc, '', str(db.db_path)).holds(device.dm, db)
+
+
+class TestEarlyAck:
+    """An ACK that comes before send_dm knows whose it is."""
+
+    def test_before_the_row_is_there(self, device, db, monkeypatch):
+        add_contact(device, db, out_path='a1b2', out_path_len=2)
+        real = device.dm.execute
+
+        def execute(coro, timeout=30):
+            event = real(coro, timeout)
+            device.receive(ack(code(device, 1)))
+            return event
+        monkeypatch.setattr(device.dm, 'execute', execute)
+        start = db.event_cursor()
+        dm_id = device.dm.send_dm(PUB, 'hello')['id']
+        device.settle()
+
+        assert db.get_dm_by_id(dm_id)['delivery_status'] == 'delivered'
+        assert db.get_dm_by_id(dm_id)['delivery_path'] == 'a1b2'
+        assert db.get_dm_retry(dm_id)['state'] == 'delivered'
+        assert db.get_ack_for_dm(code(device, 1))['dm_id'] == dm_id
+        assert len(device.commands.called('send_msg')) == 1
+        assert device.socketio.events('ack')[-1]['dm_id'] == dm_id
+        assert device.dm._pending_acks == {} and device.dm.direct._homes == {}
+        assert ('message.updated', str(dm_id)) in [
+            (e['type'], e['id']) for e in db.read_events(start).events]
+
+    def test_after_the_row_before_the_task(self, device, db, monkeypatch):
+        add_contact(device, db)
+
+        def meanwhile(*a):
+            device.receive(ack(code(device, 1)))
+            return False
+        monkeypatch.setattr(device.dm.direct, '_confirm_early_ack', meanwhile)
+        dm_id = device.dm.send_dm(PUB, 'hello')['id']
+        device.settle()
+        assert db.get_dm_by_id(dm_id)['delivery_status'] == 'delivered'
+        assert len(device.commands.called('send_msg')) == 1
+
+    def test_an_old_ack_with_the_same_code_is_not_its(self, device, db):
+        add_contact(device, db)
+        device.receive(ack(code(device, 1)))           # nobody's, before the send
+        dm_id = device.dm.send_dm(PUB, 'hello')['id']
+        device.settle()
+        assert db.get_ack_for_dm(code(device, 1))['dm_id'] is None
+        assert db.get_dm_by_id(dm_id)['delivery_status'] == 'failed'
