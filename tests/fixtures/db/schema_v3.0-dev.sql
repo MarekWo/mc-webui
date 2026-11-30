@@ -305,6 +305,8 @@ CREATE INDEX IF NOT EXISTS idx_dm_contact ON direct_messages(contact_pubkey, tim
 CREATE INDEX IF NOT EXISTS idx_dm_ack ON direct_messages(expected_ack);
 CREATE INDEX IF NOT EXISTS idx_acks_code ON acks(expected_ack);
 CREATE INDEX IF NOT EXISTS idx_echoes_pkt ON echoes(pkt_payload);
+CREATE INDEX idx_echoes_cm ON echoes(cm_id);
+CREATE INDEX idx_acks_dm ON acks(dm_id);
 CREATE INDEX IF NOT EXISTS idx_adv_pubkey ON advertisements(public_key, timestamp);
 CREATE INDEX IF NOT EXISTS idx_contacts_name ON contacts(name);
 CREATE INDEX IF NOT EXISTS idx_cp_contact ON contact_paths(contact_pubkey, sort_order);

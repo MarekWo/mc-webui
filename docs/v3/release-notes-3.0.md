@@ -300,6 +300,8 @@ docker logs --tail 80 mc-webui 2>&1 | grep -A5 -E "Refusing to start|MigrationEr
 - Dependencies updated (Flask, Werkzeug, requests, the Socket.IO stack); no known
   vulnerabilities in `requirements.txt` as of 2026-11-30. Two ways to exhaust the server
   over Socket.IO without logging in, and unlimited multipart forms on `/login`, are closed.
+- The nightly retention no longer holds up every database write for many seconds: deleting
+  messages scanned the echoes once per message for lack of an index.
 - QR codes are drawn without Pillow. **Fixes QR codes on arm/v7 (32-bit Raspberry Pi OS)**,
   broken in the published 2.20.0 image.
 - The service worker no longer precaches pages (`/`, `/console`).

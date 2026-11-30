@@ -764,3 +764,36 @@ class TestChannelIdsAfterA2xDetour:
                    self.MSG.format(1, 'on 2.x'))
         Database(path).close()
         assert self.ids(path)['on 2.x'] == channel_id(self.KEY_A, 'one')
+
+
+# ----------------------------------------------------------------------------
+# Indexes behind foreign keys
+# ----------------------------------------------------------------------------
+
+def test_every_foreign_key_has_an_index(tmp_path):
+    """A DELETE on the parent looks the child rows up by the key: without an
+    index it scans the child table once per deleted row."""
+    db = Database(tmp_path / 'fk.db')
+    missing = []
+    with contextlib.closing(sqlite3.connect(db.db_path)) as conn:
+        tables = [r[0] for r in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")]
+        for table in tables:
+            leading = {r[1] for r in conn.execute(f"PRAGMA table_info('{table}')") if r[5] == 1}
+            for index in conn.execute(f"PRAGMA index_list('{table}')").fetchall():
+                if not index[4]:             # a partial index does not serve the lookup
+                    leading.add(conn.execute(f"PRAGMA index_info('{index[1]}')").fetchone()[2])
+            missing += [f'{table}.{fk[3]}' for fk in conn.execute(
+                f"PRAGMA foreign_key_list('{table}')") if fk[1] == 0 and fk[3] not in leading]
+    assert missing == ['channel_scopes.region_id']      # one row per channel, 40 at most
+
+
+def test_a_file_without_the_indexes_gets_them_at_the_next_open(tmp_path):
+    path = tmp_path / 'old.db'
+    Database(path)
+    with contextlib.closing(sqlite3.connect(path)) as conn:
+        conn.execute('DROP INDEX idx_echoes_cm')
+        conn.execute('DROP INDEX idx_acks_dm')
+        conn.commit()
+    Database(path)
+    assert {'idx_echoes_cm', 'idx_acks_dm'} <= set(shape(path)['indexes'])
