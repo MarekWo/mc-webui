@@ -107,6 +107,25 @@ class EchoRepository:
                     result.setdefault(r['pkt_payload'], []).append(dict(r))
         return result
 
+    def echo_summaries(self, payloads: List[str]) -> Dict[str, Dict]:
+        """{pkt_payload: {'count', 'transport_codes' (of the first copy that
+        carries any, or None)}}: what a page of messages needs, without
+        reading every echo. Ordered as get_echoes_for_payloads."""
+        result: Dict[str, Dict] = {}
+        with self._connect() as conn:
+            for i in range(0, len(payloads), 500):
+                chunk = payloads[i:i + 500]
+                rows = conn.execute(
+                    f"""SELECT e.pkt_payload, COUNT(*) AS n,
+                          (SELECT f.transport_codes FROM echoes f
+                            WHERE f.pkt_payload = e.pkt_payload AND f.transport_codes <> ''
+                            ORDER BY f.received_at ASC, f.id ASC LIMIT 1) AS codes
+                        FROM echoes e WHERE e.pkt_payload IN ({",".join("?" * len(chunk))})
+                        GROUP BY e.pkt_payload""", chunk).fetchall()
+                for r in rows:
+                    result[r['pkt_payload']] = {'count': r['n'], 'transport_codes': r['codes']}
+        return result
+
     def insert_path(self, contact_pubkey: str, **kwargs) -> None:
         with self._connect() as conn:
             conn.execute(

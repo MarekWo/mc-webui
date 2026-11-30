@@ -37,8 +37,8 @@ from app.domain.packets import (
     pack_path_len,
 )
 from app.radio.commands import (
-    RadioError, RadioRejected, RadioTimeout,
-    _event_error_text, _event_failed, _reply_was_lost, check,
+    NotConnected, RadioError, RadioRejected, RadioTimeout,
+    _event_error_text, _event_failed, check, failure_kind,
 )
 from app.radio.raw import send_expect_ok
 from app.services.base import RadioService
@@ -484,7 +484,7 @@ class ChannelMessagingService(RadioService):
                     payload['msg_id'] = correlated_msg_id
                 self._radio._publish('echo', payload)
 
-    def send_channel_message(self, channel_idx: int, text: str) -> Dict:
+    def send_channel_message(self, channel_idx: int, text: str, expect=None) -> Dict:
         """Send a message to a channel. Returns result dict.
 
         Before each send, the per-channel region scope (if any) is pushed to
@@ -497,6 +497,11 @@ class ChannelMessagingService(RadioService):
         A failure carries ``error_kind`` as send_dm() does (R16): 'not_connected',
         'timeout' (the message may still have gone out), 'device' (the radio
         refused the scope or the message), 'exception'.
+
+        ``expect`` (/api/v1, app/services/sends.py Expected): what the request
+        saw when it came in. It is checked last thing before the packet
+        command ('radio_changed', nothing sent), and the failures are told
+        apart more finely; without it the 2.x answers are as they were.
         """
         if not self._radio.is_connected:
             return {'success': False, 'error_kind': 'not_connected',
@@ -523,14 +528,30 @@ class ChannelMessagingService(RadioService):
                         scope_res = self._radio.set_flood_scope_key(scope['key_hex'] if scope else None)
                 if not scope_res.get('success'):
                     scope_name = scope['name'] if scope else 'none'
+                    kind = 'timeout' if scope_res.get('timed_out') else 'device'
+                    if expect is not None and scope_res.get('not_connected'):
+                        kind = 'not_connected'
                     return {
                         'success': False,
-                        'error_kind': 'timeout' if scope_res.get('timed_out') else 'device',
+                        'error_kind': kind,
                         'not_sent': True,       # the scope comes before the message
                         'error': f"Could not set region scope ({scope_name}): {scope_res.get('error')}",
                     }
+                mc = self.mc
+                if expect is not None:
+                    refused = expect.refusal(self._radio, mc, self._database(), channel_idx)
+                    if refused:
+                        return refused
+                # The packet's own timestamp, so the snapshot and the echo
+                # candidates below are of the packet that goes on air.
+                ts = int(time.time())
                 try:
-                    event = self._radio.execute(self.mc.commands.send_chan_msg(channel_idx, text))
+                    event = self._radio.execute(
+                        mc.commands.send_chan_msg(channel_idx, text, timestamp=ts))
+                except NotConnected as e:
+                    if expect is None:
+                        raise
+                    return {'success': False, 'error_kind': 'not_connected', 'error': str(e)}
                 except FuturesTimeoutError:
                     # The bridge gave up waiting; the coroutine may still send.
                     logger.error(f"send_chan_msg on channel {channel_idx} timed out")
@@ -549,11 +570,12 @@ class ChannelMessagingService(RadioService):
                 reason = str(e)
                 logger.error(f"send_chan_msg on channel {channel_idx} failed: {reason}")
                 kind = 'timeout' if isinstance(e, RadioTimeout) else 'device'
+                if expect is not None:
+                    kind = failure_kind(event)
                 return {'success': False, 'error_kind': kind,
                         'error': f'Device did not accept the message: {reason}'}
 
             # Store the sent message in database
-            ts = int(time.time())
             msg_id = self._database().insert_channel_message(
                 channel_idx=channel_idx,
                 sender=sender,
@@ -564,7 +586,7 @@ class ChannelMessagingService(RadioService):
             )
 
             # Pre-compute expected pkt_payloads for echo correlation.
-            # We try ts±3s to account for clock drift between host and firmware.
+            # ts is the packet's own timestamp; ±3 s stays as a margin.
             # Refresh channel secret from the device first: deleting a channel
             # shifts subsequent indices down, so the cache loaded at startup
             # may map this idx to a different (or removed) channel.
@@ -642,7 +664,7 @@ class ChannelMessagingService(RadioService):
         result.pop('error_kind', None)
         return result
 
-    def resend(self, msg_id: int) -> Dict:
+    def resend(self, msg_id: int, expect=None) -> Dict:
         """Re-broadcast an own channel message verbatim so repeaters can dedupe.
 
         Looks up channel_messages.raw_packet (captured at send time, refreshed
@@ -654,8 +676,10 @@ class ChannelMessagingService(RadioService):
 
         A failure carries ``error_kind``: 'not_connected', 'firmware',
         'not_found', 'not_resendable' (not ours, no usable snapshot), 'device'
-        (refused) -- nothing went out -- or 'timeout' / 'exception', after
-        which the packet may be on air.
+        (refused), 'radio_changed' (``expect``, as in send_channel_message) --
+        or 'timeout' / 'exception', after which the packet may be on air.
+        Runs under _send_lock: a radio whose send is waiting out a reconnect
+        takes no other packet meanwhile.
         """
         if not self._radio.is_connected:
             return {'success': False, 'error_kind': 'not_connected',
@@ -665,6 +689,10 @@ class ChannelMessagingService(RadioService):
                     'error': f'Firmware too old for raw resend (need ≥1.16, '
                              f'device reports fw_ver_code={self._radio._fw_ver_code})'}
 
+        with self._send_lock:
+            return self._resend_locked(msg_id, expect)
+
+    def _resend_locked(self, msg_id: int, expect) -> Dict:
         msg = self._database().get_channel_message_by_id(msg_id)
         if not msg:
             return {'success': False, 'error_kind': 'not_found',
@@ -679,22 +707,30 @@ class ChannelMessagingService(RadioService):
 
         try:
             raw_packet = bytes.fromhex(raw_packet_hex)
-        except ValueError as e:
+        except (ValueError, TypeError) as e:
             return {'success': False, 'error_kind': 'not_resendable',
                     'error': f'Corrupt raw_packet: {e}'}
 
         cmd_frame = bytes([self._radio._CMD_SEND_RAW_PACKET, 0]) + raw_packet  # priority 0
         try:
-            event = self._radio.execute(
-                send_expect_ok(self.mc, cmd_frame)
-            )
+            mc = self.mc
+            if expect is not None:
+                refused = expect.refusal(self._radio, mc, self._database())
+                if refused:
+                    return refused
+            try:
+                event = self._radio.execute(send_expect_ok(mc, cmd_frame))
+            except NotConnected as e:
+                if expect is None:
+                    raise
+                return {'success': False, 'error_kind': 'not_connected', 'error': str(e)}
             if event is None:
                 return {'success': False, 'error_kind': 'timeout',
                         'error': 'No response from device'}
             if _event_failed(event):
                 logger.warning(f"Resend msg #{msg_id} failed: payload={getattr(event, 'payload', None)}")
                 return {'success': False,
-                        'error_kind': 'timeout' if _reply_was_lost(event) else 'device',
+                        'error_kind': failure_kind(event),
                         'error': f'Device rejected resend: {_event_error_text(event)}'}
             logger.info(f"Resent channel msg #{msg_id} via CMD_SEND_RAW_PACKET ({len(raw_packet)} bytes)")
 

@@ -9,13 +9,15 @@ shapes the rows.
 - Messages of blocked senders are filtered in SQL, before LIMIT, and left out
   of unread counts and last messages too (2.x hides them the same way): a
   channel message by sender name (a blocked contact's name or a blocked name),
-  a DM by its contact's key.
+  a DM by its contact's key. Own channel messages are never hidden, whatever
+  the radio is called: who sent one always finds it.
 - What a channel message's packet tells (hops, hash, region, echo count)
   comes from app/services/message_meta.py, which may need the channel key.
 - A DM read marker is the newest of ``dm_pk_<key>`` and ``dm_pk_<12-hex
   prefix>`` (2.x wrote those).
 """
 
+import json
 import re
 from typing import Dict, List, Optional, Tuple
 
@@ -28,9 +30,10 @@ BLOCKED_NAMES = """(SELECT c.name FROM blocked_contacts bc
 CM_COLUMNS = """m.id, m.channel_id, m.sender, m.content, m.timestamp, m.sender_timestamp,
     m.is_own, m.txt_type, m.snr, m.path_len"""
 
-# The newest ACK of a DM's code, as get_ack_for_dm() picks it
-ACK = ("(SELECT k.{col} FROM acks k WHERE k.expected_ack = NULLIF(d.expected_ack, '') "
-       "ORDER BY k.received_at DESC LIMIT 1)")
+# The newest ACK of a DM, of any of its attempts. By dm_id: a code is four
+# bytes and comes back for other messages (an ACK without dm_id is nobody's).
+ACK = ("(SELECT k.{col} FROM acks k WHERE k.dm_id = d.id "
+       "ORDER BY k.received_at DESC, k.id DESC LIMIT 1)")
 
 DM_COLUMNS = """d.id, d.contact_pubkey, d.direction, d.content, d.timestamp, d.sender_timestamp,
     d.txt_type, d.snr, d.path_len, d.delivery_status, d.delivery_attempt,
@@ -42,7 +45,7 @@ DM_COLUMNS = """d.id, d.contact_pubkey, d.direction, d.content, d.timestamp, d.s
 # attention_count looks at no more than this many unread messages per channel
 UNREAD_TEXTS_CAP = 500
 
-CM_VISIBLE = f"m.sender NOT IN {BLOCKED_NAMES}"
+CM_VISIBLE = f"(m.is_own = 1 OR m.sender NOT IN {BLOCKED_NAMES})"
 DM_VISIBLE = "d.contact_pubkey NOT IN (SELECT public_key FROM blocked_contacts)"
 # Viewers see chats only: a DM with a repeater, room or sensor is an admin
 # channel (a plain text to a repeater is a CLI command, its reply the output)
@@ -156,6 +159,30 @@ class ReadModelRepository:
                       LEFT JOIN rooms r ON r.public_key = q.pk) q
                 ORDER BY q.pk""", args).fetchall()
             return [dict(r) for r in rows]
+
+    def dm_peers(self, public_keys: List[str], chat_only: bool = False) -> Dict[str, Dict]:
+        """{key: name, type, read marker, room mute and last login} of those
+        of the peers the caller may see (J2): what dm_summaries tells about
+        each, in one query, with one pass over the read markers."""
+        if not public_keys:
+            return {}
+        only = " AND " + VIEWER_PEER.format(pk='q.value') if chat_only else ''
+        with self._connect() as conn:
+            rows = conn.execute(f"""
+                WITH marks AS (SELECT lower(key) AS k, MAX(last_seen_ts) AS ts FROM read_status
+                               WHERE lower(key) GLOB 'dm_pk_*' GROUP BY lower(key))
+                SELECT q.value AS pk, c.name, c.type AS peer_type,
+                       MAX(COALESCE(a.ts, 0), COALESCE(b.ts, 0)) AS read_ts,
+                       COALESCE(r.muted, 0) AS room_muted,
+                       r.last_login_at, r.last_login_server_ts
+                FROM json_each(?) q
+                LEFT JOIN contacts c ON c.public_key = q.value
+                LEFT JOIN rooms r ON r.public_key = q.value
+                LEFT JOIN marks a ON a.k = 'dm_pk_' || q.value
+                LEFT JOIN marks b ON b.k = 'dm_pk_' || substr(q.value, 1, 12)
+                WHERE q.value NOT IN (SELECT public_key FROM blocked_contacts){only}""",
+                (json.dumps(sorted(set(public_keys))),)).fetchall()
+            return {r['pk']: dict(r) for r in rows}
 
     # -- message pages -------------------------------------------------------
 

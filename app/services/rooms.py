@@ -198,7 +198,7 @@ class RoomService:
 
     # -- posting --------------------------------------------------------------
 
-    def post(self, public_key: str, text: str) -> dict:
+    def post(self, public_key: str, text: str, expect=None) -> dict:
         """Send a post through the DM path (delivery, ACK and retries as for
         any DM); returns the facade's send_dm result dict."""
         key = room_key(public_key)
@@ -208,7 +208,8 @@ class RoomService:
         role = role_from_login(session)
         if not can_post(role):
             raise ReadOnly(f'The room granted the {role} role, which cannot post')
-        return self._radio.send_dm(key, text, timestamp=self.next_timestamp(key))
+        extra = {} if expect is None else {'expect': expect}
+        return self._radio.send_dm(key, text, timestamp=self.next_timestamp(key), **extra)
 
     def next_timestamp(self, public_key: str) -> int:
         """The timestamp of the next post to this room (see the module text):

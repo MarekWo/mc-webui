@@ -156,7 +156,7 @@ class AuthGuard:
     # ------------------------------------------------------------ HTTP
 
     def _refuse(self, code: str, status: int, retry_after: float = 0):
-        if request.path.startswith('/api/v1/'):
+        if request.path == '/api/v1' or request.path.startswith('/api/v1/'):
             # The v1 error shape (R16); 2.x /api keeps its own below.
             from app.api.v1.errors import refusal
             return refusal(code, status, retry_after,

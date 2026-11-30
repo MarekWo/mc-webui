@@ -64,10 +64,10 @@ def test_lost_reply_is_not_sent_again(ctx, device):
     assert ctx('x2')[0] == 201                      # the user said "again": a new id
 
 
-def test_a_refusal_frees_the_id(ctx, device):
+def test_a_refusal_uses_the_id_up_a_missing_radio_frees_it(ctx, device):
     device.commands.reply('send_chan_msg', REFUSED)
     assert ctx()[0] == 502
-    assert ctx()[0] == 201
+    assert ctx()[0] == 502 and sent(device) == 1        # the reply may be another command's
     device.dm._connected = False
     assert ctx('x2')[0] == 503
     device.dm._connected = True
@@ -92,10 +92,11 @@ def test_another_text_or_conversation_is_a_conflict(ctx):
 def test_in_progress_and_interrupted(ctx, db, device):
     import hashlib
     digest = hashlib.sha256(b'hi').hexdigest()
-    db.begin_send('auth_off', 'x1', ctx.conv, digest, sends.BOOT_ID, 2_000_000_000)
+    me, now = 'auth_off@127.0.0.1', int(sends.time.time())
+    db.begin_send(me, 'x1', ctx.conv, digest, sends.BOOT_ID, now)
     status, body = ctx()
     assert status == 409 and body['error']['code'] == 'send_in_progress'
-    db.begin_send('auth_off', 'x2', ctx.conv, digest, 'an earlier boot', 2_000_000_000)
+    db.begin_send(me, 'x2', ctx.conv, digest, 'an earlier boot', now)
     assert ctx('x2')[0] == 504 and sent(device) == 0
 
 
@@ -108,7 +109,7 @@ def test_a_crash_after_the_radio_took_it_counts_as_unknown(ctx, device, db, monk
     assert ctx()[0] == 504 and sent(device) == 1
 
 
-def test_ids_are_per_caller_and_kept_a_week(db):
+def test_ids_are_per_caller(db):
     begin = db.begin_send
     assert begin('device:1', 'a', 'c:x', 'h', 'b', 1000) == (True, None)
     assert begin('device:2', 'a', 'c:x', 'h', 'b', 1000) == (True, None)
@@ -116,7 +117,6 @@ def test_ids_are_per_caller_and_kept_a_week(db):
     assert not mine and row['state'] == 'sending'
     db.finish_send('device:1', 'a', 'sent', 'cm:1')
     assert begin('device:1', 'a', 'c:x', 'h', 'b', 1002)[1]['message'] == 'cm:1'
-    assert begin('device:1', 'a', 'c:x', 'h', 'b', 1000 + 8 * 86400) == (True, None)
 
 
 @pytest.mark.parametrize('bad', [5, 'a b', 'ą', 'x' * 65, 'a\n', ['x'], True])

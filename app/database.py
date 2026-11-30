@@ -502,6 +502,9 @@ class Database:
     def begin_send(self, *args, **kwargs):
         return self._writer.call(self.send_request_repo.begin, *args, **kwargs)
 
+    def get_send(self, *args, **kwargs):
+        return self.send_request_repo.get(*args, **kwargs)
+
     def finish_send(self, *args, **kwargs):
         return self._writer.call(self.send_request_repo.finish, *args, **kwargs)
 
@@ -581,6 +584,9 @@ class Database:
 
     def get_echoes_for_message(self, *args, **kwargs):
         return self.echo_repo.get_echoes_for_message(*args, **kwargs)
+
+    def echo_summaries(self, *args, **kwargs):
+        return self.echo_repo.echo_summaries(*args, **kwargs)
 
     def get_echoes_for_payloads(self, *args, **kwargs):
         return self.echo_repo.get_echoes_for_payloads(*args, **kwargs)
@@ -691,6 +697,9 @@ class Database:
 
     def dm_summaries(self, *args, **kwargs):
         return self.read_model.dm_summaries(*args, **kwargs)
+
+    def dm_peers(self, *args, **kwargs):
+        return self.read_model.dm_peers(*args, **kwargs)
 
     def contacts_by_prefixes(self, *args, **kwargs):
         return self.read_model.contacts_by_prefixes(*args, **kwargs)

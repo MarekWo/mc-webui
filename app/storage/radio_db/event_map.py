@@ -134,14 +134,7 @@ def _became_resendable(a, r, conn, before):
 
 
 def _ack_dm(a, r, conn, b):
-    dm_id = (a.get('kwargs') or {}).get('dm_id')
-    if dm_id is None and a.get('expected_ack'):
-        # Message.delivery finds the ACK by its code (v1), so it changes too
-        row = conn.execute("SELECT id FROM direct_messages WHERE expected_ack = ? "
-                           "AND direction = 'out' ORDER BY id DESC LIMIT 1",
-                           (a['expected_ack'],)).fetchone()
-        dm_id = row[0] if row else None
-    return dm_id
+    return (a.get('kwargs') or {}).get('dm_id')
 
 
 EVENTS = {

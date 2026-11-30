@@ -17,6 +17,7 @@ import copy
 
 API_VERSION = '1.0.0'
 TOKEN_HEADER = 'X-MC-Token'
+RADIO_HEADER = 'X-MC-Radio'
 
 ROLES = ('public', 'viewer', 'viewer_send', 'owner')
 SAFE = ('get', 'head', 'options')
@@ -55,6 +56,7 @@ B = {'type': 'boolean'}
 NS = nullable(S)
 NI = nullable(I)
 NN = nullable({'type': 'number'})
+CLIENT_ID = {**NS, 'maxLength': 64, 'pattern': '^[A-Za-z0-9._:-]{1,64}$'}
 # A free-form object: its values may be null (a generated Map<String, Object?>)
 FREE = {'type': 'object', 'additionalProperties': {'nullable': True}}
 ROLE = {'type': 'string', 'enum': ['owner', 'viewer']}
@@ -218,8 +220,10 @@ SCHEMAS = {
         'attempt': NI, 'max_attempts': NI,
         'path': {**NS, 'description': 'Route the delivered attempt took (hex)'},
         'hash_size': {**I, 'description': 'Bytes per hop in path'},
-        'snr': {**NN, 'description': 'SNR of the ACK; null when none was heard'},
-        'route': {**NS, 'description': 'How the ACK came, as the radio reported it'},
+        'snr': {**NN, 'description': 'SNR of the ACK; usually null, the radio tells it only '
+                'for some routes'},
+        'route': {**NS, 'description': 'How the ACK came; usually null, the radio tells it '
+                  'only for some routes'},
     }, description='Delivery of an own direct message'),
     'Message': obj({
         'id': {'type': 'string', 'description': 'cm:<n> (channel) or dm:<n> (direct)'},
@@ -244,8 +248,7 @@ SCHEMAS = {
         'region': {**NS, 'description': 'Region the packet was sent to, when it is one of '
                    'the regions of this server (channel messages)'},
         'packet_hash': {**NS, 'description': 'For analyzer links (channel messages); null '
-                        'until the packet is known: an own message has none before its '
-                        'first echo'},
+                        'when the packet is not known'},
         'can_resend': {**B, 'description': 'An own channel message whose packet is stored '
                        '(the firmware is checked by the resend)'},
     }),
@@ -327,15 +330,22 @@ SCHEMAS = {
     # -- sending (R16) -------------------------------------------------------------
     'SendRequest': obj({'text': {'type': 'string',
                                  'description': 'At most 200 bytes of UTF-8 once trimmed'},
-                        'client_id': {**NS, 'maxLength': 64, 'description':
-                                      'Your own id of this send, unique per device. Repeating '
-                                      'a send with the same id and text never transmits '
-                                      'twice: 200 with the first message; 504 again when the '
-                                      'radio never answered (it may be on air: a new id only '
-                                      'when the user says so); 409 send_in_progress; 409 '
-                                      'client_id_reused for another text. After a refusal '
-                                      '(502, 503, 404...) the id is free. Kept 7 days per '
-                                      'radio'}}, required=['text']),
+                        'client_id': {**CLIENT_ID, 'description':
+                                      'Your own id of this send: use a random UUID. Ids are '
+                                      'per radio and per paired device, browser session or, '
+                                      'without a login, client address. Repeating a send '
+                                      'with the same id and text never transmits twice, and '
+                                      'is answered even when the conversation is gone: 200 '
+                                      'with the first message; 410 message_deleted when that '
+                                      'is gone; 504 again when the radio never answered and '
+                                      '502 again when it refused (either way it may be on '
+                                      'air: a new id only when the user says so); 409 '
+                                      'send_in_progress; 409 client_id_reused for another '
+                                      'text. After an error before the radio was given the '
+                                      'packet (400, 403, 404, 503, 409 radio_changed, '
+                                      'login_required or read_only, and 502 or 504 when '
+                                      'the region could not be set) the id is free. Kept '
+                                      'for a week or longer'}}, required=['text']),
     'ReadRequest': obj({
         'ts': {'type': 'integer', 'minimum': 0, 'description': 'Read up to (unix seconds); '
                'clamped to the newest message'},
@@ -433,6 +443,13 @@ def op(method: str, path: str, operation_id: str, summary: str, *, tag: str, rol
     parameters = []
     for name, schema in (params or {}).items():
         parameters.append({'name': name, 'in': 'path', 'required': True, 'schema': schema})
+    if method not in SAFE and not path.startswith(f'{V1}/auth/'):
+        # app/api/v1/radio_guard.py: every write but device management
+        responses.setdefault('409', ERROR_RESPONSE)
+        parameters.append({'name': RADIO_HEADER, 'in': 'header', 'required': False,
+                           'schema': {'type': 'string'},
+                           'description': 'Public key of the radio this write is meant for; '
+                           'another radio: 409 radio_changed, nothing is done'})
     for name, (schema, text) in (query or {}).items():
         parameters.append({'name': name, 'in': 'query', 'required': False, 'schema': schema,
                            'description': text})
@@ -580,9 +597,12 @@ op('GET', f'{V1}/notification-profiles', 'listNotificationProfiles',
 op('POST', f'{V1}/conversations/{{conversation_id}}/messages', 'sendMessage',
    'Send a message', tag='conversations', role='viewer_send',
    ok=[(200, 'MessageEnvelope'), (201, 'MessageEnvelope')],
-   errors=(400, 404, 409, 502, 503, 504), params=CONV_ID, body='SendRequest',
-   description='201 once the radio took it, 200 for a repeat of a client_id that was sent. 504: no answer from the radio, the message '
-               'may still have gone out. A DM is then retried in the background; follow '
+   errors=(400, 404, 409, 410, 502, 503, 504), params=CONV_ID, body='SendRequest',
+   description='201 once the radio took it, 200 for a repeat of a client_id that was sent, '
+               '410 message_deleted when that message is gone. 504: no answer from the radio, '
+               '502: a refusal; the message may still have gone out (replies of the radio '
+               'name no command). 409 radio_changed, also without the header: the radio or '
+               'the channel changed while the send waited, nothing was sent. A DM is then retried in the background; follow '
                'message.updated events and delivery. Viewers only with viewer_can_send, '
                'and only to chat contacts and to rooms shared with viewers post (403 for '
                'repeaters, sensors and other rooms). A room post: 409 login_required '
@@ -717,7 +737,7 @@ def build() -> dict:
                 '2.x server (GET /api/version names it).\n\n'
                 'In PATCH bodies an absent field is unchanged; where null clears a field, '
                 'an empty string does too.\n\n'
-                'Any write may carry X-MC-Radio: <public key>: when the server drives '
+                'Any write but /auth may carry X-MC-Radio: <public key>: when the server drives '
                 'another radio (or none yet) the answer is 409 radio_changed and nothing '
                 'is done. Send it with what the user wrote for a conversation of that '
                 'radio.'),

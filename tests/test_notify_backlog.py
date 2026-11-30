@@ -136,6 +136,45 @@ def test_paging_and_the_scan_limit(env, monkeypatch):
     assert [n['preview'] for n in body['notifications']] == ['m0', 'm1'] and body['more']
 
 
+def test_the_cost_does_not_grow_with_the_peers(env, monkeypatch):
+    from app.services import notify_backlog
+    from tests.test_api_v1_message_details import count_statements
+    peers = [f'{i:04x}' * 16 for i in range(1, 2001)]
+
+    for p in peers:         # everything is read: nothing matches, the scan goes on to its cap
+        env.db.upsert_contact(p, p[:4], type=1)
+        env.db.mark_read(f'dm_pk_{p}', 5000)
+    start = env.db.event_cursor()
+
+    def arrive(some):
+        for i, p in enumerate(some):
+            dm(env.db, p, f't{i}')
+
+    def cost():
+        got = {}
+        seen = count_statements(env.db, monkeypatch, lambda: got.update(env.get(since=start)))
+        assert got['notifications'] == []
+        return len(seen)
+    arrive(peers[:20])
+    cost()                                  # caches filled
+    few = cost()
+    arrive(peers[20:])
+    assert cost() <= few + (notify_backlog.MAX_SCAN_PAGES - 1) * 6
+
+
+def test_a_marker_under_the_short_key_counts(env):
+    dm(env.db, CHAT, 'old', ts=1000)
+    dm(env.db, CHAT, 'new', ts=1002)
+    env.db.mark_read(f'dm_pk_{CHAT[:12].upper()}', 1001)
+    assert env.texts() == ['new']
+
+
+def test_dms_of_a_blocked_contact_are_left_out(env):
+    dm(env.db, CHAT, 'psst')
+    env.db.set_contact_blocked(CHAT, True)
+    assert env.texts() == [] and env.texts('viewer') == []
+
+
 def test_a_device_with_notifications_off(env):
     channel(env.db, 'hello')
     env.app.test_client().patch('/api/v1/notifications/settings', json={'enabled': False},

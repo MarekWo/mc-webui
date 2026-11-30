@@ -16,7 +16,7 @@ the room's clock offset measured at the last login.
 from typing import Dict, Optional
 
 from app.domain.notify_rules import evaluate
-from app.services.conversations import resolve_authors
+from app.services.conversations import ROOM_TYPE, resolve_authors
 from app.services.sync import make_cursor, parse_cursor, radio_of
 from app.storage.radio_db.events import cursor_of
 
@@ -33,19 +33,22 @@ class NotificationBacklog:
         self._dispatcher = dispatcher
         self._owner = role == 'owner'
 
+    # Per request: one read of the channels; per page of events: one read each
+    # of the channel messages, the DMs, their peers and their authors.
+
     def page(self, since, limit: int = DEFAULT_LIMIT, enabled: bool = True,
              sound: bool = True) -> dict:
         if not 1 <= int(limit) <= MAX_LIMIT:
             raise ValueError(f'limit must be between 1 and {MAX_LIMIT}')
         db = self._db()
         cursor = parse_cursor(since)
-        out, more = [], False
+        out, more, channels = [], False, {}
         for scanned in range(MAX_SCAN_PAGES):
             page = db.read_events(cursor, SCAN_PAGE)
             if page.resync_required:
                 return self._answer(db, [], page.cursor, False, page.reason)
             added = [e for e in page.events if e['type'] == 'message.added']
-            found = self._notifications(db, added) if enabled else {}
+            found = self._notifications(db, added, channels) if enabled else {}
             for e in page.events:
                 body = found.get(e['seq'])
                 if body is None:
@@ -67,7 +70,7 @@ class NotificationBacklog:
 
     # -- one page of events ------------------------------------------------------
 
-    def _notifications(self, db, events) -> Dict[int, dict]:
+    def _notifications(self, db, events, channels: Dict) -> Dict[int, dict]:
         """{event seq: notify body} of the events that call for an alert."""
         cms = db.channel_messages_by_ids([int(e['id']) for e in events
                                           if e['kind'] == 'channel_message'])
@@ -78,14 +81,17 @@ class NotificationBacklog:
             return {}
         resolve_authors(db, list(dms.values()))
         ctx, own = self._dispatcher.context_and_name()
-        channels = {c['channel_id']: c for c in db.channel_summaries()} if cms else {}
-        peers: Dict[str, Optional[dict]] = {}
+        if cms and not channels:
+            channels.update((c['channel_id'], c) for c in db.channel_summaries())
+        peers = db.dm_peers([r['contact_pubkey'] for r in dms.values()
+                             if r['direction'] == 'in' and len(r['contact_pubkey'] or '') == 64],
+                            chat_only=not self._owner)
         out = {}
         for e in events:
             if e['kind'] == 'channel_message':
                 message = self._channel(cms.get(int(e['id'])), channels)
             else:
-                message = self._direct(db, dms.get(int(e['id'])), peers)
+                message = self._direct(dms.get(int(e['id'])), peers)
             if message is None:
                 continue
             decision = evaluate(message, ctx, own)
@@ -104,26 +110,20 @@ class NotificationBacklog:
                 'sender': row['sender'], 'content': row['content'],
                 'timestamp': row['timestamp'], 'txt_type': row['txt_type'], 'is_own': False}
 
-    def _direct(self, db, row, peers) -> Optional[dict]:
+    @staticmethod
+    def _direct(row, peers: Dict[str, dict]) -> Optional[dict]:
         pk = (row or {}).get('contact_pubkey') or ''
-        if len(pk) != 64 or row['direction'] != 'in':
-            return None
-        if pk not in peers:
-            found = db.dm_summaries(pk, chat_only=not self._owner)
-            peers[pk] = found[0] if found else None
-            if found and found[0].get('peer_type') == 3:
-                peers[pk] = dict(found[0], room=db.get_room(pk) or {})
-        peer = peers[pk]
-        if peer is None or row['timestamp'] <= (peer['read_ts'] or 0):
+        peer = peers.get(pk)
+        if peer is None or row['direction'] != 'in' or row['timestamp'] <= (peer['read_ts'] or 0):
             return None
         message = {'type': 'dm', 'id': row['id'], 'contact_pubkey': pk,
                    'sender': peer.get('name') or pk[:12], 'content': row['content'],
                    'timestamp': row['timestamp'], 'txt_type': row['txt_type'] or 0}
-        if 'room' in peer:
+        if peer['peer_type'] == ROOM_TYPE:
             author = row.get('author') or {}
             message.update(room=True, room_muted=bool(peer.get('room_muted')),
                            author=author.get('name'), author_prefix=row.get('author_prefix'),
-                           room_shared=True, backlog=_late_post(row, peer['room']))
+                           room_shared=True, backlog=_late_post(row, peer))
         return message
 
 

@@ -141,10 +141,32 @@ def test_empty_string_clears_the_profile(client, db):
     assert patch('')['conversation']['notify_profile'] is None
 
 
+# -- J3 in the document
+
+def test_every_write_about_the_radio_takes_the_header():
+    for path, item in openapi.build()['paths'].items():
+        for method, o in item.items():
+            header = [p for p in o.get('parameters', []) if p['name'] == 'X-MC-Radio']
+            covered = method not in openapi.SAFE and not path.startswith('/api/v1/auth/')
+            assert len(header) == covered, (method, path)
+            if covered:
+                assert header[0]['in'] == 'header' and not header[0]['required']
+                assert '409' in o['responses']
+
+
+def test_an_anonymous_request_for_the_bare_prefix(make_app):
+    app = make_app(auth='on')
+    app.auth.reset_password('owner password 1')
+    body = app.test_client().get('/api/v1').get_json()
+    assert isinstance(body['error'], dict)
+
+
 # -- J12 one error shape ----------------------------------------------------------------
 
 @pytest.mark.parametrize('path,shape', [
     ('/api/v1/auth/token', {'error': {'code': 'length_required', 'message': 'length required'}}),
+    ('/api/v1', {'error': {'code': 'length_required', 'message': 'length required'}}),
+    ('/api/v1x', {'success': False, 'error': 'length_required'}),
     ('/login', {'success': False, 'error': 'length_required'}),
 ])
 def test_refusals_before_the_app_have_the_shape_of_their_api(path, shape):
@@ -155,8 +177,9 @@ def test_refusals_before_the_app_have_the_shape_of_their_api(path, shape):
     assert got['status'].startswith('411') and json.loads(b''.join(body)) == shape
 
 
-def test_startup_answer_in_the_v1_shape():
+@pytest.mark.parametrize('path', [b'/api/v1/server', b'/api/v1', b'/api/v1?x=1'])
+def test_startup_answer_in_the_v1_shape(path):
     from app.web import startup
-    raw = startup.response(b'GET /api/v1/server HTTP/1.1\r\n\r\n', 'x')
+    raw = startup.response(b'GET ' + path + b' HTTP/1.1\r\n\r\n', 'x')
     assert b' 503 ' in raw.split(b'\r\n', 1)[0] + b' '
     assert json.loads(raw.split(b'\r\n\r\n', 1)[1])['error']['code'] == 'upgrading'

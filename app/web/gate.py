@@ -335,7 +335,7 @@ def _refuse(environ, start_response, status: int, code: str):
     (/api/v1 or 2.x). Never WWW-Authenticate: the Android wrapper would open
     a Basic-auth dialog."""
     path = environ.get('PATH_INFO') or ''
-    if path.startswith('/api/v1/'):
+    if path == '/api/v1' or path.startswith('/api/v1/'):
         body = '{"error": {"code": "%s", "message": "%s"}}' % (code, code.replace('_', ' '))
     else:
         body = '{"success": false, "error": "%s"}' % code

@@ -29,7 +29,7 @@ from app.services.operations import NotCancellable, OperationCancelled, TooManyO
 from app.services.paths import NoAdvertPath
 from app.services.regions import RegionExists, RegionNotFound
 from app.services.repeaters import ContactNotFound, RegionMoveRefused, RepeaterBusy
-from app.services.sends import ClientIdReused, SendInProgress
+from app.services.sends import ClientIdReused, MessageGone, RadioChanged, SendInProgress
 from app.services.rooms import LoginRequired, NotARoom, ReadOnly, RoomPasswordUnreadable
 
 logger = logging.getLogger(__name__)
@@ -59,6 +59,8 @@ EXCEPTIONS = {
     RoomPasswordUnreadable: (409, 'password_unreadable', None, 0),
     ClientIdReused: (409, 'client_id_reused', None, 0),
     SendInProgress: (409, 'send_in_progress', None, 2),
+    RadioChanged: (409, 'radio_changed', None, 0),
+    MessageGone: (410, 'message_deleted', None, 0),
     NotResendable: (409, 'not_resendable', None, 0),
     FirmwareTooOld: (409, 'firmware_too_old', None, 0),
     NotARoom: (404, 'not_found', None, 0),

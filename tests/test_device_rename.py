@@ -57,7 +57,7 @@ class FakeFirmware:
     def send_appstart(self):
         return ('appstart',)
 
-    def send_chan_msg(self, channel_idx, text):
+    def send_chan_msg(self, channel_idx, text, timestamp=None):
         return ('send_chan_msg', channel_idx, text)
 
     def run(self, command):

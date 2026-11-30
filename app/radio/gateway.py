@@ -91,7 +91,8 @@ class RadioGateway:
         """Run ``coro`` on the loop from another thread and wait for its result."""
         if self.stopping or not self.loop or not self.loop.is_running():
             coro.close()
-            raise RuntimeError("DeviceManager event loop not running")
+            from app.radio.commands import NotConnected
+            raise NotConnected("DeviceManager event loop not running")
         future = asyncio.run_coroutine_threadsafe(coro, self.loop)
         return future.result(timeout=timeout)
 

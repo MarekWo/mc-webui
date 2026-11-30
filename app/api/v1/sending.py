@@ -9,7 +9,10 @@ owner allows viewers to send (``viewer_can_send``).
 
 ``client_id`` (optional, the client's own id of this send) makes a repeat
 after a lost answer safe: 200 with the first message and nothing on air
-(app/services/sends.py).
+(app/services/sends.py). A repeat is answered before its conversation or
+recipient is looked up: either may be gone by then. Every send carries what
+the request saw when it came in (radio, database, channel) and goes out only
+if that still holds (409 radio_changed).
 
 A failed send raises what app/api/v1/errors.py maps: 503 not connected,
 504 no answer (the message may still have gone out), 502 refused by the
@@ -22,8 +25,9 @@ from flask import current_app, jsonify, request
 
 from app.api.v1 import api_v1_bp, dto
 from app.api.v1.errors import error
+from app.api.v1.radio_guard import expected
 from app.api.v1.rooms import room_view
-from app.auth.guard import current_principal, current_role
+from app.auth.guard import client_ip, current_principal, current_role
 from app.auth.service import principal_key
 from app.domain.messages import check_text
 from app.radio.commands import NotConnected, RadioRejected, RadioTimeout
@@ -32,7 +36,8 @@ from app.services.conversations import (DM_OWNER_ONLY, ROOM_TYPE, ConversationSe
 
 from app.services.messaging import FirmwareTooOld, NotResendable
 from app.services.rooms import LoginRequired, ReadOnly
-from app.services.sends import NotSent, check_client_id, send_once
+from app.services.sends import (MessageGone, NotSent, RadioChanged, check_client_id, previous,
+                                send_once)
 
 ROOM_NOT_SHARED = 'Posting in this room is owner-only'
 
@@ -54,12 +59,13 @@ def _raise_for(result: dict) -> None:
     """Raise what errors.py maps; NotSent around it when nothing went out."""
     kind = result.get('error_kind')
     text = result.get('error') or 'Send failed'
-    if kind == 'timeout':
-        failure = RadioTimeout(text)
+    issued = {'timeout': RadioTimeout, 'device': RadioRejected}
+    if kind in issued:                    # the command was given, unless it says not
+        failure = issued[kind](text)
         if result.get('not_sent'):
             raise NotSent(failure)
         raise failure
-    failures = {'not_connected': NotConnected, 'device': RadioRejected,
+    failures = {'not_connected': NotConnected, 'radio_changed': RadioChanged,
                 'not_found': LookupError, 'ambiguous': ValueError, 'invalid': ValueError,
                 'not_resendable': NotResendable, 'firmware': FirmwareTooOld}
     if kind in failures:
@@ -67,14 +73,34 @@ def _raise_for(result: dict) -> None:
     raise RuntimeError(text)              # 500 internal_error, text not shown
 
 
+def caller_key() -> str:
+    """Whose client ids these are: the device, the session, else the address
+    (everyone without a login would share one set)."""
+    key = principal_key(current_principal())
+    return f'{key}@{client_ip()}' if key in ('auth_off', 'anonymous') else key
+
+
+def sent_message(service, message_id, status):
+    """The answer of a send that went through, now or at its first attempt."""
+    try:
+        space, row = service.message(message_id)
+    except LookupError:
+        raise MessageGone('it was sent; it has been deleted since, or is hidden now') from None
+    return jsonify({'message': dto.message(space, row)}), status
+
+
 @api_v1_bp.route('/conversations/<conversation_id>/messages', methods=['POST'])
 def send_message(conversation_id):
     # Unfiltered on purpose: a viewer's DM to a repeater is a 403, not a 404
     service = ConversationService(lambda: current_app.db)
-    service.get(conversation_id)                       # 404 for unknown or blocked
     body = _body()
     text = check_text(body.get('text'))
     client_id = check_client_id(body.get('client_id'))
+    caller = caller_key()
+    done = previous(current_app.db, caller, client_id, conversation_id, text)
+    if done is not None:
+        return sent_message(service, done, 200)
+    service.get(conversation_id)                       # 404 for unknown or blocked
     kind, key = parse_conversation(conversation_id)
     manager = current_app.device_manager
     if kind == 'c':
@@ -84,7 +110,7 @@ def send_message(conversation_id):
         space = 'cm'
 
         def transmit():
-            return manager.send_channel_message(slot, text)
+            return manager.send_channel_message(slot, text, expect=expected(key))
     else:
         space = 'dm'
         peer_type = recipient_type(current_app.db, manager, key)
@@ -102,7 +128,7 @@ def send_message(conversation_id):
                 if rooms is None:
                     raise NotSent(NotConnected('the radio is not connected'))
                 try:
-                    return rooms.post(key, text)        # 409 login_required / read_only
+                    return rooms.post(key, text, expect=expected())   # 409 login_required / read_only
                 except (LoginRequired, ReadOnly) as e:
                     raise NotSent(e)
         else:
@@ -110,7 +136,7 @@ def send_message(conversation_id):
                 return error('forbidden', 403, DM_OWNER_ONLY, required_role='owner')
 
             def transmit():
-                return manager.send_dm(key, text)
+                return manager.send_dm(key, text, expect=expected())
 
     def send():
         if not getattr(manager, 'is_connected', False):
@@ -120,10 +146,8 @@ def send_message(conversation_id):
             _raise_for(result)
         return f"{space}:{result['id']}"
 
-    message_id, sent = send_once(current_app.db, principal_key(current_principal()), client_id,
-                                 conversation_id, text, send)
-    space, row = service.message(message_id)
-    return jsonify({'message': dto.message(space, row)}), 201 if sent else 200
+    message_id, sent = send_once(current_app.db, caller, client_id, conversation_id, text, send)
+    return sent_message(service, message_id, 201 if sent else 200)
 
 
 @api_v1_bp.route('/conversations/<conversation_id>/read', methods=['POST'])

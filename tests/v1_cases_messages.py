@@ -28,6 +28,13 @@ def _radio(reply):
     return setup
 
 
+def _resent_and_deleted(ctx):
+    _own(ctx)
+    r = ctx.client.post(f"{V1}/messages/{ctx.vars['own']}/resend", json={'client_id': 'r-1'})
+    assert r.status_code == 200
+    ctx.db.delete_channel_messages(1)
+
+
 def _viewers_send(ctx):
     _own(ctx)
     ctx.app.auth.set_viewer_can_send(True)
@@ -66,6 +73,8 @@ def cases(Case):
         Case('POST', resend, 400, 'owner', radio=True, setup=_own, json={'client_id': 'a b'},
              url=f'{V1}/messages/{{own}}/resend'),
         Case('POST', resend, 404, 'owner', radio=True, url=f'{V1}/messages/cm:999/resend'),
+        Case('POST', resend, 410, 'owner', radio=True, setup=_resent_and_deleted,
+             json={'client_id': 'r-1'}, url=f'{V1}/messages/{{own}}/resend'),
         Case('POST', resend, 409, 'owner', setup=_own, url=f'{V1}/messages/{{other}}/resend',
              check=lambda ctx, b: b['error']['code'] == 'not_resendable'),
         Case('POST', resend, 409, 'owner', setup=_own, url=f'{V1}/messages/{{dm}}/resend',

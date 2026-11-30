@@ -672,8 +672,8 @@ class DeviceManager:
                        hash_size: int = 1, transport_codes: str = None):
         return self.messaging._process_echo(pkt_payload, path, snr, hash_size, transport_codes)
 
-    def send_channel_message(self, channel_idx: int, text: str):
-        return self.messaging.send_channel_message(channel_idx, text)
+    def send_channel_message(self, channel_idx: int, text: str, expect=None):
+        return self.messaging.send_channel_message(channel_idx, text, expect=expect)
 
     def resend_channel_message(self, msg_id: int):
         return self.messaging.resend_channel_message(msg_id)
@@ -1575,7 +1575,8 @@ class DeviceManager:
     def _resolve_dm_recipient(self, key: str):
         return self.direct._resolve_dm_recipient(key)
 
-    def send_dm(self, recipient_pubkey: str, text: str, timestamp: Optional[int] = None):
+    def send_dm(self, recipient_pubkey: str, text: str, timestamp: Optional[int] = None,
+                expect=None):
         if timestamp is None:
             # A room server (R18 review M2): its replay guard wants the post
             # timestamp RoomService computes, also from the 2.x DM route
@@ -1585,8 +1586,8 @@ class DeviceManager:
                 logger.debug(f"Room timestamp not computed: {e}")
                 timestamp = None
         if timestamp is None:
-            return self.direct.send_dm(recipient_pubkey, text)
-        return self.direct.send_dm(recipient_pubkey, text, timestamp=timestamp)
+            return self.direct.send_dm(recipient_pubkey, text, expect=expect)
+        return self.direct.send_dm(recipient_pubkey, text, timestamp=timestamp, expect=expect)
 
     def cancel_dm_retry(self, dm_id: int) -> Dict:
         """Cancel a DM's running retries (DirectMessagingService, R11)."""
@@ -2042,6 +2043,8 @@ class DeviceManager:
             self.regions.set_flood_scope_key(key_hex)
         except RadioTimeout as e:
             return {'success': False, 'error': str(e), 'timed_out': True}
+        except NotConnected as e:
+            return {**failure(e), 'not_connected': True}
         except Exception as e:
             return failure(e)
         return {'success': True}

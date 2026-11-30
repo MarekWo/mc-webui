@@ -16,6 +16,7 @@ from app.config import runtime_config
 from app.domain.packets import (
     compute_packet_hash,
     compute_pkt_payload,
+    _payload_from_raw_packet,
     decode_path_len,
     transport_codes_from_raw_packet,
 )
@@ -157,8 +158,8 @@ def path_shape(path_len) -> tuple:
 
 
 class _Keys:
-    """Channel keys for a batch of rows: by the row's channel id, else by its
-    slot. 2.x looks only at the slot, and rebuilds a message of a channel that
+    """Payloads of a batch of rows. Channel keys: by the row's channel id, else
+    by its slot. 2.x looks only at the slot, and rebuilds a message of a channel that
     has left its slot with the next channel's key (a wrong hash)."""
 
     def __init__(self, db):
@@ -170,12 +171,17 @@ class _Keys:
                     self._by_id[ch['channel_id']] = ch['secret']
 
     def payload(self, row: dict) -> Optional[str]:
-        """The row's payload, or None: one malformed row must not fail a page."""
+        """The row's payload (hex), or None: one malformed row must not fail a
+        page. An own message before its first echo: the payload of the packet
+        as it was sent, which is stored for resends."""
         slot = row.get('channel_idx') or 0
         key = (self._by_id.get(row['channel_id']) if row.get('channel_id')
                else self._by_slot.get(slot))
         try:
-            return row_pkt_payload(row, {slot: key} if key else {}) or None
+            found = row_pkt_payload(row, {slot: key} if key else {})
+            if not found and row.get('is_own'):
+                found = _payload_from_raw_packet(row.get('raw_packet'))
+            return found if isinstance(found, str) and found else None
         except Exception as e:          # bad key, out-of-range timestamp, odd raw JSON
             logger.debug(f"No payload for channel message #{row.get('id')}: {type(e).__name__}")
             return None
@@ -184,27 +190,31 @@ class _Keys:
 def attach(db, rows: List[Dict]) -> None:
     """Put ``hops``, ``hash_size``, ``region``, ``packet_hash``, ``can_resend``
     and ``echo_count`` (J7) on channel message rows of the read model: four
-    reads for all the rows."""
+    reads for all the rows. A value that cannot be told stays None."""
     rows = [r for r in rows if r is not None]
     if not rows:
         return
     full = db.get_channel_messages_by_ids(sorted({r['id'] for r in rows}))
     keys = _Keys(db)
     payloads = {i: keys.payload(row) for i, row in full.items()}
-    echoes_by_payload = db.get_echoes_for_payloads(sorted({p for p in payloads.values() if p}))
+    heard = db.echo_summaries(sorted({p for p in payloads.values() if p}))
     regions = db.list_regions()
     for r in rows:
         row, payload = full.get(r['id']) or {}, payloads.get(r['id'])
-        echoes = echoes_by_payload.get(payload) or []
+        echoes = heard.get(payload) or {'count': 0, 'transport_codes': None}
         try:
-            region = resolve_message_region(row, payload, echoes, regions)
-        except ValueError:              # stored payload or codes that are not hex
+            region = resolve_message_region(row, payload, [echoes], regions)
+        except Exception:               # stored payload or codes that are not hex
             region = None
+        try:
+            packet_hash = compute_packet_hash(payload) if payload else None
+        except Exception:
+            packet_hash = None
         r['hops'], r['hash_size'] = path_shape(row.get('path_len'))
         r['region'] = region
-        r['packet_hash'] = compute_packet_hash(payload) if payload else None
+        r['packet_hash'] = packet_hash
         r['can_resend'] = bool(row.get('is_own') and row.get('raw_packet'))
-        r['echo_count'] = len(echoes)
+        r['echo_count'] = echoes['count']
 
 
 def echoes_of(db, message_id: int, limit: int = MAX_ECHOES) -> tuple:

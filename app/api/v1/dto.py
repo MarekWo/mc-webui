@@ -8,6 +8,7 @@ every viewer route looking for secrets.
 
 import calendar
 import json
+import math
 import time
 from typing import Dict, Optional
 
@@ -21,7 +22,7 @@ def _int(value) -> Optional[int]:
         return None
     try:
         return int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):     # inf
         return None
 
 
@@ -29,9 +30,14 @@ def _num(value) -> Optional[float]:
     if value is None or isinstance(value, bool):
         return None
     try:
-        return float(value)
-    except (TypeError, ValueError):
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
         return None
+    return number if math.isfinite(number) else None    # JSON has no Infinity or NaN
+
+
+def _str(value) -> Optional[str]:
+    return value if isinstance(value, str) else None
 
 
 def _unix(value) -> Optional[int]:
@@ -79,16 +85,16 @@ def direct_message(row: Dict) -> Dict:
     own = row.get('direction') == 'out'
     delivery = None
     if own:
-        # An ACK row means delivered, whatever the stored status says (as 2.x)
+        # An ACK row of this DM means delivered, whatever the stored status says
         acked = row.get('ack_id') is not None
         delivery = {
             'status': 'delivered' if acked else row.get('delivery_status') or 'pending',
             'attempt': _int(row.get('delivery_attempt')),
             'max_attempts': _int(row.get('delivery_max_attempts')),
-            'path': row.get('delivery_path') or None,
+            'path': _str(row.get('delivery_path')) or None,
             'hash_size': _int(row.get('delivery_path_hash_size')) or 1,
             'snr': _num(row.get('ack_snr')),
-            'route': row.get('ack_route') or None,
+            'route': _str(row.get('ack_route')) or None,
         }
     hops, hash_size = path_shape(row.get('path_len'))
     return {
@@ -128,11 +134,13 @@ def message(space: str, row: Dict) -> Dict:
 
 def echo(row: Dict) -> Dict:
     """One heard copy of a channel message's packet."""
-    path = row.get('path') or ''
-    hash_size = _int(row.get('hash_size')) or 1
+    path = _str('' if row.get('path') is None else row['path'])
+    hash_size = row.get('hash_size') or 1
+    if hash_size not in (1, 2, 3):
+        hash_size = None
     return {
         'path': path,
-        'hops': len(path) // (2 * hash_size),
+        'hops': len(path) // (2 * hash_size) if path is not None and hash_size else None,
         'hash_size': hash_size,
         'snr': _num(row.get('snr')),
         'ts': _unix(row.get('received_at')),

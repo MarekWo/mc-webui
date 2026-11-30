@@ -74,6 +74,16 @@ def _reply_was_lost(event) -> bool:
     return payload.get('reason') in ('no_event_received', 'timeout')
 
 
+def failure_kind(event) -> str:
+    """'device' when the radio itself refused (an ERR frame with a code), else
+    'timeout': the reply was lost, or the library failed on the way, and the
+    command may have been carried out."""
+    payload = getattr(event, 'payload', None) or {}
+    if _reply_was_lost(event) or payload.get('error_code') is None:
+        return 'timeout'
+    return 'device'
+
+
 def check(event):
     """Return ``event`` if it is a success; raise RadioTimeout or RadioRejected."""
     if not _event_failed(event):

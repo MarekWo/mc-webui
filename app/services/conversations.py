@@ -251,7 +251,13 @@ class ConversationService:
     def echoes(self, message_id: str) -> Tuple[List[Dict], bool]:
         """(echo rows in the order heard, whether more exist); a DM has none.
         LookupError for a message the caller may not see."""
-        space, row = self.message(message_id)
+        try:
+            space, row_id = parse_message_id(message_id)
+        except ValueError:
+            raise LookupError(f'No message {str(message_id)[:80]!r}') from None
+        row = self._row(space, row_id)
+        if row is None:
+            raise LookupError(f'No message {message_id}')
         if space != 'cm':
             return [], False
         return message_meta.echoes_of(self._db(), row['id'])

@@ -217,6 +217,7 @@ class Case:
     check: Optional[Callable] = None
     radio: bool = False
     name: str = ''
+    headers: Optional[Dict[str, str]] = None
 
     @property
     def id(self):
@@ -306,6 +307,11 @@ def _sent_before(ctx):
     r = ctx.client.post(f"{V1}/conversations/{ctx.vars['conv']}/messages",
                         json={'text': 'hi', 'client_id': 'a-1'})
     assert r.status_code == 201
+
+
+def _sent_and_deleted(ctx):
+    _sent_before(ctx)
+    ctx.db.delete_channel_messages(1)
 
 
 def _missed(ctx):
@@ -555,6 +561,9 @@ CASES = [
     Case('POST', f'{V1}/conversations/{{conversation_id}}/messages', 409, 'owner', radio=True,
          setup=_sent_before, url=f'{V1}/conversations/{{conv}}/messages', name='reused id',
          json={'text': 'other', 'client_id': 'a-1'}),
+    Case('POST', f'{V1}/conversations/{{conversation_id}}/messages', 410, 'owner', radio=True,
+         setup=_sent_and_deleted, url=f'{V1}/conversations/{{conv}}/messages',
+         json={'text': 'hi', 'client_id': 'a-1'}),
     Case('POST', f'{V1}/conversations/{{conversation_id}}/messages', 201, 'viewer', radio=True,
          setup=_viewers_send, url=f'{V1}/conversations/{{conv}}/messages', name='viewer may send',
          json={'text': 'hi'}),
@@ -725,6 +734,10 @@ def guard_cases():
         if '409' in responses and path.startswith(f'{V1}/auth/') and path != f'{V1}/auth/me':
             out.append(Case(method.upper(), path, 409, 'auth_off', name='auth off',
                             json={} if method not in openapi.SAFE else None))
+        if any(p['name'] == openapi.RADIO_HEADER for p in o.get('parameters', [])):
+            out.append(Case(method.upper(), path, 409, 'owner', name='another radio', json={},
+                            headers={openapi.RADIO_HEADER: 'cd' * 32},
+                            check=lambda ctx, b: b['error']['code'] == 'radio_changed'))
     return out
 
 
@@ -766,6 +779,8 @@ def run_case(case: Case, request, make_app, db):
         case.setup(ctx)
     body = case.json(ctx) if callable(case.json) else case.json
     kwargs = {} if body is None else {'json': body}
+    if case.headers:
+        kwargs['headers'] = case.headers
     resp = ctx.client.open(_url(case, ctx), method=case.method, **kwargs)
     return ctx, resp
 

@@ -121,6 +121,8 @@ def test_the_values(client, seeded):
     assert of('no_ts', 'packet_hash', 'echoes') == (None, 0)
     assert of('foreign_region', 'region', 'echoes') == (None, 1)
     assert of('own', 'region', 'can_resend') == ('pl', True)     # before any echo
+    assert of('own', 'packet_hash') == (
+        compute_packet_hash(compute_pkt_payload(KEY, 1006, 0, 'Me: mine')),)
     assert of('own_bare', 'packet_hash', 'can_resend') == (None, False)
     expected = compute_packet_hash(compute_pkt_payload(KEY, 1001, 0, 'Kosu: old '))
     assert of('old', 'packet_hash') == (expected,)
@@ -173,6 +175,59 @@ def test_one_bad_row_does_not_fail_the_page(client, db, seeded):
     assert client.get(f'/api/v1/messages/cm:{bad[-1]}/echoes').status_code == 200
 
 
+def test_an_own_message_before_its_first_echo(client, db, seeded):
+    payload = compute_pkt_payload(KEY, 7000, 0, 'Me: just sent')
+    mid = db.insert_channel_message(1, 'Me', 'just sent', 7000, is_own=True)
+    raw = _build_grp_txt_raw_packet(payload, scope_key_hex=derive_scope_key_hex('pl-ma'))
+    db.update_message_raw_packet(mid, raw)
+    m = client.get(f'/api/v1/messages/cm:{mid}').get_json()['message']
+    assert (m['packet_hash'], m['region']) == (compute_packet_hash(payload), 'pl-ma')
+    assert 'packet_hash' not in meta(client, [mid])[str(mid)]        # 2.x as before
+
+
+def test_damaged_rows_give_nulls(client, db, seeded):
+    def set_(table, column, value, where):
+        with db._connect() as conn:
+            conn.execute(f'UPDATE {table} SET {column} = ? WHERE {where}', (value,))
+
+    def blob(n, **kw):
+        mid, p = received(db, f'bad {n}', 8000 + n, stored=True)
+        db.insert_echo(p, path='0102', snr=1.0, transport_codes='11220000')
+        return mid, p
+    a, _ = blob(1)
+    set_('channel_messages', 'pkt_payload', b'\xff\x00', f'id = {a}')
+    b, pb = blob(2)
+    set_('echoes', 'transport_codes', b'\xff\x00', f"pkt_payload = '{pb}'")
+    c, pc = blob(3)
+    set_('echoes', 'path', b'\xff\x00', f"pkt_payload = '{pc}'")
+    d, pd = blob(4)
+    set_('echoes', 'hash_size', -1, f"pkt_payload = '{pd}'")
+    e, pe = blob(5)
+    set_('echoes', 'snr', float('inf'), f"pkt_payload = '{pe}'")
+    set_('channel_messages', 'snr', float('-inf'), f'id = {e}')
+    set_('channel_messages', 'raw_packet', b'\x15', f"id = {seeded['own']}")
+    set_('channel_messages', 'pkt_payload', None, f"id = {seeded['own']}")
+    v1 = {m['id']: m for m in page(client)}
+    assert v1[f'cm:{a}']['packet_hash'] is None and v1[f'cm:{a}']['echoes'] == 0
+    assert v1[f'cm:{b}']['region'] is None and v1[f'cm:{b}']['echoes'] == 1
+    assert v1[f'cm:{e}']['snr'] is None
+    for mid, want in ((a, None), (b, ('0102', 2, 1, 1.0)), (c, (None, None, 1, 1.0)),
+                      (d, ('0102', None, None, 1.0)), (e, ('0102', 2, 1, None))):
+        r = client.get(f'/api/v1/messages/cm:{mid}/echoes')
+        assert r.status_code == 200 and 'Infinity' not in r.get_data(as_text=True)
+        got = [(x['path'], x['hops'], x['hash_size'], x['snr']) for x in r.get_json()['echoes']]
+        assert got == ([want] if want else [])
+    r = client.post(f"/api/v1/messages/cm:{seeded['own']}/resend")
+    assert r.status_code == 409
+
+
+def test_numbers_json_has_no_word_for():
+    from app.api.v1 import dto
+    for bad in (float('inf'), float('-inf'), float('nan'), b'x', 'x', True):
+        assert dto._num(bad) is None and dto._int(bad) is None
+    assert dto._num(2) == 2.0
+
+
 # ---------------------------------------------------------------- cost
 
 def count_statements(db, monkeypatch, fn):
@@ -209,6 +264,15 @@ def test_the_query_count_does_not_grow(client, db, seeded, monkeypatch):
     client.get('/api/v1/conversations')      # the notification context is cached
     after = len(count_statements(db, monkeypatch, lambda: client.get('/api/v1/conversations')))
     assert after == before
+
+
+def test_echoes_are_counted_not_read(client, db, seeded, monkeypatch):
+    def no(*a, **k):
+        raise AssertionError('every echo row read')
+    monkeypatch.setattr(db, 'get_echoes_for_payloads', no)
+    assert {m['id']: m for m in page(client)}[f"cm:{seeded['new']}"]['region'] == 'pl'
+    monkeypatch.setattr(message_meta, 'attach', no)
+    assert len(echoes(client, f"cm:{seeded['new']}")[1]['echoes']) == 2
 
 
 def test_a_full_page_of_old_messages_is_cheap(db):
@@ -249,6 +313,9 @@ def test_dm_delivery_equals_2x(client, db):
         f'/api/dm/messages?conversation_id=pk_{PK}').get_json()['messages']}
     for mid in (acked, failed, waiting, late, no_code):
         d, old = v1[f'dm:{mid}']['delivery'], two[mid]
+        if mid == late:         # an ACK of nobody: its four-byte code may be another message's
+            assert (d['status'], d['snr'], d['route']) == ('failed', None, None)
+            continue
         assert d['status'] == old.get('status', 'pending')
         assert d['snr'] == old.get('delivery_snr')
         assert d['route'] == (old.get('delivery_route') or None)
@@ -257,7 +324,6 @@ def test_dm_delivery_equals_2x(client, db):
     assert v1[f'dm:{acked}']['delivery'] == {
         'status': 'delivered', 'attempt': 2, 'max_attempts': 4, 'path': 'aabb', 'hash_size': 2,
         'snr': 7.25, 'route': 'FLOOD'}
-    assert v1[f'dm:{late}']['delivery']['status'] == 'delivered'
     got = v1[f'dm:{incoming}']
     assert (got['hops'], got['hash_size']) == (1, 3) and got['delivery'] is None
     for m in v1.values():
@@ -266,22 +332,24 @@ def test_dm_delivery_equals_2x(client, db):
 
 def test_the_newest_ack_counts(client, db):
     mid = db.insert_direct_message(PK, 'out', 'a', 1, expected_ack='ack1')
-    db.insert_ack('ack1', snr=1.0, route_type='OLD')
+    db.insert_ack('ack1', snr=1.0, route_type='OLD', dm_id=mid)
     with db._provider.transaction() as conn:
         conn.execute("UPDATE acks SET received_at = '2020-01-01 00:00:00'")
-    db.insert_ack('ack1', snr=2.0, route_type='NEW')
+    db.insert_ack('retry', snr=2.0, route_type='NEW', dm_id=mid)      # a later attempt's code
+    db.insert_ack('ack1', snr=3.0, route_type='NOBODY')
     d = client.get(f'/api/v1/messages/dm:{mid}').get_json()['message']['delivery']
     assert (d['snr'], d['route']) == (2.0, 'NEW')
 
 
-def test_an_ack_without_a_dm_id_is_news_of_its_dm(db, seeded):
+def test_an_ack_without_a_dm_id_is_no_news(db, seeded):
     mid = db.insert_direct_message(PK, 'out', 'a', 1, expected_ack='ack1')
     db.insert_direct_message(PK, 'in', 'b', 2, expected_ack='ack9')
     start = db.event_cursor()
     db.insert_ack('ack9', snr=1.0)
     db.insert_ack('', snr=1.0)
-    assert types_after(db, start) == []
     db.insert_ack('ack1', snr=1.0)
+    assert types_after(db, start) == []
+    db.insert_ack('ack1', snr=1.0, dm_id=mid)
     events = db.read_events(start).events
     assert [(e['type'], e['id'], e['conversation']) for e in events] == [
         ('message.updated', str(mid), f'd:{PK}')]
@@ -435,6 +503,17 @@ def test_not_resendable(resend, client, db, device, seeded):
     assert resend(mid='cm:99999')[0] == 404 and on_air(device) == []
 
 
+def test_a_message_deleted_meanwhile(resend, device, db, monkeypatch):
+    def delete(**k):                # right after the packet went out
+        with db._connect() as conn:
+            conn.execute('DELETE FROM channel_messages')
+    monkeypatch.setattr(device.dm.messaging, '_register_pending_echo', delete)
+    for _ in range(2):
+        status, body = resend('r1')
+        assert (status, body['error']['code']) == (410, 'message_deleted')
+    assert len(on_air(device)) == 1
+
+
 def test_old_firmware_and_no_radio(resend, device):
     device.dm._fw_ver_code = 12
     status, body = resend('r1')
@@ -471,7 +550,8 @@ def test_a_lost_reply_is_not_resent(resend, device):
     assert resend('r1')[0] == 504 and len(on_air(device)) == 1
     device.commands.reply('send', REFUSED)
     assert resend('r2')[0] == 502
-    assert resend('r2')[0] == 200 and len(on_air(device)) == 3
+    assert resend('r2')[0] == 502 and len(on_air(device)) == 2
+    assert resend('r3')[0] == 200 and len(on_air(device)) == 3
 
 
 def test_a_send_and_a_resend_do_not_share_an_id(resend, client, db, device, seeded):

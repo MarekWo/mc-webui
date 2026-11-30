@@ -13,10 +13,13 @@ import json
 import logging
 import time
 import uuid
+from concurrent.futures import TimeoutError as FuturesTimeoutError
 from typing import Dict, List, Optional
 
 from app.domain.contacts import _to_str
-from app.radio.commands import _event_error_text, _event_failed, _reply_was_lost
+from app.radio.commands import (
+    NotConnected, _event_error_text, _event_failed, _reply_was_lost, failure_kind,
+)
 from app.radio.raw import wait_for_dispatcher
 from app.services.base import RadioService
 
@@ -76,7 +79,7 @@ class DirectMessagingService(RadioService):
                                 f'via Contacts page.')}
 
     def send_dm(self, recipient_pubkey: str, text: str,
-                timestamp: Optional[int] = None) -> Dict:
+                timestamp: Optional[int] = None, expect=None) -> Dict:
         """Send a direct message with background retry. Returns result dict.
 
         ``timestamp`` (unix seconds) overrides the send time: a room post
@@ -86,6 +89,12 @@ class DirectMessagingService(RadioService):
         status without parsing the text: 'not_connected', 'not_found' and
         'ambiguous' (the recipient), 'timeout' and 'device' (the radio's
         reply), 'exception'.
+
+        ``expect`` (/api/v1, app/services/sends.py Expected): what the request
+        saw when it came in, checked right before the packet command
+        ('radio_changed', nothing sent). With it the bridge giving up is
+        'timeout' and a radio loop that is not running 'not_connected'; 2.x
+        callers get 'exception' for both, as before.
         """
         if not self._radio.is_connected:
             return {'success': False, 'error_kind': 'not_connected',
@@ -104,10 +113,23 @@ class DirectMessagingService(RadioService):
             if timestamp is None:
                 timestamp = int(time.time())
 
-            event = self._radio.execute(
-                self.mc.commands.send_msg(contact, text,
-                                          timestamp=timestamp, attempt=0)
-            )
+            mc = self.mc
+            if expect is not None:
+                refused = expect.refusal(self._radio, mc, self._database())
+                if refused:
+                    return refused
+            try:
+                event = self._radio.execute(
+                    mc.commands.send_msg(contact, text, timestamp=timestamp, attempt=0))
+            except (NotConnected, FuturesTimeoutError) as e:
+                if expect is None:
+                    raise
+                if isinstance(e, NotConnected):
+                    return {'success': False, 'error_kind': 'not_connected', 'error': str(e)}
+                logger.error(f"send_msg to {recipient_pubkey[:12]} timed out")
+                return {'success': False, 'timed_out': True, 'error_kind': 'timeout',
+                        'error': 'No reply from the device (timeout); '
+                                 'the message may still have gone out'}
 
             event_data = getattr(event, 'payload', None) or {}
 
@@ -119,7 +141,8 @@ class DirectMessagingService(RadioService):
                 if _reply_was_lost(event):
                     return {'success': False, 'timed_out': True, 'error_kind': 'timeout',
                             'error': 'Device error sending DM: device not responding (timeout)'}
-                return {'success': False, 'error_kind': 'device',
+                return {'success': False,
+                        'error_kind': 'device' if expect is None else failure_kind(event),
                         'error': f'Device error sending DM: {_event_error_text(event)}'}
 
             ack = _to_str(event_data.get('expected_ack'))

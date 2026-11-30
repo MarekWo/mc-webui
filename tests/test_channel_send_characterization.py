@@ -139,11 +139,11 @@ class TestSendUnscoped:
     def test_commands_in_order_with_exact_arguments(self, radio):
         radio.dm.send_channel_message(IDX, 'hello')
 
-        # No sender prefix and no timestamp: the firmware (here the library)
-        # stamps its own clock and prepends the node name itself.
+        # No sender prefix: the firmware prepends the node name itself. The
+        # timestamp is ours, so the snapshot is of the packet on air.
         assert radio.commands.calls == [
             Call('set_flood_scope', (ZERO_KEY,), {}),
-            Call('send_chan_msg', (IDX, 'hello'), {}),
+            Call('send_chan_msg', (IDX, 'hello'), {'timestamp': TS}),
             Call('get_channel', (IDX,), {}),
         ]
 
@@ -241,7 +241,7 @@ class TestSendScoped:
 
         assert radio.commands.calls[:2] == [
             Call('set_flood_scope', (bytes.fromhex(pl_scope),), {}),
-            Call('send_chan_msg', (IDX, 'hello'), {}),
+            Call('send_chan_msg', (IDX, 'hello'), {'timestamp': TS}),
         ]
 
     def test_raw_packet_is_transport_flood_with_the_region_stamp(self, radio, db, pl_scope):
@@ -654,9 +654,9 @@ class TestEchoEndToEnd:
         assert db.get_channel_message_by_id(msg_id)['pkt_payload'] is None
         assert [e['direction'] for e in echo_rows(db, late)] == ['incoming']
 
-    def test_timestamp_is_taken_after_the_send_returns(self, radio, db):
-        """Raw notes section 6 item 2: a slow send shifts the candidate window
-        away from the timestamp the firmware put in the packet."""
+    def test_timestamp_is_the_one_in_the_packet(self, radio, db):
+        """Was raw notes section 6 item 2: taken after the send returned, a slow
+        send moved the candidates away from the timestamp on air."""
         def slow_send(call):
             radio.clock.advance(5)
             return OK
@@ -664,10 +664,12 @@ class TestEchoEndToEnd:
 
         result = radio.dm.send_channel_message(IDX, 'hello')
 
-        assert result['timestamp'] == TS + 5
-        expected = radio.dm._pending_echoes[0]['expected_payloads']
-        assert payload(TS, 'hello') not in expected        # firmware's stamp
-        assert payload(TS + 2, 'hello') in expected
+        assert result['timestamp'] == TS
+        assert radio.commands.called('send_chan_msg')[0].kwargs == {'timestamp': TS}
+        entry = radio.dm._pending_echoes[0]
+        assert entry['expected_payloads'] == candidates(TS, 'hello')
+        row = db.get_channel_message_by_id(result['id'])
+        assert row['raw_packet'] == '1500' + payload(TS, 'hello')
 
     @pytest.mark.pinned_bug('new-echo-before-arming-incoming')
     @pytest.mark.db_on_loop_ok   # the echo is injected from inside a command reply on the loop
@@ -708,7 +710,7 @@ def sent(radio, db):
 
 
 class TestResend:
-    def test_sends_the_snapshot_verbatim_without_scope_or_lock(self, radio, sent):
+    def test_sends_the_snapshot_verbatim_without_scope_under_the_lock(self, radio, sent):
         msg_id, raw = sent
         held = []
 
@@ -724,7 +726,7 @@ class TestResend:
         assert radio.commands.calls == [
             Call('send', (bytes([0x41, 0x00]) + bytes.fromhex(raw),
                           [EventType.OK, EventType.ERROR]), {})]
-        assert held == [False]
+        assert held == [True] and not radio.dm._send_lock.locked()
         assert radio.socketio.emits == []
 
     def test_uncorrelated_message_is_rearmed_from_the_snapshot(self, radio, sent):

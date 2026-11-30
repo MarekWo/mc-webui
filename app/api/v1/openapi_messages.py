@@ -1,14 +1,14 @@
 """Message details in the /api/v1 document (G1): echoes, resend, analyzers.
 Imported at the end of openapi.py."""
 
-from app.api.v1.openapi import B, I, NI, NN, NS, S, SCHEMAS, V1, array, obj, op, ref
+from app.api.v1.openapi import B, CLIENT_ID, I, NI, NN, NS, S, SCHEMAS, V1, array, obj, op, ref
 
 SCHEMAS.update({
     'Echo': obj({
-        'path': {**S, 'description': 'Repeaters it came through, hex, hash_size bytes each; '
-                 'empty: straight from the sender'},
-        'hops': I,
-        'hash_size': {**I, 'description': 'Bytes per hop'},
+        'path': {**NS, 'description': 'Repeaters it came through, hex, hash_size bytes each; '
+                 'empty: straight from the sender; null: the stored one is damaged'},
+        'hops': NI,
+        'hash_size': {**NI, 'description': 'Bytes per hop'},
         'snr': NN,
         'ts': {**NI, 'description': 'When it was heard (unix seconds)'},
         'direction': {'type': 'string', 'enum': ['incoming', 'sent'],
@@ -20,9 +20,9 @@ SCHEMAS.update({
         'has_more': B,
     }),
     'ResendRequest': obj({
-        'client_id': {**NS, 'maxLength': 64, 'description': 'As in SendRequest: repeating the '
-                      'resend of this message with the same id never transmits twice. A later '
-                      'resend needs a new id'},
+        'client_id': {**CLIENT_ID, 'description': 'As in SendRequest (use a random UUID): '
+                      'repeating the resend of this message with the same id never transmits '
+                      'twice. A later resend needs a new id'},
     }, required=[]),
     'Analyzer': obj({
         'id': I, 'name': S,
@@ -41,12 +41,14 @@ op('GET', f'{V1}/messages/{{message_id}}/echoes', 'listMessageEchoes',
    description='Empty for a direct message. Re-read after message.echoes_changed.')
 op('POST', f'{V1}/messages/{{message_id}}/resend', 'resendMessage',
    'Put an own channel message on air again', tag='conversations', role='viewer_send',
-   ok=(200, 'MessageEnvelope'), errors=(400, 404, 409, 502, 503, 504), params=MESSAGE_ID,
+   ok=(200, 'MessageEnvelope'), errors=(400, 404, 409, 410, 502, 503, 504), params=MESSAGE_ID,
    body='ResendRequest',
    description='The same packet, so only repeaters that missed it pass it on; no new message. '
                '409 not_resendable: not an own channel message with a stored packet '
-               '(can_resend). 409 firmware_too_old: the radio has no raw send. 504: no answer '
-               'from the radio, it may have gone out.')['requestBody']['required'] = False
+               '(can_resend). 409 firmware_too_old: the radio has no raw send. 502: the radio '
+               'refused, 504: no answer from it; either way the packet may have gone out. 410 '
+               'message_deleted: it was sent, and the message is gone. Repeats with a client_id '
+               'as for sendMessage.')['requestBody']['required'] = False
 op('GET', f'{V1}/analyzers', 'listAnalyzers', 'Packet analyzer links', tag='conversations',
    role='viewer', ok=(200, 'AnalyzerList'),
    description='Owners learn of changes from analyzer.* events; viewers read it again when '
