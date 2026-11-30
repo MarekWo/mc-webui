@@ -113,8 +113,13 @@ keeps answering. What it cannot withstand, with or without a proxy that does not
 
 - a flood of complete requests or connections: CPU, network and the log are finite;
 - while somebody keeps all places for requests without a login busy (24; one address
-  gets at most 18), **new** logins and pairings are answered 503. Who is signed in is
-  not affected;
+  gets at most 18), pages and files that need no login are answered 503; logging in and
+  pairing have 8 places of their own that a slow client cannot hold, but a flood of login
+  attempts can. Who is signed in is not affected;
+- repeated wrong passwords from an address make that address wait, also with the right
+  password: on a shared address a stranger can keep **new** logins out for as long as they
+  go on. Rate-limit per client in the proxy and let it pass the client address on
+  (`MC_TRUST_PROXY`);
 - in demo mode a visitor is a viewer: visitors can use up the visitors' live
   connections (the owner's are kept free) and send messages;
 - with `MC_AUTH=off` everybody is the owner, and none of the above applies.

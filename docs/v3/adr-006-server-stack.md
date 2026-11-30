@@ -172,8 +172,8 @@ Concretely, for R1–R6 and beyond:
    *Revised 2026-11-30:* counting WebSockets did not keep HTTP alive. Under
    gunicorn's `gthread` any unfinished request held a thread too, and a
    Socket.IO connection that joined no namespace was not counted. The budget
-   is now 80 long-lived / 24 without a credential / 8 before the auth frame /
-   16 left, counted where the thread is taken (`app/web/gate.py`), and a
+   is now, of 192 threads (started as needed), 104 long-lived and 88 reserved
+   in small pools, 16 of them for the owner alone, counted where the thread is taken (`app/web/gate.py`), and a
    thread gets only a request that was read (`app/web/worker.py`, a subclass
    of gunicorn's worker). See [architecture.md](../architecture.md), Runtime.
 3. **Radio loop stays in its own thread** (R3 gateway owns it). Routes reach

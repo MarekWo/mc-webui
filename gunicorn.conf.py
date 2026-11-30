@@ -1,6 +1,6 @@
 """gunicorn settings for mc-server (ADR-006, stack A).
 
-One worker: the radio connection cannot be shared by two processes. 128
+One worker: the radio connection cannot be shared by two processes. 192
 threads: each open WebSocket holds one for its life; app/web/connections.py
 has the budget. The worker class is gthread that reads a request before it
 gives it a thread (app/web/worker.py). No preload: the radio thread starts in the
@@ -14,7 +14,7 @@ import os
 bind = f"{os.environ.get('FLASK_HOST', '0.0.0.0')}:{os.environ.get('FLASK_PORT', '5000')}"
 workers = 1
 worker_class = 'app.web.worker.Worker'
-threads = int(os.environ.get('MC_GUNICORN_THREADS', '128'))
+threads = int(os.environ.get('MC_GUNICORN_THREADS', '192'))
 preload_app = False
 timeout = 120             # a radio call can take tens of seconds on a 2.x route
 graceful_timeout = 8      # inside Docker's 10 s stop window
@@ -23,6 +23,9 @@ accesslog = None          # the app logs requests itself (werkzeug logger is qui
 errorlog = '-'
 loglevel = os.environ.get('MC_LOG_LEVEL', 'info').lower()
 forwarded_allow_ips = '*' if os.environ.get('MC_TRUST_PROXY', 'false').lower() == 'true' else '127.0.0.1'
+
+# SCRIPT_NAME / PATH_INFO as request headers: no proxy of ours sends them
+forwarder_headers = ''
 
 
 def post_worker_init(worker):

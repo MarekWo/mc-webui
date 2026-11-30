@@ -24,8 +24,9 @@ def catalog_js(filename: str):
 
     URL shape: /i18n/<lang>.<hash8>.js — the content hash is in the path, so the
     response can be immutable and the service worker can cache-first it safely.
-    The hash is not verified: any hash for a known language returns the current
-    catalog, which is what makes a dropped-in file appear on the next refresh.
+    Any hash for a known language returns the current catalog, which is what makes a
+    dropped-in file appear on the next refresh; only the current hash may be cached,
+    so nobody can fill a shared cache under a hash to come.
     """
     if not filename.endswith('.js'):
         abort(404)
@@ -42,7 +43,8 @@ def catalog_js(filename: str):
     hash8, body = i18n.get_catalog_js(lang)
 
     resp = Response(body, mimetype='application/javascript')
-    resp.headers['Cache-Control'] = 'public, max-age=31536000, immutable'
+    resp.headers['Cache-Control'] = ('public, max-age=31536000, immutable' if parts[1] == hash8
+                                     else 'no-cache')
     resp.headers['ETag'] = f'"{hash8}"'
     resp.charset = 'utf-8'
     return resp

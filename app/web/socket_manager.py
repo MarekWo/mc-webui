@@ -13,7 +13,7 @@ it.
 from typing import Callable, Optional
 
 import socketio
-from engineio.async_drivers._websocket_wsgi import SimpleWebSocketWSGI
+from socketio import packet
 
 
 class AdmittedOnlyManager(socketio.Manager):
@@ -28,17 +28,13 @@ class AdmittedOnlyManager(socketio.Manager):
                 yield sid, eio_sid
 
 
-class BoundedWebSocket(SimpleWebSocketWSGI):
-    """Engine.IO checks a message's size only after collecting all of it:
-    refuse an oversized one while it arrives."""
+class TextPacket(packet.Packet):
+    """No binary events: nothing in this app sends them, and the library keeps
+    every attachment a client announces (and as many as it announces). A client
+    that tries is disconnected from the namespace."""
 
-    def __init__(self, handler, server, **kwargs):
-        kwargs.setdefault('max_message_size', server.max_http_buffer_size)
-        super().__init__(handler, server, **kwargs)
-
-
-def bound_websocket_messages(server) -> None:
-    """Make an engineio server use BoundedWebSocket (the driver table is shared
-    by every server in the process, so this one gets its own copy)."""
-    if server._async.get('websocket') is not None:
-        server._async = dict(server._async, websocket=BoundedWebSocket)
+    def decode(self, encoded_packet):
+        attachments = super().decode(encoded_packet)
+        if attachments or self.packet_type in (packet.BINARY_EVENT, packet.BINARY_ACK):
+            self.packet_type, self.data, self.id = packet.DISCONNECT, None, None
+        return 0

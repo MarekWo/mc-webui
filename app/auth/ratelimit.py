@@ -54,6 +54,15 @@ class Backoff:
             self._recent(key, now)
             self._failures.setdefault(key, []).append(now)
 
+    def refund(self, key: str) -> None:
+        """Take back the last failure: the attempt was not judged."""
+        with self._lock:
+            times = self._failures.get(key)
+            if times:
+                times.pop()
+            if not times:
+                self._failures.pop(key, None)
+
     def success(self, key: str) -> None:
         with self._lock:
             self._failures.pop(key, None)

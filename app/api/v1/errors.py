@@ -71,6 +71,8 @@ EXCEPTIONS = {
     KeyError: (500, 'internal_error', 'internal error', 0),
     IndexError: (500, 'internal_error', 'internal error', 0),
     LookupError: (404, 'not_found', None, 0),
+    # JSON nested too deeply to parse
+    RecursionError: (400, 'invalid_request', 'invalid request', 0),
     ValueError: (400, 'invalid_request', None, 0),
 }
 

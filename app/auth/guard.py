@@ -224,6 +224,9 @@ class AuthGuard:
             self.set_session_cookie(response, new)
         if request.path in ('/login', '/setup'):
             response.headers['Cache-Control'] = 'no-store'
+        elif refresh and 'Cache-Control' not in response.headers:
+            # Somebody's own data (and cookie): never in a shared cache.
+            response.headers['Cache-Control'] = 'private, no-cache'
         return response
 
     def set_session_cookie(self, response, session_id: str) -> None:

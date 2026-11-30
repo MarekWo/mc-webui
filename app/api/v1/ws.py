@@ -8,7 +8,7 @@ Protocol (also in the OpenAPI document):
 
 1. Connect. Past a connection limit (sockets without a valid ``X-MC-Token``
    or session cookie in the handshake: 8 in all and 4 per address until
-   their auth frame; 8 per address in all; the long-lived limit, of which
+   their auth frame, and 8 per address in all; the long-lived limit, of which
    viewers get half): close 1013. A browser page of another origin: 1008.
 2. Auth on: the first frame within 3 s is ``{"type": "auth", "token": ...}``
    (an app) or ``{"type": "auth", "csrf": ...}`` (a browser, with its session
@@ -39,6 +39,7 @@ import json
 import logging
 import time
 
+import flask_sock
 from flask import current_app, request
 from flask_sock import Sock
 from simple_websocket import ConnectionClosed
@@ -47,10 +48,14 @@ from app.api.v1 import api_v1_bp
 from app.auth.guard import client_ip
 from app.auth.service import principal_key
 from app.services.sync import MAX_LIMIT, SyncService, make_cursor
-from app.web import connections
+from app.web import connections, sockets
 from app.web.ws_hub import CLOSE_LAGGING, CLOSE_LOG_CHANGED, CLOSE_REVOKED, WsClient
 
 logger = logging.getLogger(__name__)
+
+# flask-sock builds its sockets from this name
+flask_sock.Server = sockets.Server
+_SendAll = sockets.SendAll      # whole sends, TimeoutError when the peer stops reading
 
 sock = Sock()
 
@@ -59,6 +64,7 @@ RESUME_TIMEOUT = 10.0       # resume frame after ready
 SEND_TIMEOUT = 10.0         # a client that stops reading is closed (4008)
 PING_INTERVAL = 25
 MAX_MESSAGE = 4096
+MAX_FRAMES_PER_PASS = 10    # client frames handled before the next look at the queue
 MAX_REPLAY_PAGES = 20       # past that the client is sent to /sync (4008)
 CLOSE_BUSY = 1013
 CLOSE_POLICY = 1008
@@ -73,26 +79,6 @@ SERVER_OPTIONS = {'ping_interval': PING_INTERVAL, 'max_message_size': MAX_MESSAG
 PRE_AUTH = connections.CountLimiter(connections.pre_auth_limit())      # key: 'all'; 8
 PRE_AUTH_PER_IP = connections.CountLimiter(4)
 PER_IP = connections.CountLimiter(8)
-
-
-class _SendAll:
-    """The handler's view of the socket: whole sends with a timeout.
-
-    simple-websocket writes frames with ``sock.send`` and no timeout, so a
-    client that stops reading would pin this handler thread for ever (review
-    M1). ``sendall`` under ``settimeout`` raises TimeoutError instead, and a
-    frame is never half-written."""
-
-    def __init__(self, sock, timeout: float):
-        self._sock = sock
-        sock.settimeout(timeout)
-
-    def send(self, data):
-        self._sock.sendall(data)
-        return len(data)
-
-    def __getattr__(self, name):
-        return getattr(self._sock, name)
 
 
 def _send(ws, frame: dict) -> None:
@@ -208,8 +194,8 @@ def _serve(ws, held: _Held):
     # frame it still has to send: they cannot keep it out.
     known = guard.current()
     known = known is not None and known.kind != 'anonymous'
-    if not (held.take(PER_IP, ip) and (known or (
-            held.take(PRE_AUTH, 'all') and held.take(PRE_AUTH_PER_IP, ip)))):
+    if not known and not (held.take(PER_IP, ip) and held.take(PRE_AUTH, 'all')
+                          and held.take(PRE_AUTH_PER_IP, ip)):
         _close(ws, CLOSE_BUSY, 'too many connections')
         return
     if not guard.origin_allowed():
@@ -367,7 +353,7 @@ def _live(ws, client: WsClient, position) -> None:
         position = _deliver(ws, items, closing, position)
         if position is None:
             return
-        while True:
+        for _ in range(MAX_FRAMES_PER_PASS):
             raw = ws.receive(timeout=0)
             if raw is None:
                 break

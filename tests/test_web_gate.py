@@ -186,9 +186,9 @@ def test_demo_visitors_open_a_bounded_number_of_sessions(demo_app, monkeypatch):
 
 
 def test_an_engineio_message_is_bounded_while_it_arrives(auth_app, monkeypatch):
-    import engineio.async_drivers._websocket_wsgi as driver
+    from app.web import sockets
     seen = {}
-    monkeypatch.setattr(driver.simple_websocket, 'Server',
+    monkeypatch.setattr(sockets, 'Server',
                         lambda environ, **kw: seen.update(kw) or pytest.skip.Exception)
     eio = sio_server().eio
     ws = eio._async['websocket'](lambda w: [], eio)
@@ -201,21 +201,27 @@ def test_an_engineio_message_is_bounded_while_it_arrives(auth_app, monkeypatch):
 
 # ---------------------------------------------------------------- anonymous requests
 
-def fill(app, key='all', leave=0):
-    pool = app.gate.anonymous
-    n = 0
-    while pool.count(key) < pool.limit - leave:
-        pool.acquire(key)
-        n += 1
-    return n
+CSS = '/static/css/style.css'
+
+
+@pytest.fixture(autouse=True)
+def _no_waiting(monkeypatch):
+    monkeypatch.setattr(gate_module, 'WAIT_SECONDS', 0.0)
+
+
+def fill(pool):
+    while pool.acquire('all'):
+        pass
 
 
 def test_anonymous_requests_have_their_own_pool(auth_app):
-    fill(auth_app)
+    fill(auth_app.gate.anonymous)
     with auth_app.test_client() as c:
-        resp = c.get('/login')
+        resp = c.get(CSS)
         assert resp.status_code == 503 and resp.headers['Retry-After'] == '2'
-        assert c.get('/static/css/style.css').status_code == 503
+        assert c.get('//static/css/style.css').status_code == 503
+        assert c.get('/login').status_code == 200           # a pool of its own
+        assert c.get('/api/v1/server').status_code == 200
         assert c.get('/health').status_code in (200, 503) and c.get('/health').data != resp.data
     assert owner_client(auth_app).get('/api/regions').status_code == 200
     assert token_client(auth_app)[0].get('/api/v1/auth/me').status_code == 200
@@ -226,22 +232,23 @@ def test_one_address_cannot_take_the_whole_pool(auth_app):
     share = pool.limit * 3 // 4
     assert 0 < share < pool.limit
     for _ in range(share):
-        pool.acquire(('address', '127.0.0.1'))
+        pool.acquire(('one', '127.0.0.1'))
     with auth_app.test_client() as c:
-        assert c.get('/login').status_code == 503
-        assert c.get('/login', environ_base={'REMOTE_ADDR': '10.0.0.9'}).status_code == 200
+        assert c.get(CSS).status_code == 503
+        assert c.get(CSS, environ_base={'REMOTE_ADDR': '10.0.0.9'}).status_code == 200
 
 
 def test_slots_are_given_back(auth_app, monkeypatch):
-    pool = auth_app.gate.anonymous
-    with auth_app.test_client() as c:
-        for path in ('/login', '/static/css/style.css', '/nope', '/api/status'):
-            c.get(path).close()
-            assert pool._counts == {}, path
+    gate = auth_app.gate
+    c, paired = token_client(auth_app, role='viewer')
+    for client in (auth_app.test_client(), c):
+        for path in ('/login', CSS, '/nope', '/api/status'):
+            client.get(path).close()
+            assert not (gate.anonymous._counts or gate.logins._counts or gate.viewers._counts), path
     monkeypatch.setattr(auth_app.gate, 'wsgi_app', lambda e, s: 1 / 0)
     with auth_app.test_client() as c, pytest.raises(ZeroDivisionError):
-        c.get('/login')
-    assert pool._counts == {}
+        c.get(CSS)
+    assert gate.anonymous._counts == {}
 
 
 def test_the_slot_is_held_until_the_body_is_sent(auth_app):
@@ -266,7 +273,7 @@ class FakeSocket:
 
 def test_a_late_anonymous_request_is_cut(auth_app, monkeypatch):
     gate = auth_app.gate
-    monkeypatch.setattr(gate_module, 'ANONYMOUS_SECONDS', 0.0)
+    monkeypatch.setattr(gate_module, 'SHARED_SECONDS', 0.0)
     monkeypatch.setattr(gate, '_start_reaper', lambda: None)
     sock = FakeSocket()
 
@@ -280,9 +287,10 @@ def test_a_late_anonymous_request_is_cut(auth_app, monkeypatch):
         assert sock.ended and gate._live == {}
 
 
-def test_a_signed_in_request_has_no_deadline(auth_app, monkeypatch):
+def test_an_owners_request_has_no_deadline(auth_app, monkeypatch):
     gate = auth_app.gate
-    monkeypatch.setattr(gate_module, 'ANONYMOUS_SECONDS', 0.0)
+    monkeypatch.setattr(gate_module, 'SHARED_SECONDS', 0.0)
+    monkeypatch.setattr(gate_module, 'VIEWER_SECONDS', 0.0)
     sock = FakeSocket()
 
     def check(environ, start_response):
@@ -302,10 +310,13 @@ def test_behind_a_trusted_proxy_the_gate_sees_the_client_address(make_app, monke
     set_password(app)
     pool = app.gate.anonymous
     for _ in range(pool.limit * 3 // 4):
-        pool.acquire(('address', '203.0.113.7'))
+        pool.acquire(('one', '203.0.113.7'))
     with app.test_client() as c:
-        assert c.get('/login', headers={'X-Forwarded-For': '203.0.113.7'}).status_code == 503
-        assert c.get('/login', headers={'X-Forwarded-For': '203.0.113.8'}).status_code == 200
+        assert c.get(CSS, headers={'X-Forwarded-For': '203.0.113.7'}).status_code == 503
+        assert c.get(CSS, headers={'X-Forwarded-For': '203.0.113.8'}).status_code == 200
+        # the app has one address: nobody picks where its links point
+        page = c.get('/login', headers={'X-Forwarded-Prefix': '//evil.example'})
+        assert b'evil.example' not in page.data
     # ... Socket.IO too: its Origin check compares with the forwarded host
     c = owner_client(app)
     fwd = {'X-Forwarded-Host': 'mc.example.org', 'Origin': 'https://mc.example.org'}
@@ -426,8 +437,7 @@ def test_a_revoked_credential_gives_its_thread_back(auth_app, live):
     assert b' 101 ' in answer
     wait_until(lambda: auth_app.gate._live)
     assert auth_app.gate.drop_revoked() == 0
-    auth_app.auth.revoke_device(paired['device_id'])
-    assert auth_app.gate.drop_revoked() == 1
+    auth_app.auth.revoke_device(paired['device_id'])            # at once, not at the next sweep
     wait_until(lambda: not auth_app.gate._live)
     s.close()
 
@@ -468,3 +478,238 @@ def test_v1_ws_with_a_credential_in_the_handshake_skips_the_anonymous_pool(auth_
     assert first_frame('')[:1] == b'\x88'                       # close frame (1013)
     assert first_frame('X-MC-Token: wrong\r\n')[:1] == b'\x88'
     assert first_frame(f'X-MC-Token: {token}\r\n') == b''       # waits for the auth frame
+
+
+# ---------------------------------------------------------------- findings of the second review
+
+def test_a_burst_waits_for_a_place(auth_app, monkeypatch):
+    monkeypatch.setattr(gate_module, 'WAIT_SECONDS', 5.0)
+    pool = auth_app.gate.anonymous
+    fill(pool)
+    threading.Timer(0.3, lambda: pool.release('all')).start()
+    with auth_app.test_client() as c:
+        assert c.get(CSS).status_code == 200
+    assert auth_app.gate.waiting._counts == {}
+    pool.acquire('all')
+    fill(auth_app.gate.waiting)
+    start = time.monotonic()
+    with auth_app.test_client() as c:
+        assert c.get(CSS).status_code == 503 and time.monotonic() - start < 2
+
+
+def test_viewers_have_a_pool_a_deadline_and_small_bodies(auth_app, monkeypatch):
+    gate = auth_app.gate
+    c, paired = token_client(auth_app, role='viewer')
+    path = '/api/v1/notifications/settings'
+    assert c.patch(path, json={'enabled': True}).status_code == 200
+    assert c.patch(path, data=b'x' * 70000, content_type='application/json').status_code == 413
+    assert c.patch(path, input_stream=io.BytesIO(b'{}'), headers={'Transfer-Encoding': 'chunked'},
+                   environ_overrides={'CONTENT_LENGTH': ''}).status_code == 411
+    for _ in range(gate.viewers.limit * 3 // 4):
+        assert gate.viewers.acquire(('one', f"device:{paired['device_id']}"))
+    assert c.get('/api/v1/auth/me').status_code == 503
+    other, _ = token_client(auth_app, role='viewer')
+    assert other.get('/api/v1/auth/me').status_code == 200
+    sock = FakeSocket()
+    monkeypatch.setattr(gate, '_start_reaper', lambda: None)
+
+    def slow(environ, start_response):
+        assert gate.reap_expired() == 0                 # not yet
+        for lv in gate._live.values():
+            lv.deadline = 0
+        assert gate.reap_expired() == 1
+        start_response('200 OK', [])
+        return []
+    monkeypatch.setattr(gate, 'wsgi_app', slow)
+    other.get('/', environ_overrides={'gunicorn.socket': sock}).close()
+    assert sock.ended
+
+
+@pytest.mark.parametrize('role', ['viewer', 'owner'])
+def test_revoking_ends_a_request_whose_body_is_still_coming(auth_app, monkeypatch, role):
+    gate, sock = auth_app.gate, FakeSocket()
+    c, paired = token_client(auth_app, role=role)
+
+    def slow(environ, start_response):
+        assert not sock.ended
+        auth_app.auth.revoke_device(paired['device_id'])
+        assert sock.ended
+        start_response('200 OK', [])
+        return []
+    monkeypatch.setattr(gate, 'wsgi_app', slow)
+    body = b'x' * (70000 if role == 'owner' else 10)
+    c.post('/api/messages', data=body, environ_overrides={'gunicorn.socket': sock}).close()
+    assert sock.ended
+
+
+def test_one_address_cannot_open_every_demo_session(demo_app, monkeypatch):
+    server = sio_server()
+    monkeypatch.setattr(gate_module, 'MAX_ANONYMOUS_SESSIONS', len(server.eio.sockets) + 4)
+    with demo_app.test_client() as c:
+        got = [c.get(POLL).status_code for _ in range(4)]
+        assert got[0] == 200 and got[-1] == 503
+        assert c.get(POLL, environ_base={'REMOTE_ADDR': '10.0.0.9'}).status_code == 200
+
+
+def frame(data, opcode=1):
+    n = len(data)
+    head = bytes([0x80 | opcode])
+    if n < 126:
+        head += bytes([0x80 | n])
+    elif n < 65536:
+        head += bytes([0x80 | 126]) + n.to_bytes(2, 'big')
+    else:
+        head += bytes([0x80 | 127]) + n.to_bytes(8, 'big')
+    return head + bytes(4) + data
+
+
+def test_an_oversized_message_gives_the_thread_back(demo_app, live):
+    port = live(demo_app)
+    base = connections.limiter.open_count
+    for _ in range(5):
+        s, answer = upgrade(port, EIO_WS)
+        assert b' 101 ' in answer
+        try:
+            s.sendall(frame(b'4' * 1200000))
+        except OSError:
+            pass
+        s.close()
+    wait_until(lambda: connections.limiter.open_count == base, timeout=10)
+
+
+def test_binary_attachments_are_not_collected(demo_app):
+    with demo_app.test_client() as c:
+        sc = socket_client(demo_app, c, '/chat')
+        server = sio_server()
+        eio_sid = sc.eio_sid
+        server._handle_eio_message(eio_sid, '459999999-/chat,["x",1]'[1:])
+        assert eio_sid not in server._binary_packet
+        assert not sc.is_connected('/chat') or \
+            server.manager.sid_from_eio_sid(eio_sid, '/chat') is None
+
+
+def test_text_packets_decode_as_before():
+    from app.web.socket_manager import TextPacket
+    p = TextPacket(encoded_packet='2/console,7["send_command",{"command":"help"}]')
+    assert (p.packet_type, p.namespace, p.id) == (2, '/console', 7)
+    assert p.data == ['send_command', {'command': 'help'}]
+    assert TextPacket(packet_type=2, data=['a', 1], namespace='/chat').encode() == '2/chat,["a",1]'
+
+
+class SlowSocket:
+    """A socket with a timeout that takes part of what it is given."""
+    sent = b''
+
+    def settimeout(self, t):
+        self.timeout = t
+
+    def send(self, data):
+        self.sent += data[:10]
+        return min(10, len(data))
+
+    def sendall(self, data):
+        self.sent += data
+
+
+def test_socketio_frames_are_sent_whole():
+    from app.web import sockets
+    raw = SlowSocket()
+    s = sockets.SendAll(raw, 60)
+    assert s.send(b'x' * 100) == 100 and raw.sent == b'x' * 100 and raw.timeout == 60
+    import flask_sock
+    assert flask_sock.Server is sockets.Server
+    assert sio_server().eio._async['websocket'] is sockets.EngineIoWebSocket
+
+
+def test_unread_messages_are_bounded(demo_app, live, monkeypatch):
+    """A client that floods /api/v1/ws while its handler is busy is closed."""
+    import app.api.v1.ws as ws_module
+    from app.web import sockets
+    seen = []
+    real = sockets.Server._handle_events
+
+    def handle(self):
+        out = real(self)
+        seen.append(len(self.input_buffer))
+        return out
+    monkeypatch.setattr(sockets.Server, '_handle_events', handle)
+    monkeypatch.setattr(ws_module, '_live', lambda ws, client, position: time.sleep(3))
+    port = live(demo_app)
+    s, data = upgrade(port, '/api/v1/ws')
+    s.sendall(frame(b'{"type":"auth"}') + frame(b'{"type":"resume"}'))
+    time.sleep(0.5)
+    try:
+        for _ in range(50):
+            s.sendall(frame(b'{"type":"auth"}') * 100)
+    except OSError:
+        pass
+    wait_until(lambda: seen and seen[-1] == 0 and max(seen) <= 400)
+    s.close()
+
+
+def test_no_unauthenticated_input_is_a_server_error(auth_app, caplog):
+    with auth_app.test_client() as c:
+        deep = c.post('/api/v1/auth/pair', data=b'[' * 15000, content_type='application/json')
+        assert deep.status_code in (400, 401)
+        lone = c.post('/api/v1/auth/token', data=b'{"password":"\\ud800aaaaaaaaaa"}',
+                      content_type='application/json')
+        assert lone.status_code == 401 and 'codec' not in lone.get_data(as_text=True)
+        assert c.get('/api/v1/auth/me', headers={'X-MC-Token': 'x'}).status_code == 401
+        assert c.head('/login').status_code == 200
+    assert auth_app.auth.resolve_token('\ud800') is None
+    assert 'Traceback' not in caplog.text
+
+
+def test_a_made_up_session_logs_nobody_out(auth_app):
+    owner_client(auth_app).get('/api/status')
+    before = auth_app.auth._generation
+    with auth_app.test_client() as c:
+        c.set_cookie(auth_app.auth_guard.cookie_name, 'made-up')
+        assert c.post('/logout').status_code == 302
+    assert auth_app.auth._generation == before
+
+
+def test_a_password_that_was_not_looked_at_is_no_failure(auth_app, monkeypatch):
+    from app.auth.service import AuthError
+
+    def busy(*a):
+        raise AuthError('too_many_attempts', retry_after=1)
+    real = auth_app.auth._verify
+    monkeypatch.setattr(auth_app.auth, '_verify', busy)
+    for _ in range(10):
+        with pytest.raises(AuthError):
+            auth_app.auth.login('owner password 1', '10.1.1.1')
+    monkeypatch.setattr(auth_app.auth, '_verify', real)
+    assert auth_app.auth.login('owner password 1', '10.1.1.1')
+
+
+def test_one_ipv6_network_is_one_address(auth_app):
+    from app.auth.service import AuthError
+    key = connections.address_key
+    assert key('2001:db8::1') == key('2001:db8::ffff:1') != key('2001:db8:0:1::1')
+    assert key('::ffff:10.0.0.1') == key('10.0.0.1') == '10.0.0.1'
+    codes = []
+    for i in range(8):
+        with pytest.raises(AuthError) as e:
+            auth_app.auth.login('wrong', f'2001:db8::{i + 1:x}')
+        codes.append(e.value.code)
+    assert codes[-1] == 'too_many_attempts'
+
+
+def test_private_answers_stay_out_of_shared_caches(auth_app):
+    c = owner_client(auth_app)
+    assert c.get('/').headers['Cache-Control'] == 'private, no-cache'
+    from app.i18n import catalog_url
+    url = catalog_url('en')
+    assert 'immutable' in c.get(url).headers['Cache-Control']
+    assert c.get('/i18n/en.00000000.js').headers['Cache-Control'] == 'no-cache'
+
+
+def test_reads_are_bounded(auth_app, monkeypatch):
+    c = owner_client(auth_app)
+    seen = {}
+    monkeypatch.setattr(auth_app.db, 'get_channel_messages',
+                        lambda **kw: seen.update(kw) or [])
+    for value, want in (('-1', 1), ('1000000000', 1000), ('500', 500), ('0', 50)):
+        c.get(f'/api/messages?limit={value}')
+        assert seen['limit'] == want

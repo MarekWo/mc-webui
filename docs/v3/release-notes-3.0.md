@@ -117,11 +117,11 @@ upgrade needs manual steps.
   repeater request instead of corrupting it; contact flag changes are stored; new console
   command `ping <name>`.
 
-- The container runs **gunicorn** (gthread, one worker, 128 threads) instead of the
+- The container runs **gunicorn** (gthread, one worker) instead of the
   Werkzeug development server (ADR-006). `docker stop` still takes about a second; the
-  log no longer has Werkzeug's per-request lines. Open connections and requests without a
-  login have limits of their own (80 live connections, 24 requests without a login), so
-  that neither takes the threads of signed-in requests. `python -m app.main` remains for
+  log no longer has Werkzeug's per-request lines. 192 threads by default. Live connections (104),
+  requests without a login (24) and viewers' requests (16) have limits of their own, so
+  that none of them takes the threads kept for the owner. `python -m app.main` remains for
   development.
 - **Without a login** nobody receives live data or opens a live connection any more: the
   system log's stream reached connections that were about to be refused, and silent,
@@ -131,6 +131,9 @@ upgrade needs manual steps.
 - A Socket.IO client must send its token in the `X-MC-Token` header of the HTTP request
   (`auth.token` alone is no longer enough). Browsers are not affected; apps use
   `/api/v1/ws`, where sending the header in the handshake is recommended.
+- Socket.IO no longer accepts binary events; `/api/messages` and `/api/dm/messages` return at
+  most 1000 messages; private answers carry `Cache-Control: private`; `X-Forwarded-Prefix`
+  is ignored (the app never worked under a path prefix); an IPv6 /64 counts as one address.
 - With `MC_TRUST_PROXY=true` the Socket.IO Origin check compares with the host the proxy
   reports (`X-Forwarded-Host`), as pages already did.
 

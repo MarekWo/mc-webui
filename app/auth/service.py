@@ -14,6 +14,7 @@ Decisions (Marek, 2026-11-29; notes stage3-r13-r16-decisions.md):
   tokens stay valid (``revoke_all_devices`` is separate).
 """
 
+import ipaddress
 import logging
 import threading
 import time
@@ -162,7 +163,7 @@ class AuthService:
         """Refuse when throttled; otherwise charge the attempt as a failure
         up front (parallel requests cannot all slip through before the first
         one is recorded). _rate_success clears it."""
-        key = f'{scope}:{ip or "?"}'
+        key = self._rate_key(scope, ip)
         wait = self._login_limit.retry_after(key)
         if wait > 0:
             raise AuthError('too_many_attempts', retry_after=wait)
@@ -172,7 +173,18 @@ class AuthService:
         """The failure was charged by _rate_check already."""
 
     def _rate_success(self, scope: str, ip: Optional[str]) -> None:
-        self._login_limit.success(f'{scope}:{ip or "?"}')
+        self._login_limit.success(self._rate_key(scope, ip))
+
+    @staticmethod
+    def _rate_key(scope: str, ip: Optional[str]) -> str:
+        # One IPv6 host has a whole /64 to rotate through.
+        if ip and ':' in ip:
+            try:
+                addr = ipaddress.ip_address(ip.split('%')[0])
+                ip = str(addr.ipv4_mapped or ipaddress.ip_network((addr, 64), strict=False))
+            except ValueError:
+                pass
+        return f'{scope}:{ip or "?"}'
 
     def _verify(self, stored_hash: str, password) -> bool:
         if not self._verify_slots.acquire(timeout=2.0):
@@ -252,7 +264,12 @@ class AuthService:
         owner = self.repo.get_owner()
         if owner is None:
             raise AuthError('setup_required')
-        if not self._verify(owner['password_hash'], password):
+        try:
+            right = self._verify(owner['password_hash'], password)
+        except AuthError:               # no slot: the password was not looked at
+            self._login_limit.refund(self._rate_key(scope, ip))
+            raise
+        if not right:
             self._rate_failure(scope, ip)
             return False
         self._rate_success(scope, ip)
@@ -323,8 +340,8 @@ class AuthService:
         if not session_id:
             return
         id_hash = tokens.sha256_hex(session_id)
-        self.repo.delete_session(id_hash)
-        self._revoked('session', id_hash)
+        if self.repo.delete_session(id_hash):       # a made-up id ends (and flushes) nothing
+            self._revoked('session', id_hash)
 
     def logout_other_sessions(self, session_id) -> int:
         keep = tokens.sha256_hex(session_id) if session_id else None

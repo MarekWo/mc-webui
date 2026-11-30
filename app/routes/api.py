@@ -46,6 +46,9 @@ from app.services.regions import RegionExists, RegionNotFound, RegionsService
 
 logger = logging.getLogger(__name__)
 
+# Most messages one read returns (the web UI asks for at most 500)
+MAX_MESSAGES = 1000
+
 
 def _get_db():
     """Get Database instance from app context."""
@@ -653,8 +656,8 @@ def get_messages():
                 ch = channel_idx if channel_idx is not None else 0
                 db_messages = db.get_channel_messages(
                     channel_idx=ch,
-                    limit=limit or 50,
-                    offset=offset,
+                    limit=max(1, min(limit or 50, MAX_MESSAGES)),
+                    offset=max(0, offset),
                     days=days,
                 )
 
@@ -2477,7 +2480,7 @@ def search_messages():
         return jsonify({'success': False, 'error': 'Missing search query'}), 400
 
     limit = request.args.get('limit', 50, type=int)
-    limit = min(limit, 200)
+    limit = max(1, min(limit, 200))
 
     try:
         db = _get_db()
@@ -2649,7 +2652,7 @@ def get_dm_messages():
                 'error': 'Missing required parameter: conversation_id'
             }), 400
 
-        limit = request.args.get('limit', default=100, type=int)
+        limit = max(1, min(request.args.get('limit', default=100, type=int), MAX_MESSAGES))
         days = request.args.get('days', default=7, type=int)
 
         # v2: Read from Database

@@ -72,7 +72,7 @@ def login():
         return redirect(nxt)
     if not guard.service.has_password():
         return redirect('/setup')
-    if request.method == 'GET':
+    if request.method != 'POST':
         if _logged_in_as_owner():
             return redirect(nxt)
         return _form('login.html', next=nxt)
@@ -95,7 +95,7 @@ def setup():
     guard = _guard()
     if not guard.enabled or guard.service.has_password():
         return redirect('/')
-    if request.method == 'GET':
+    if request.method != 'POST':
         return _form('setup.html')
     if not _form_ok():
         return _form('setup.html', 400, 'form_expired')

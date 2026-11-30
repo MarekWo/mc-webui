@@ -16,7 +16,8 @@ _CODE_MAP.update({'O': '0', 'I': '1', 'L': '1'})
 
 
 def sha256_hex(value: str) -> str:
-    return hashlib.sha256(value.encode('utf-8')).hexdigest()
+    # surrogatepass: JSON may carry a lone surrogate; it matches nothing
+    return hashlib.sha256(value.encode('utf-8', 'surrogatepass')).hexdigest()
 
 
 def new_device_token() -> str:

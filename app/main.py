@@ -39,7 +39,8 @@ from app.auth.guard import AuthGuard, current_principal
 from app.auth.instance import InstanceKeys, load_or_create as load_instance_secret
 from app.auth.service import AuthService
 from app.web.gate import Gate
-from app.web.socket_manager import AdmittedOnlyManager, bound_websocket_messages
+from app.web.socket_manager import AdmittedOnlyManager, TextPacket
+from app.web.sockets import bound_engineio
 from app.web.wiring import wire_event_subscribers
 from app import version as app_version  # resolved on first use, not at import
 
@@ -410,8 +411,8 @@ def create_app(testing=False, database=None, manager=None, server_database=None,
     # Initialize SocketIO
     # A manager of its own per app: emits reach admitted clients only.
     socketio.init_app(app, cors_allowed_origins="*", async_mode='threading',
-                      client_manager=AdmittedOnlyManager())
-    bound_websocket_messages(socketio.server.eio)
+                      client_manager=AdmittedOnlyManager(), serializer=TextPacket)
+    bound_engineio(socketio.server.eio)
 
     # One bus per app: create_app() runs many times in tests, while `socketio`
     # is module-global, so a shared bus would collect duplicate subscribers.
@@ -477,8 +478,9 @@ def create_app(testing=False, database=None, manager=None, server_database=None,
     auth_guard = AuthGuard(auth_service, mode=mode, demo=config.MC_DEMO)
     auth_guard.install(app, socketio)
     # In front of Socket.IO and Flask: who may hold a thread, and how long.
-    gate = Gate(app.wsgi_app, auth_guard, socketio.server.eio)
+    gate = Gate(app.wsgi_app, auth_guard, socketio.server)
     auth_guard.sweep_hooks.append(gate.drop_revoked)
+    auth_service.add_revoke_listener(lambda kind, ident: gate.drop_revoked())
     app.gate = app.wsgi_app = gate
     # Behind a reverse proxy (Nginx Proxy Manager, see docs/https-setup.md) every
     # request arrives from the proxy over plain HTTP, so without this the app sees
@@ -486,8 +488,9 @@ def create_app(testing=False, database=None, manager=None, server_database=None,
     # the proxy is the single trusted intermediary. Outermost: the gate, Socket.IO
     # and Flask all see the client's address and host.
     if config.MC_TRUST_PROXY:
-        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1, x_prefix=1)
-        logger.info("Trusting X-Forwarded-* headers from one proxy hop (MC_TRUST_PROXY=true)")
+        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1, x_prefix=0)
+        logger.warning("Trusting X-Forwarded-* headers from one proxy hop (MC_TRUST_PROXY=true): "
+                       "whoever reaches this port without the proxy can forge them")
     app.auth = auth_service
     app.auth_guard = auth_guard
     if auth_guard.enabled:

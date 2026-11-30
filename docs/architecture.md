@@ -54,12 +54,13 @@ Developer documentation for the 3.0 server ("mc-server"; the repository and the 
 
 | Item | Where | Notes |
 |---|---|---|
-| Production entry point | `gunicorn -c gunicorn.conf.py app.wsgi:app` | `app.web.worker.Worker` (gthread that reads a request before it gives it a thread), 1 worker, `MC_GUNICORN_THREADS` (128) threads, never `--preload`: `create_app()` starts the radio thread, which must live in the worker |
+| Production entry point | `gunicorn -c gunicorn.conf.py app.wsgi:app` | `app.web.worker.Worker` (gthread that reads a request before it gives it a thread), 1 worker, `MC_GUNICORN_THREADS` (192) threads, never `--preload`: `create_app()` starts the radio thread, which must live in the worker |
 | Development entry point | `python -m app.main` | Werkzeug server. gunicorn does not run on Windows; use Docker there |
 | App factory | `app/main.py`, `create_app()` | wiring order below |
-| Thread budget | `app/web/connections.py` | every open WebSocket (Socket.IO or `/api/v1/ws`) and every Socket.IO long poll holds a worker thread. Of 128: 80 long-lived (`MC_MAX_LONG_LIVED`, half of it at most for viewers and visitors), 24 for requests without a credential, 8 for `/api/v1/ws` before the auth frame, 16 left for signed-in requests |
-| Admission | `app/web/gate.py` | outermost WSGI layer but for ProxyFix: Socket.IO needs a credential and our Origin at the HTTP request (not in demo mode / `MC_AUTH=off`); requests without a credential share their pool (one address at most three quarters), must declare a body of at most 64 KB and are cut after 60 s; `/health` is always answered |
-| Request reading | `app/web/worker.py` | the main loop reads the head and a body of up to 64 KB before a thread takes the request (20 s for both; 512 waiting connections, the one waiting longest is closed; no pipelining). Written against gunicorn 23.0.0: check it when gunicorn is updated |
+| Thread budget | `app/web/connections.py` | every open WebSocket (Socket.IO or `/api/v1/ws`) and every Socket.IO long poll holds a worker thread. Of 192: 104 long-lived (`MC_MAX_LONG_LIVED`, half of it at most for viewers and visitors), 24 for requests without a credential plus 16 waiting for such a place, 8 for logging in and pairing, 16 for viewers' requests, 8 for `/api/v1/ws` before the auth frame, 16 left for the owner |
+| Admission | `app/web/gate.py` | outermost WSGI layer but for ProxyFix: Socket.IO needs a credential and our Origin at the HTTP request (not in demo mode / `MC_AUTH=off`); everybody but the owner shares small pools (one address or device at most three quarters of one), must declare a body of at most 64 KB and is cut after 60 s (viewers 120 s); a revoked credential's connections are cut at once; `/health` is always answered |
+| WebSockets | `app/web/sockets.py` | both kinds: whole sends with a timeout (the worker's socket timeout would otherwise cut frames), bounded unread messages, a handler that always wakes when the connection is over. Socket.IO takes no binary events (`TextPacket`) |
+| Request reading | `app/web/worker.py` | the main loop reads the head and a body of up to 64 KB before a thread takes the request (20 s for both; 120 s per blocking read or write after that; 512 waiting connections, the one waiting longest is closed; no pipelining). Written against gunicorn 23.0.0: check it when gunicorn is updated |
 | Body limits | `app/main.py`, `app/auth/guard.py` | 1 MB (`MAX_CONTENT_LENGTH`), 16 KB on public routes; a Socket.IO message 1 MB, bounded while it arrives |
 | Shutdown | `shutdown()` in `app/main.py` | called from the SIGTERM handler that `post_worker_init` in `gunicorn.conf.py` installs: guard, WebSocket hub (close 1001), radio (about 6 s at most), both databases, scheduler |
 
@@ -514,7 +515,7 @@ Environment variables, read in `app/config.py` unless noted. `.env.example` docu
 | `MC_DIAG_UPLOAD_HOSTS` | | extra capture upload hosts |
 | `MC_LOG_LEVEL`, `MC_AUTO_RECONNECT` | INFO, true | logging, reconnect |
 | `FLASK_HOST`, `FLASK_PORT`, `FLASK_DEBUG`, `TZ` | | server |
-| `MC_GUNICORN_THREADS`, `MC_MAX_LONG_LIVED` | 128, threads - 48 (at most half) | `gunicorn.conf.py`, `app/web/connections.py` |
+| `MC_GUNICORN_THREADS`, `MC_MAX_LONG_LIVED` | 192, threads - 88 (at least half) | `gunicorn.conf.py`, `app/web/connections.py` |
 
 Ignored since 3.0: `MC_DEMO_UNLOCK_CODE`, `MC_DEMO_TRUSTED_NETS` (a warning is logged), `MC_ARCHIVE_DIR`, `MC_ARCHIVE_RETENTION_DAYS`. `MC_ARCHIVE_ENABLED=false` still switches off the cleanup, retention and backup schedules.
 

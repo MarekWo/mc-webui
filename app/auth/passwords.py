@@ -29,12 +29,23 @@ def reset_parameters() -> None:
     set_parameters(**_DEFAULT)
 
 
+def _encodable(password: str) -> bool:
+    """False for a lone surrogate, which JSON may carry."""
+    try:
+        password.encode('utf-8')
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def validate(password) -> str:
     """The reason a new password is unacceptable, or '' when it is fine."""
     if not isinstance(password, str) or not password:
         return 'password_required'
     if len(password) < MIN_PASSWORD_LENGTH:
         return 'password_too_short'
+    if not _encodable(password):
+        return 'password_required'
     if len(password.encode('utf-8')) > MAX_PASSWORD_BYTES:
         return 'password_too_long'
     return ''
@@ -50,6 +61,8 @@ def hash_password(password: str) -> str:
 def verify(stored_hash: str, password) -> bool:
     """True when ``password`` matches; never raises on a mismatch."""
     if not stored_hash or not isinstance(password, str) or not password:
+        return False
+    if not _encodable(password):
         return False
     if len(password.encode('utf-8')) > MAX_PASSWORD_BYTES:
         return False

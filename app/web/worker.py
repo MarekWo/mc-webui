@@ -30,12 +30,12 @@ from gunicorn.workers.gthread import TConn, ThreadWorker
 from app.web.connections import PREREAD_BODY
 
 REQUEST_SECONDS = 20.0           # head and pre-read body must arrive within this
-IO_SECONDS = 60.0                # one blocking read or write of a dispatched request
+IO_SECONDS = 120.0               # one blocking read or write of a dispatched request
 MAX_HEAD = 64 * 1024
 MAX_PENDING = 512                # connections waiting for a (complete) request
 MAX_BUFFERED = 16 * 1024 * 1024  # bytes held for them in all
 MAX_QUEUED = 256                 # complete requests waiting for a thread
-MIN_FILES = 4096                 # open-file limit asked for (512 + 128 + 256 sockets, SQLite)
+MIN_FILES = 4096                 # open-file limit asked for (512 + 192 + 256 sockets, SQLite)
 
 WAIT, READY = 'wait', 'ready'
 
@@ -161,6 +161,14 @@ class Worker(ThreadWorker):
                 return True
         return False
 
+    def _evict_largest(self):
+        with self._lock:
+            conn = max(self.pending, key=lambda c: len(c.buf), default=None)
+            if conn is not None and self._unwatch(conn):
+                self._close(conn)
+                return True
+        return False
+
     def _refuse(self, conn, status):
         try:
             conn.sock.setblocking(False)
@@ -212,10 +220,14 @@ class Worker(ThreadWorker):
             if self.tpool._work_queue.qsize() >= MAX_QUEUED:
                 self._refuse(conn, '503 Service Unavailable')
             else:
-                self.enqueue_req(conn)
+                try:
+                    self.enqueue_req(conn)
+                except (RuntimeError, OSError):     # no thread to be had, or the peer is gone
+                    self.log.exception("request not dispatched")
+                    self._refuse(conn, '503 Service Unavailable')
         elif verdict is not WAIT:
             self._refuse(conn, verdict)
-        while self._buffered > MAX_BUFFERED and self._evict_longest_waiting():
+        while self._buffered > MAX_BUFFERED and self._evict_largest():
             pass
 
     def murder_keepalived(self):

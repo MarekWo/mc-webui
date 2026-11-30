@@ -4,12 +4,14 @@ Outermost WSGI layer but for ProxyFix, so it sees the client address the proxy
 reports. Each request either carries a valid credential (session cookie or
 ``X-MC-Token``) or is anonymous:
 
-- **Anonymous requests share a small part of the thread pool**
-  (``connections.anonymous_limit()``), three quarters of it at most per client
-  address: all clients of one proxy may share an address, so a small fixed cap
-  per address would lock them out together. Past it: 503. Their bodies are
-  bounded and must have a length, and a connection still open after
-  ``ANONYMOUS_SECONDS`` is cut. ``/health`` is always answered.
+- **Requests without the owner's credential share small parts of the thread
+  pool** (app/web/connections.py): one for logging in and pairing, one for the
+  rest without a credential, one for viewers. A client address (or a viewer's
+  device) gets at most three quarters of one: all clients of one proxy may
+  share an address, so a small fixed cap per address would lock them out
+  together. A burst waits a moment; then 503. Their bodies are bounded and must
+  have a length, and a connection still open after ``SHARED_SECONDS`` is cut.
+  ``/health`` is always answered.
 - **Socket.IO needs a credential at the HTTP request already** (demo mode and
   ``MC_AUTH=off`` excepted): without one no session is opened, no packet is
   parsed and no thread is held. The namespace connect still checks CSRF, role
@@ -29,6 +31,7 @@ from urllib.parse import parse_qs
 
 from werkzeug.wrappers import Request
 
+from app.auth.service import principal_key
 from app.web import connections
 
 logger = logging.getLogger(__name__)
@@ -37,7 +40,13 @@ SOCKETIO_PREFIX = '/socket.io'
 WS_PATH = '/api/v1/ws'          # has its own pool until its auth frame
 ALWAYS_ANSWERED = frozenset({'/health', '/health/strict'})
 
-ANONYMOUS_SECONDS = 60.0
+# Small answers, read whole before a thread is taken: nobody can hold these.
+LOGIN_PATHS = frozenset({'/login', '/setup', '/logout', '/api/v1/server',
+                         '/api/v1/auth/pair', '/api/v1/auth/token'})
+
+SHARED_SECONDS = 60.0           # a request without a credential
+VIEWER_SECONDS = 120.0          # a viewer's: sending may wait for the radio
+WAIT_SECONDS = 2.0              # for a place in a full pool
 REAP_EVERY = 1.0
 MAX_ANONYMOUS_SESSIONS = 100    # open Engine.IO sessions before a visitor's is refused
 
@@ -60,12 +69,13 @@ def cut(sock) -> None:
 
 
 class _Live:
-    """One request being served: what it holds and how to end it."""
+    """One request being served: what it holds and how to end it.
+    ``still_valid()`` resolves its credential again: cut once that is gone."""
 
     def __init__(self, environ, deadline: Optional[float] = None, still_valid=None):
         self.sock = raw_socket(environ)
         self.deadline = deadline
-        self.still_valid = still_valid      # a Socket.IO connection's credential
+        self.still_valid = still_valid
         self.held = []
 
     def take(self, limiter, key, *args) -> bool:
@@ -89,7 +99,11 @@ class _Body:
     def __next__(self):
         if self._iter is None:
             self._iter = iter(self._body)
-        return next(self._iter)
+        try:
+            return next(self._iter)
+        except StopIteration:
+            self._done()            # all sent; close() may come later
+            raise
 
     def close(self):
         try:
@@ -100,11 +114,14 @@ class _Body:
 
 
 class Gate:
-    def __init__(self, wsgi_app, guard, engineio_server=None):
+    def __init__(self, wsgi_app, guard, socketio_server=None):
         self.wsgi_app = wsgi_app
         self.guard = guard
-        self.eio = engineio_server
+        self.sio = socketio_server
         self.anonymous = connections.CountLimiter(connections.anonymous_limit())
+        self.logins = connections.CountLimiter(connections.login_limit())
+        self.viewers = connections.CountLimiter(connections.viewer_limit())
+        self.waiting = connections.CountLimiter(connections.waiting_limit())
         self._live: Dict[int, _Live] = {}
         self._lock = threading.Lock()
         self._reaping = False
@@ -112,7 +129,7 @@ class Gate:
     # ------------------------------------------------------------ requests
 
     def __call__(self, environ, start_response):
-        path = environ.get('PATH_INFO') or '/'
+        path = '/' + (environ.get('PATH_INFO') or '').lstrip('/')     # as Werkzeug routes it
         req = Request(environ, populate_request=False)
 
         def resolve():
@@ -129,20 +146,52 @@ class Gate:
             # Counted by its handler. Once it is over, the WebSocket library's
             # reader thread may still sit in recv() on the socket: end it.
             return self._serve(environ, start_response, _Live(environ))
-        if not _anonymous(principal) or path in ALWAYS_ANSWERED:
+        if path in ALWAYS_ANSWERED:
             return self.wsgi_app(environ, start_response)
-        return self._short_anonymous(req, environ, start_response)
+        return self._short(req, environ, start_response, principal, resolve,
+                           self.logins if path in LOGIN_PATHS else self.anonymous)
 
-    def _short_anonymous(self, req, environ, start_response):
+    def _short(self, req, environ, start_response, principal, resolve, pool):
+        """A request that is not meant to last."""
         refusal = _bad_body(environ)
+        if principal is not None and principal.is_owner:
+            if refusal is None:
+                return self.wsgi_app(environ, start_response)
+            # The owner may send a larger body; a thread waits for it, so the
+            # connection ends when the credential does.
+            return self._serve(environ, start_response, _Live(environ, still_valid=resolve))
         if refusal:
             return _refuse(start_response, *refusal)
-        live = _Live(environ, deadline=time.monotonic() + ANONYMOUS_SECONDS)
-        pool = self.anonymous
-        if not (live.take(pool, ('address', req.remote_addr or '?'), _share(pool.limit))
-                and live.take(pool, 'all')):
-            return self._busy(start_response, live)
+        if _anonymous(principal):
+            who, seconds, valid = connections.address_key(req.remote_addr), SHARED_SECONDS, None
+        else:
+            pool = self.viewers
+            who, seconds, valid = principal_key(principal), VIEWER_SECONDS, resolve
+        live = _Live(environ, deadline=time.monotonic() + seconds, still_valid=valid)
+        if not (self._take(live, pool, who) or self._wait_for(live, pool, who)):
+            return _refuse(start_response, 503, 'busy')
         return self._serve(environ, start_response, live)
+
+    def _take(self, live, pool, who) -> bool:
+        if live.take(pool, ('one', who), _share(pool.limit)):
+            if live.take(pool, 'all'):
+                return True
+            self._release(live)
+        return False
+
+    def _wait_for(self, live, pool, who) -> bool:
+        """A burst (a page's files over an h2 proxy) gets its place in a moment."""
+        if not self.waiting.acquire('all'):
+            return False
+        try:
+            until = time.monotonic() + WAIT_SECONDS
+            while time.monotonic() < until:
+                time.sleep(0.05)
+                if self._take(live, pool, who):
+                    return True
+            return False
+        finally:
+            self.waiting.release('all')
 
     # ------------------------------------------------------------ Socket.IO
 
@@ -154,36 +203,41 @@ class Gate:
                            "to the address browsers use if this is your own page",
                            (req.headers.get('Origin') or '')[:100], req.host)
             return _refuse(start_response, 403, 'bad_origin')
-        anonymous = _anonymous(principal)
         query = parse_qs(environ.get('QUERY_STRING', ''))
-        if (anonymous and 'sid' not in query and self.eio is not None
-                and len(self.eio.sockets) >= MAX_ANONYMOUS_SESSIONS):
+        if _anonymous(principal) and 'sid' not in query and self._too_many_sessions(req):
             return _refuse(start_response, 503, 'busy')       # a session costs a thread or two
         upgrade = (environ.get('HTTP_UPGRADE') or '').lower() == 'websocket'
         if not upgrade and not (req.method == 'GET' and 'sid' in query):
             # Opening a session or posting packets: short, like any request.
-            if anonymous:
-                return self._short_anonymous(req, environ, start_response)
-            return self.wsgi_app(environ, start_response)
+            return self._short(req, environ, start_response, principal, resolve, self.anonymous)
         live = _Live(environ, still_valid=resolve)
         if not self._take_long_lived(live, principal, req.remote_addr):
-            return self._busy(start_response, live)
+            self._release(live)
+            return _refuse(start_response, 503, 'busy')
         return self._serve(environ, start_response, live)
+
+    def _too_many_sessions(self, req) -> bool:
+        """Each open Engine.IO session costs a thread or two."""
+        if self.sio is None:
+            return False
+        if len(self.sio.eio.sockets) >= MAX_ANONYMOUS_SESSIONS:
+            return True
+        who = connections.address_key(req.remote_addr)
+        mine = sum(connections.address_key(env.get('REMOTE_ADDR')) == who
+                   for env in list(self.sio.environ.values()))
+        return mine >= _share(MAX_ANONYMOUS_SESSIONS)
 
     @staticmethod
     def _take_long_lived(live, principal, address) -> bool:
         if not principal.is_owner:
             cap, pool = connections.non_owner_limit(), connections.non_owners
-            if not (live.take(pool, ('address', address or '?'), _share(cap))
+            who = ('one', connections.address_key(address))
+            if not (live.take(pool, who, _share(cap))
                     and live.take(pool, 'all', cap)):
                 return False
         return live.take(connections.limiter, ('gate', id(live)))
 
     # ------------------------------------------------------------ bookkeeping
-
-    def _busy(self, start_response, live):
-        self._release(live)
-        return _refuse(start_response, 503, 'busy')
 
     @staticmethod
     def _release(live) -> None:
@@ -218,7 +272,10 @@ class Gate:
             if self._reaping:
                 return
             self._reaping = True
-        threading.Thread(target=self._reap, name='gate-reaper', daemon=True).start()
+        try:
+            threading.Thread(target=self._reap, name='gate-reaper', daemon=True).start()
+        except RuntimeError:            # no thread left: the next request tries again
+            self._reaping = False
 
     def _reap(self) -> None:
         """Runs while there is a request with a deadline."""
@@ -231,7 +288,7 @@ class Gate:
                     return
 
     def reap_expired(self) -> int:
-        """Cut anonymous requests past their deadline."""
+        """Cut requests past their deadline."""
         now = time.monotonic()
         with self._lock:
             late = [lv for lv in self._live.values()
@@ -241,8 +298,8 @@ class Gate:
         return len(late)
 
     def drop_revoked(self) -> int:
-        """Cut Socket.IO connections whose credential is gone. Their namespaces
-        are disconnected already; this gives the thread back too."""
+        """Cut connections whose credential is gone (Socket.IO namespaces are
+        disconnected already; this gives the thread back too)."""
         with self._lock:
             entries = [lv for lv in self._live.values() if lv.still_valid is not None]
         dead = [lv for lv in entries if lv.still_valid() is None]
@@ -256,7 +313,7 @@ def _anonymous(principal) -> bool:
 
 
 def _bad_body(environ):
-    """An anonymous request declares a small body, or gets no thread for it."""
+    """Not the owner: declare a small body, or get no thread for it."""
     if environ.get('HTTP_TRANSFER_ENCODING'):
         return 411, 'length_required'
     try:

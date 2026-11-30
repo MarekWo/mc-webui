@@ -18,10 +18,10 @@ def load_conf(monkeypatch, **env):
     return mod
 
 
-def test_one_worker_gthread_based_128_threads_no_preload(monkeypatch):
+def test_one_worker_gthread_based_192_threads_no_preload(monkeypatch):
     conf = load_conf(monkeypatch)
     assert conf.workers == 1 and conf.worker_class == 'app.web.worker.Worker'
-    assert conf.threads == 128 and conf.preload_app is False
+    assert conf.threads == 192 and conf.preload_app is False
     assert conf.graceful_timeout < 10
     assert callable(conf.post_worker_init)
 
@@ -61,16 +61,17 @@ def test_limiter_keeps_http_threads_free():
     assert lim.acquire('c') and lim.open_count == 2
 
 
-@pytest.mark.parametrize('threads, long_lived, anonymous, pre_auth', [
-    (128, 80, 24, 8), (64, 32, 16, 5), (8, 4, 2, 1)])
-def test_thread_budget_leaves_room_for_signed_in_requests(monkeypatch, threads, long_lived,
-                                                          anonymous, pre_auth):
+@pytest.mark.parametrize('threads, parts', [
+    (192, (104, 24, 16, 8, 16, 8)), (128, (64, 17, 11, 5, 11, 5)), (32, (16, 4, 2, 1, 2, 1))])
+def test_thread_budget_leaves_room_for_the_owner(monkeypatch, threads, parts):
     from app.web import connections
     monkeypatch.delenv('MC_MAX_LONG_LIVED', raising=False)
     monkeypatch.setenv('MC_GUNICORN_THREADS', str(threads))
-    got = (connections.default_limit(), connections.anonymous_limit(), connections.pre_auth_limit())
-    assert got == (long_lived, anonymous, pre_auth)
-    assert sum(got) < threads
+    got = (connections.default_limit(), connections.anonymous_limit(), connections.waiting_limit(),
+           connections.login_limit(), connections.viewer_limit(), connections.pre_auth_limit())
+    assert got == parts
+    assert threads - sum(got) >= threads // 12
+    assert load_conf(monkeypatch).threads == threads
 
 
 def test_socket_refused_when_busy(make_app, monkeypatch):
