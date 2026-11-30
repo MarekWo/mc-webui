@@ -39,8 +39,9 @@ back is complete. `<data directory>` below is what step 2 prints.
    ```
 
    The watchdog has to be off during the first 3.0 start: it restarts an unhealthy
-   container, and on a slow disk the container is unhealthy until the database is upgraded,
-   so the upgrade would start over again and again.
+   container, and on a slow disk the container is unhealthy until the database is upgraded:
+   the upgrade is cut off and starts its current step again (seen: 2 restarts for a 390 MB
+   database; on a larger or slower one it may never finish).
 4. **Decide about the login.** From 3.0 every page asks for the owner password. Pick one:
    - set it in the browser after the upgrade (step 6): you need a shell on the host to read
      the setup code;
@@ -65,8 +66,8 @@ back is complete. `<data directory>` below is what step 2 prints.
    Watch it with `docker logs -f mc-webui`. **The page does not answer until the database is
    upgraded**; then the log says `mc-webui v2 started` (the name is a leftover). Measured:
    1 second for 73 MB on an SSD; 55 seconds for 73 MB and 7 minutes for 390 MB on a slow
-   disk. Do not restart it meanwhile. If it is interrupted, the next start begins again; the
-   database is never left half upgraded.
+   disk. Do not restart it meanwhile. If it is interrupted, the next start carries on from
+   the last finished step; no data is lost.
 6. **Set the owner password** (R13). Open the page; it asks for a one-time setup code:
 
    ```bash
@@ -131,8 +132,8 @@ If you already re-ran the updater installer, run the one from 2.20.1 again
 No copy? Use `backups/<name>.<date>.pre-v0002.db`: with the container stopped, move
 `<name>.db`, `<name>.db-wal` **and** `<name>.db-shm` away, then copy the backup to `<name>.db`.
 A leftover `-wal` file makes the restored database unreadable ("malformed"). If the first
-start was interrupted, a `pre-v0002` file may be incomplete: take one about as large as the
-database was.
+start was interrupted there can be several: the oldest complete one is the 2.x database. A file
+much smaller than the database is incomplete, a later one may already be half upgraded.
 
 **Do not just start 2.x on the 3.0 data.** It starts without a warning and shows all messages,
 but every saved repeater and MQTT password is now the encrypted text, which 2.x uses as if it
