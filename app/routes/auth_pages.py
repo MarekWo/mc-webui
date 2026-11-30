@@ -78,15 +78,17 @@ def login():
         return _form('login.html', next=nxt)
     if not _form_ok():
         return _form('login.html', 400, 'form_expired', next=nxt)
+    browser_id = guard.service.known_browser_id(request.cookies.get(guard.known_cookie_name))
     try:
         session_id = guard.service.login(request.form.get('password', ''), client_ip(),
-                                         request.headers.get('User-Agent'))
+                                         request.headers.get('User-Agent'), browser_id)
     except AuthError as e:
         status = 429 if e.code == 'too_many_attempts' else 401
         logger.info("Login refused (%s) from %s", e.code, client_ip())
         return _form('login.html', status, e.code, next=nxt)
     logger.info("Owner logged in from %s", client_ip())
     g.mc_set_cookie = session_id
+    g.mc_known_browser = guard.service.issue_known_browser(browser_id)
     return redirect(nxt)
 
 
@@ -110,6 +112,7 @@ def setup():
         logger.info("Setup refused (%s) from %s", e.code, client_ip())
         return _form('setup.html', status, e.code)
     g.mc_set_cookie = session_id
+    g.mc_known_browser = guard.service.issue_known_browser()
     return redirect('/')
 
 

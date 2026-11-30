@@ -75,6 +75,10 @@ class InstanceKeys:
         return self._derive('csrf')
 
     @property
+    def known_browser_key(self) -> bytes:
+        return self._derive('known-browser-v1')
+
+    @property
     def at_rest_key(self) -> bytes:
         """AES-256 key for stored passwords (R14)."""
         return self._derive('at-rest-v1')

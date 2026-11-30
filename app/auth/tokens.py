@@ -56,6 +56,27 @@ def code_hash(code: str) -> str:
     return sha256_hex('code|' + normalize_code(code))
 
 
+def known_browser(key: bytes, password_hash: str, browser_id: str, expires: int) -> str:
+    """Cookie of a browser that logged in before: ``<id>.<expiry>.<signature>``.
+    Signed with the password hash too, so a new password ends them all."""
+    body = f'{browser_id}.{expires}'
+    sig = hmac.new(key, f'{body}|{password_hash}'.encode('utf-8'), hashlib.sha256).hexdigest()
+    return f'{body}.{sig}'
+
+
+def known_browser_id(key: bytes, password_hash: str, value, now: int) -> str:
+    """The id in a cookie this server issued and that has not expired, else ''."""
+    if not isinstance(value, str) or len(value) > 200 or not value.isascii():
+        return ''
+    browser_id, _, rest = value.partition('.')
+    expires, _, _sig = rest.partition('.')
+    if not browser_id or not expires.isdigit() or int(expires) <= now:
+        return ''
+    if not same(value, known_browser(key, password_hash, browser_id, int(expires))):
+        return ''
+    return browser_id
+
+
 def csrf_token(secret: bytes, session_id: str) -> str:
     """Stable for one web session, different for the next; stored nowhere."""
     return hmac.new(secret, b'csrf-v1|' + session_id.encode('utf-8'), hashlib.sha256).hexdigest()
@@ -65,4 +86,4 @@ def same(a, b) -> bool:
     """Constant-time string equality; False for anything that is not a string."""
     if not isinstance(a, str) or not isinstance(b, str):
         return False
-    return hmac.compare_digest(a.encode('utf-8'), b.encode('utf-8'))
+    return hmac.compare_digest(a.encode('utf-8', 'surrogatepass'), b.encode('utf-8', 'surrogatepass'))

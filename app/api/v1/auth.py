@@ -176,6 +176,9 @@ def change_password():
                                        getattr(g, 'mc_session_id', None), client_ip())
     except AuthError as e:
         return _auth_error(e)
+    if getattr(g, 'mc_session_id', None):
+        # The new password ended every known browser; this one knows it.
+        g.mc_known_browser = _svc().issue_known_browser()
     return jsonify({'changed': True, 'sessions_ended': ended})
 
 

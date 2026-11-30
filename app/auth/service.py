@@ -31,6 +31,7 @@ logger = logging.getLogger(__name__)
 ROLES = ('owner', 'viewer')
 
 SESSION_SECONDS = 30 * 86400
+KNOWN_BROWSER_SECONDS = 365 * 86400
 SESSION_TOUCH_EVERY = 3600          # sliding expiry is written at most hourly
 DEVICE_TOUCH_EVERY = 300
 PAIRING_CODE_SECONDS = 300
@@ -159,6 +160,31 @@ class AuthService:
                 self._cache.clear()
             self._cache[key] = (generation, time.monotonic(), value)
 
+    # -- known browsers: a login cookie with an attempt counter of its own ------
+    #
+    # Behind a proxy or tunnel all clients may share one address, and with it
+    # one attempt counter: a stranger's wrong passwords then delay the owner's
+    # login too. A browser that has logged in before is counted by its cookie
+    # instead. The cookie logs nobody in, it only says which counter applies.
+
+    def known_browser_id(self, cookie) -> str:
+        if not cookie:
+            return ''
+        owner = self.repo.get_owner()
+        if owner is None:
+            return ''
+        return tokens.known_browser_id(self.keys.known_browser_key, owner['password_hash'],
+                                       cookie, self.now())
+
+    def issue_known_browser(self, browser_id: str = '') -> str:
+        """The cookie after a successful login (same id for a browser known already)."""
+        owner = self.repo.get_owner()
+        if owner is None:
+            return ''
+        return tokens.known_browser(self.keys.known_browser_key, owner['password_hash'],
+                                    browser_id or tokens.new_session_id()[:22],
+                                    self.now() + KNOWN_BROWSER_SECONDS)
+
     def _rate_check(self, scope: str, ip: Optional[str]) -> None:
         """Refuse when throttled; otherwise charge the attempt as a failure
         up front (parallel requests cannot all slip through before the first
@@ -177,6 +203,9 @@ class AuthService:
 
     @staticmethod
     def _rate_key(scope: str, ip: Optional[str]) -> str:
+        """``ip`` is a client address, or ``browser=<id>`` of a known browser."""
+        if ip and ip.startswith('browser='):
+            return f'{scope}:{ip}'
         # One IPv6 host has a whole /64 to rotate through.
         if ip and ':' in ip:
             try:
@@ -275,8 +304,11 @@ class AuthService:
         self._rate_success(scope, ip)
         return True
 
-    def login(self, password, ip: Optional[str] = None, user_agent: Optional[str] = None) -> str:
-        if not self.verify_password(password, ip, 'login'):
+    def login(self, password, ip: Optional[str] = None, user_agent: Optional[str] = None,
+              browser_id: str = '') -> str:
+        """``browser_id``: from known_browser_id(), never from the client as is."""
+        who = f'browser={browser_id}' if browser_id else ip
+        if not self.verify_password(password, who, 'login'):
             raise AuthError('invalid_password')
         return self.create_session(ip, user_agent)
 

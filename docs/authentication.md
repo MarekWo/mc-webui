@@ -117,8 +117,10 @@ keeps answering. What it cannot withstand, with or without a proxy that does not
   pairing have 8 places of their own that a slow client cannot hold, but a flood of login
   attempts can. Who is signed in is not affected;
 - repeated wrong passwords from an address make that address wait, also with the right
-  password: on a shared address a stranger can keep **new** logins out for as long as they
-  go on. Rate-limit per client in the proxy and let it pass the client address on
+  password. On a shared address a stranger can so delay **new** devices for as long as they
+  go on; a browser that has logged in before is not affected (it has a counter of its own,
+  by the cookie `mc_known_<id>`, kept for a year after the last login and ended by a new
+  password). Rate-limit per client in the proxy and let it pass the client address on
   (`MC_TRUST_PROXY`);
 - in demo mode a visitor is a viewer: visitors can use up the visitors' live
   connections (the owner's are kept free) and send messages;

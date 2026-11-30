@@ -393,6 +393,7 @@ User guide: [authentication.md](authentication.md); design: [ADR-003](v3/adr-003
 |---|---|---|
 | `X-MC-Token` header | `token`, role of the device | invalid is a 401, never a fall-back to the cookie |
 | cookie `mc_session_<id>` | `session`, always owner | unsafe methods need `X-CSRF-Token` |
+| cookie `mc_known_<id>` | nobody | no credential: a browser that logged in before has its own attempt counter at `/login` instead of its address's. Signed with a key of the instance and the password hash, a year, path `/login` |
 | none, `MC_DEMO` on | anonymous viewer | may send |
 | `MC_AUTH=off` | everyone is owner | ignored in demo mode |
 

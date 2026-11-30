@@ -3,7 +3,8 @@
 Per key (client address, or a global key), failures inside a window count;
 past ``free_failures`` every further attempt must wait 2^n seconds, capped.
 No hard lockout: behind a tunnel every client shares one address, and a hard
-lock would let anyone lock the owner out. A success clears the key.
+lock would let anyone lock the owner out. A browser that logged in before has a
+key of its own (AuthService.known_browser_id). A success clears the key.
 
 Callers check ``retry_after()`` BEFORE the expensive password verify.
 """

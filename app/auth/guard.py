@@ -27,7 +27,8 @@ from flask import g, jsonify, redirect, render_template, request
 from werkzeug.exceptions import RequestEntityTooLarge
 
 from app.auth import roles
-from app.auth.service import ANONYMOUS_VIEWER, AUTH_OFF, AuthService, Principal
+from app.auth.service import (ANONYMOUS_VIEWER, AUTH_OFF, KNOWN_BROWSER_SECONDS, AuthService,
+                              Principal)
 
 logger = logging.getLogger(__name__)
 
@@ -99,6 +100,7 @@ class AuthGuard:
         self.mode = mode
         self.demo = demo
         self.cookie_name = 'mc_session_' + service.keys.instance_id[:8]
+        self.known_cookie_name = 'mc_known_' + service.keys.instance_id[:8]
         self._socketio = None
         self._sockets: Dict[str, LiveSocket] = {}     # sid or ws key -> LiveSocket
         self._lock = threading.Lock()
@@ -222,6 +224,12 @@ class AuthGuard:
             response.delete_cookie(self.cookie_name, path='/')
         elif new:
             self.set_session_cookie(response, new)
+        known = getattr(g, 'mc_known_browser', None)
+        if known:
+            # Only the login page needs it, and only same-site.
+            response.set_cookie(self.known_cookie_name, known, max_age=KNOWN_BROWSER_SECONDS,
+                                path='/login', httponly=True, samesite='Strict',
+                                secure=request_is_https())
         if request.path in ('/login', '/setup'):
             response.headers['Cache-Control'] = 'no-store'
         elif refresh and 'Cache-Control' not in response.headers:

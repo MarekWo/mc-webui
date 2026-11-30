@@ -262,6 +262,8 @@ docker logs --tail 80 mc-webui 2>&1 | grep -A5 -E "Refusing to start|MigrationEr
   slow or unfinished connections stopped the server. Request bodies are limited (1 MB;
   16 KB where no login is needed). What remains possible without a login and what a
   reverse proxy should do: [authentication.md](../authentication.md#what-the-server-withstands).
+- A browser that has logged in before is not delayed by a stranger's wrong passwords from the
+  same address (proxy, tunnel); a new device still can be.
 - A Socket.IO client must send its token in the `X-MC-Token` header of the HTTP request
   (`auth.token` alone is no longer enough). Browsers are not affected; apps use
   `/api/v1/ws`, where sending the header in the handshake is recommended.
