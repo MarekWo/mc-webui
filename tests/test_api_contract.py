@@ -150,6 +150,9 @@ def _seed_device(device):
     device.dm._fw_ver_code = 13          # 1.16+: raw resend supported
     cmd = device.commands
     cmd.default('get_path_hash_mode', lambda call: 0)       # the lib returns an int
+    # An empty slot, as the firmware answers it (a bare OK is a failed read)
+    cmd.default('get_channel', lambda call: Event(EventType.CHANNEL_INFO, {
+        'channel_idx': call.args[0], 'channel_name': '', 'channel_secret': bytes(16)}))
     cmd.default('get_bat', Event(EventType.BATTERY, {'level': 4100}))
     cmd.default('get_stats_core', Event(EventType.STATS_CORE, {
         'battery_mv': 4100, 'uptime_secs': 3600, 'errors': 0, 'queue_len': 0}))

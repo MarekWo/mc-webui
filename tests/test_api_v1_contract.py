@@ -490,7 +490,7 @@ CASES = [
     Case('GET', f'{V1}/channels', 200, 'viewer', setup=_conversations,
          check=lambda ctx, b: b['channels'] == [{'id': ctx.vars['cid'], 'slot': 1,
                                                  'name': '#test', 'conversation': ctx.vars['conv'],
-                                                 'region': None}]),
+                                                 'region': None, 'is_public': False}]),
     Case('GET', f'{V1}/channels/{{channel_id}}', 200, 'viewer', setup=_conversations,
          url=f'{V1}/channels/{{cid}}'),
     Case('GET', f'{V1}/channels/{{channel_id}}', 404, 'viewer', url=f'{V1}/channels/nope'),
@@ -707,9 +707,10 @@ CASES = [
          url=f'{V1}/operations/{{op}}/cancel'),
 ]
 
-from tests import v1_cases_messages  # noqa: E402
+from tests import v1_cases_channels, v1_cases_messages  # noqa: E402
 
 CASES += v1_cases_messages.cases(Case)
+CASES += v1_cases_channels.cases(Case)
 
 # (operationId, status): why no case drives it
 NOT_COVERED = {

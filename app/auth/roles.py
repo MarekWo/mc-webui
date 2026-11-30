@@ -114,6 +114,7 @@ VIEWER_READ = frozenset({
     'GET /api/v1/contacts/<public_key>',
     'GET /api/v1/channels',
     'GET /api/v1/channels/<channel_id>',
+    'GET /api/v1/regions',             # names only, never the scope keys
     'GET /api/v1/device',
     # R17: the caller's own notification switches; the shared profiles
     'GET /api/v1/notifications/settings',
@@ -146,6 +147,7 @@ OWNER_READ = frozenset({
     'GET /api/repeaters/<public_key>/regions',
     'GET /api/repeaters/<public_key>/neighbours',
     'GET /api/repeaters/<public_key>/clock',
+    'GET /api/v1/channels/<channel_id>/share',     # the channel key
     'GET /api/v1/auth/devices',
     'GET /api/v1/auth/pairing-codes/current',
     'GET /api/v1/auth/settings',

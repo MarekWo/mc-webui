@@ -1771,8 +1771,8 @@ class DeviceManager:
             logger.error(f"Failed to set channel: {e}")
             return {'success': False, 'error': str(e)}
 
-    def remove_channel(self, idx: int) -> Dict:
-        """Remove a channel from the device."""
+    def remove_channel(self, idx: int, history: bool = False) -> Dict:
+        """Remove a channel from the device, with ``history`` its messages too."""
         if not self.is_connected:
             return {'success': False, 'error': 'Device not connected'}
 
@@ -1783,7 +1783,10 @@ class DeviceManager:
                 reason = _event_error_text(event) if event is not None else 'no reply'
                 logger.error(f"Device did not remove channel {idx}: {reason}")
                 return {'success': False, 'error': f'Device did not remove the channel: {reason}'}
-            self.db.delete_channel(idx)
+            if history:
+                self.db.delete_channel_and_messages(idx)
+            else:
+                self.db.delete_channel(idx)
             self._channel_secrets.pop(idx, None)
             return {'success': True, 'message': f'Channel {idx} removed'}
         except Exception as e:

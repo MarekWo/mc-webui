@@ -5,6 +5,7 @@ from app.database import Database
 PUBLIC_METHODS = {
     'close',      # R6
     'submit',     # R6
+    'add_channel',
     'add_contact_path',
     'add_repeater',
     'cleanup_old_backups',
@@ -17,6 +18,7 @@ PUBLIC_METHODS = {
     'delete_all_contact_paths',
     'delete_analyzer',
     'delete_channel',
+    'delete_channel_and_messages',
     'delete_channel_messages',
     'delete_contact',
     'delete_contact_path',
@@ -94,6 +96,7 @@ PUBLIC_METHODS = {
     'set_channel_favorite',
     'set_channel_muted',
     'set_channel_notify',
+    'set_channel_region',
     'set_channel_scope',
     'set_contact_blocked',
     'set_contact_ignored',

@@ -1,13 +1,131 @@
-"""Channel slots: list, create, join, remove (stage 3, R9; grows with R10/R12).
+"""Channel slots: list, create, join, remove (stage 3, R9; G2 for /api/v1).
 
-Moved from app/meshcore/cli.py. The device commands (``get_channel_info``,
-``set_channel``, ``remove_channel``) are still on the facade; this owns the
-rules on top (free-slot search, slot 0 is Public).
+Moved from app/meshcore/cli.py. ``list``/``create``/``join``/``remove`` are
+the 2.x forms: the device commands are on the facade and answer 2.x dicts.
+``add``/``delete``/``share`` are the /api/v1 forms: channels by their stable
+id, typed errors, and the radio's reply checked.
+
+A channel write is read back: a reply of the radio names no command, so an OK
+or an error may be another command's, and a reply may be lost. The slot itself
+tells what happened; without it the reply decides.
+
+The channel key is in no event, log or error text; ``share`` alone returns it.
 """
 import logging
+import re
+import secrets
+import threading
+import unicodedata
+from concurrent.futures import TimeoutError as FuturesTimeoutError
+from hashlib import sha256
 from typing import Dict, List, Optional, Tuple
+from urllib.parse import quote
+
+from app.domain.ids import channel_id as make_channel_id
+from app.radio.commands import (NotConnected, RadioError, RadioRejected, RadioTimeout,
+                                _event_error_text, _event_failed, failure_kind)
+from app.services.sends import Expected, RadioChanged, db_path
 
 logger = logging.getLogger(__name__)
+
+# Serialises everything that picks or frees a slot, in both APIs: two creates
+# must never find the same free slot or miss each other's channel. Taken before
+# the send lock, never after it.
+write_lock = threading.RLock()
+
+_generation = 0
+
+MAX_NAME_BYTES = 31              # the firmware keeps 31 bytes and a NUL
+READ_TIMEOUT = 3
+WRITE_TIMEOUT = 10
+MAX_FAILED_READS = 3             # 2.x create: a dead link, stop asking slot after slot
+
+_KEY = re.compile(r'[0-9a-f]{32}')
+_GENERATED_KEY_NAME = re.compile(r'[a-zA-Z0-9_\-]+')     # as 2.x create
+# What encodeURIComponent leaves alone: the share cards of the web UI
+_URI_SAFE = "-_.!~*'()"
+
+
+class ChannelExists(Exception):
+    """The radio has this channel already; ``channel_id`` names it."""
+
+    def __init__(self, channel_id: Optional[str]):
+        super().__init__('this channel is on the radio already')
+        self.channel_id = channel_id
+
+
+class NoFreeSlot(Exception):
+    """Every channel slot of the radio is taken."""
+
+
+class ProtectedChannel(Exception):
+    """Slot 0 (Public) cannot be removed."""
+
+
+class KeyUnknown(Exception):
+    """The server does not know the key of this channel."""
+
+
+def generation() -> int:
+    """Grows with every channel change made here (the 2.x list cache asks)."""
+    return _generation
+
+
+def _changed() -> None:
+    global _generation
+    with write_lock:
+        _generation += 1
+
+
+def check_name(value) -> str:
+    """A name the firmware stores as it is, or ValueError."""
+    if not isinstance(value, str):
+        raise ValueError('name must be a string')
+    name = value.strip()
+    if not name or name == '#':
+        raise ValueError('name must not be empty')
+    if any(unicodedata.category(c) in ('Cc', 'Cs') for c in name):
+        raise ValueError('name must not contain control characters')
+    if len(name.encode('utf-8')) > MAX_NAME_BYTES:
+        raise ValueError(f'name must be at most {MAX_NAME_BYTES} bytes of UTF-8')
+    return name
+
+
+def check_key(value) -> Optional[bytes]:
+    """The 16-byte key of 32 hex characters (the firmware takes 128-bit keys
+    only), None when there is none, or ValueError."""
+    if value is None or value == '':
+        return None
+    if not isinstance(value, str) or not _KEY.fullmatch(value.strip().lower()):
+        raise ValueError('key must be 32 hex characters')
+    key = bytes.fromhex(value.strip())
+    if not any(key):
+        # A slot with a null key catches every foreign packet sent with one
+        raise ValueError('an all-zero channel key is not allowed')
+    return key
+
+
+def hashtag_key(name: str) -> bytes:
+    """The key of a #channel: SHA-256 of its name, # included, 16 bytes."""
+    return sha256(name.encode('utf-8')).digest()[:16]
+
+
+def share_uri(name: str, key: str, region: Optional[str]) -> str:
+    """The share card URI of the web UI (static/js/share-tokens.js)."""
+    uri = f'meshcore://channel/add?name={quote(name, safe=_URI_SAFE)}&secret={key}'
+    if region:
+        uri += f'&region_scope={quote(region, safe=_URI_SAFE)}'
+    return uri
+
+
+def _checked(event):
+    """``event`` when it is a success; a refusal only when the radio sent one."""
+    if not _event_failed(event):
+        return event
+    text = _event_error_text(event) if event is not None else 'no reply'
+    if event is None or failure_kind(event) == 'timeout':
+        raise RadioTimeout(text)
+    raise RadioRejected(text, (getattr(event, 'payload', None) or {}).get('error_code'))
 
 
 class ChannelsService:
@@ -33,23 +151,230 @@ class ChannelsService:
         channels.sort(key=lambda c: c['index'])
         return channels
 
+    # -- 2.x ---------------------------------------------------------------
+
     def create(self, name: str) -> Tuple[bool, str]:
         """Create a channel in the first free slot (1+; slot 0 is Public)."""
         dm = self._radio
-        for idx in range(1, dm._max_channels):
-            info = dm.get_channel_info(idx)
-            if not info or not info.get('name'):
-                result = dm.set_channel(idx, name)
-                if result['success']:
-                    return True, f"Channel '{name}' created at slot {idx}"
-                return False, result.get('error', 'Failed')
+        failed = unread = 0
+        with write_lock:
+            for idx in range(1, dm._max_channels):
+                info = dm.get_channel_info(idx)
+                if info is None:
+                    # A failed read says nothing about the slot: never free
+                    unread += 1
+                    failed += 1
+                    if failed >= MAX_FAILED_READS:
+                        break
+                    continue
+                failed = 0
+                if not info.get('name'):
+                    result = dm.set_channel(idx, name)
+                    if result['success']:
+                        _changed()
+                        return True, f"Channel '{name}' created at slot {idx}"
+                    return False, result.get('error', 'Failed')
+        if unread:
+            return False, 'Could not read the channel slots of the device'
         return False, "No free channel slots available"
 
     def join(self, index: int, name: str, key: Optional[str] = None) -> Dict:
         secret = bytes.fromhex(key) if key else None
-        return self._radio.set_channel(index, name, secret)
+        with write_lock:
+            result = self._radio.set_channel(index, name, secret)
+            _changed()
+        return result
 
     def remove(self, index: int) -> Dict:
+        """Remove the channel and its history (one database job)."""
         if index == 0:
             return {'success': False, 'error': "Cannot remove Public channel (channel 0)"}
-        return self._radio.remove_channel(index)
+        with write_lock:
+            result = self._radio.remove_channel(index, history=True)
+            _changed()
+        return result
+
+    # -- /api/v1 (G2) --------------------------------------------------------
+
+    def add(self, name, key=None, region=None, expect: Optional[Expected] = None) -> str:
+        """Put a channel on the radio, in a slot of the server's choice; its id.
+
+        Without a key a #name gets its own (hashtag) key, any other name a
+        random one. ValueError for a bad name, key or region, ChannelExists,
+        NoFreeSlot, NotConnected, RadioTimeout, RadioRejected, RadioChanged.
+        """
+        name, secret = check_name(name), check_key(key)
+        by_name = False
+        if name.startswith('#'):
+            if secret is not None and secret != hashtag_key(name):
+                raise ValueError('the key of a #channel comes from its name: leave it out')
+            secret = hashtag_key(name)
+        elif secret is None:
+            if not _GENERATED_KEY_NAME.fullmatch(name):
+                raise ValueError('without a key the name may only contain letters, numbers, _ and -')
+            secret, by_name = secrets.token_bytes(16), True
+        db = self._db()
+        region_id = self.region_id(region)
+        key_hex = secret.hex()
+        cid = make_channel_id(key_hex, name)
+        with write_lock:
+            self._refuse_known(db, name, key_hex, cid, by_name)
+            mc = self._connection()
+            slot = self._free_slot(db, mc, expect,
+                                   lambda: self._refuse_known(db, name, key_hex, cid, by_name))
+            with self._radio._send_lock:
+                self._same(expect, mc, db)
+                self._write(mc, slot, name, secret)
+                self._same_database(expect, db)
+                db.add_channel(slot, name, key_hex, region_id)
+                self._radio._channel_secrets[slot] = key_hex
+            _changed()
+        return cid
+
+    def delete(self, channel_id: str, expect: Optional[Expected] = None) -> None:
+        """Take a channel off the radio and delete its history."""
+        db = self._db()
+        with write_lock:
+            slot = next((c['idx'] for c in db.get_channels()
+                         if c.get('channel_id') == channel_id), None)
+            if slot is None:
+                raise LookupError(f'No channel {channel_id}')
+            if slot == 0:
+                raise ProtectedChannel('the Public channel (slot 0) cannot be removed')
+            mc = self._connection()
+            with self._radio._send_lock:
+                self._same(expect, mc, db, slot)
+                self._write(mc, slot, '', None)
+                self._same_database(expect, db)
+                db.delete_channel_and_messages(slot)
+                self._radio._channel_secrets.pop(slot, None)
+            _changed()
+
+    def share(self, channel_id: str) -> Dict:
+        """{'name', 'key', 'uri', 'region'}: owners only, never stored anywhere."""
+        db = self._db()
+        row = next((c for c in db.get_channels() if c.get('channel_id') == channel_id), None)
+        if row is None:
+            raise LookupError(f'No channel {channel_id}')
+        key = (row.get('secret') or '').lower()
+        if not _KEY.fullmatch(key):
+            raise KeyUnknown('the server does not know the key of this channel')
+        region = (db.get_channel_scope(row['idx']) or {}).get('name') or None
+        name = row.get('name') or ''
+        return {'name': name, 'key': key, 'uri': share_uri(name, key, region), 'region': region}
+
+    def region_id(self, region) -> Optional[int]:
+        """Id of a region by name; None or '' is no region."""
+        if region is None or region == '':
+            return None
+        row = self._db().get_region_by_name(region) if isinstance(region, str) else None
+        if row is None:
+            raise ValueError('region must be the name of an existing region, or null')
+        return row['id']
+
+    # -- the radio -------------------------------------------------------------
+
+    def _connection(self):
+        mc = self._radio.mc
+        if mc is None or not self._radio.is_connected:
+            raise NotConnected('the radio is not connected')
+        return mc
+
+    def _same(self, expect: Optional[Expected], mc, db, slot: Optional[int] = None) -> None:
+        """Raise when the radio, its database or the channel is another one
+        than the request saw."""
+        refused = expect.refusal(self._radio, mc, db, slot) if expect is not None else None
+        if refused is None:
+            return
+        if refused['error_kind'] == 'not_connected':
+            raise NotConnected('the radio is not connected')
+        raise RadioChanged('the radio or the channel changed meanwhile: nothing was changed')
+
+    @staticmethod
+    def _same_database(expect: Optional[Expected], db) -> None:
+        # The radio was swapped while it answered: the next connect to the one
+        # written to reads its channels
+        if expect is not None and db_path(db) != expect.db_path:
+            raise RadioChanged('the radio changed while it was written to')
+
+    @staticmethod
+    def _refuse_known(db, name: str, key_hex: str, cid: str, by_name: bool) -> None:
+        """ChannelExists for the same key; for a key made up here also for the
+        same name (as in 2.x): a repeat after a lost answer adds no second one."""
+        nameless_key = make_channel_id(None, name)
+        for row in db.get_channels():
+            if not row.get('name'):
+                continue
+            if (row.get('channel_id') in (cid, nameless_key)
+                    or (row.get('secret') or '').lower() == key_hex
+                    or by_name and row['name'].strip().lower() == name.lower()):
+                raise ChannelExists(row.get('channel_id'))
+
+    def _free_slot(self, db, mc, expect, refuse_known) -> int:
+        """The lowest slot the radio itself reports as empty. A channel found
+        in a slot the database holds empty is stored (and may be the one asked
+        for). A slot that cannot be read is neither free nor skipped: it may
+        hold the channel asked for, after a lost answer."""
+        taken = {c['idx'] for c in db.get_channels() if c.get('name')}
+        for slot in range(1, self._radio._max_channels):
+            if slot in taken:
+                continue
+            try:
+                try:
+                    name, key = self._read(mc, slot)
+                except RadioTimeout:
+                    name, key = self._read(mc, slot)
+            except RadioRejected:
+                continue                    # no such slot on this radio
+            if not name:
+                return slot
+            self._same(expect, mc, db)
+            db.upsert_channel(slot, name, key or None)
+            if key:
+                self._radio._channel_secrets[slot] = key
+            _changed()
+            refuse_known()
+        raise NoFreeSlot('the radio has no free channel slot')
+
+    def _execute(self, coro, timeout: float):
+        try:
+            return _checked(self._radio.execute(coro, timeout=timeout))
+        except RadioError:
+            raise
+        except FuturesTimeoutError:
+            raise RadioTimeout('no answer from the radio', timeout=timeout) from None
+
+    def _read(self, mc, slot: int) -> Tuple[str, str]:
+        """(name, key hex) of a slot; ('', ...) when empty."""
+        event = self._execute(mc.commands.get_channel(slot), READ_TIMEOUT)
+        data = getattr(event, 'payload', None) or {}
+        name = data.get('channel_name')
+        # A late reply to an earlier question is about another slot
+        if not isinstance(name, str) or data.get('channel_idx', slot) != slot:
+            raise RadioTimeout(f'no answer about channel slot {slot}')
+        key = data.get('channel_secret') or b''
+        key = key.hex() if isinstance(key, (bytes, bytearray)) else str(key).lower()
+        if not _KEY.fullmatch(key) or key == '0' * 32:
+            key = ''
+        return name.strip('\x00').strip(), key
+
+    def _write(self, mc, slot: int, name: str, secret: Optional[bytes]) -> None:
+        """Set (or with no name clear) a slot and make sure that it happened."""
+        failure = None
+        try:
+            self._execute(mc.commands.set_channel(slot, name, secret), WRITE_TIMEOUT)
+        except NotConnected:
+            raise
+        except RadioError as e:
+            failure = e
+        try:
+            now_name, now_key = self._read(mc, slot)
+        except RadioError as e:
+            logger.debug('Channel slot %d could not be read back: %s', slot, e)
+            if failure is not None:
+                raise failure
+            return
+        done = now_name and now_key == secret.hex() if name else not now_name
+        if done:
+            return
+        raise failure or RadioRejected('the radio did not store the change')

@@ -11,9 +11,10 @@ from concurrent.futures import TimeoutError as FuturesTimeoutError
 from typing import Dict, Optional
 
 from app.domain.regions import derive_scope_key_hex, is_valid_region_name
-from app.radio.commands import RadioRejected, RadioTimeout, check
+from app.radio.commands import NotConnected, RadioRejected, RadioTimeout, check
 from app.radio.raw import send_expect_ok
 from app.services.base import RadioService
+from app.services.sends import Expected, RadioChanged, db_path, live_radio
 
 logger = logging.getLogger(__name__)
 
@@ -84,7 +85,8 @@ class RegionsService(RadioService):
             logger.error(f"set_flood_scope_key refused: {e.reason}")
             raise RadioRejected(f'Device refused the region scope: {e.reason}', e.code)
 
-    def set_default_flood_scope(self, name: str, key_hex: str) -> None:
+    def set_default_flood_scope(self, name: str, key_hex: str,
+                                expect: Optional[Expected] = None) -> None:
         """Set the firmware's persistent default flood scope (CMD 63).
 
         Empty name or key clears the firmware default.
@@ -104,7 +106,13 @@ class RegionsService(RadioService):
                 raise ValueError('Scope key must be 16 bytes (32 hex chars)')
             payload = bytes([CMD_SET_DEFAULT_FLOOD_SCOPE]) + name_bytes.ljust(31, b'\x00') + key_bytes
 
-        event = self._run('set_default_flood_scope', lambda: send_expect_ok(self.mc, payload), 5)
+        mc = self.mc
+        refused = expect.refusal(self._radio, mc, self._db()) if expect is not None else None
+        if refused is not None:
+            if refused['error_kind'] == 'not_connected':
+                raise NotConnected('Device not connected.')
+            raise RadioChanged('The radio changed meanwhile; its default was not updated.')
+        event = self._run('set_default_flood_scope', lambda: send_expect_ok(mc, payload), 5)
         if event is not None and getattr(getattr(event, 'type', None), 'name', None) == 'ERROR':
             reason = (getattr(event, 'payload', {}) or {}).get('reason', '')
             # CMD 63 arrived in firmware v1.15.0. Older firmware replies with a
@@ -125,7 +133,17 @@ class RegionsService(RadioService):
     def list(self):
         return self._db().list_regions()
 
-    def create(self, name: str) -> Dict:
+    def _same(self, expect: Optional[Expected]) -> None:
+        """RadioChanged when the database (region ids are its own) or the radio
+        is another one than the request saw (/api/v1). A missing radio is no
+        obstacle: the registry is local."""
+        if expect is None:
+            return
+        live = live_radio(self._radio) if self._connected() else ''
+        if db_path(self._db()) != expect.db_path or live and live != expect.radio:
+            raise RadioChanged('the radio changed meanwhile: nothing was changed')
+
+    def create(self, name: str, expect: Optional[Expected] = None) -> Dict:
         """Create a region; the key is derived from the name."""
         name = (name or '').strip()
         ok, err = is_valid_region_name(name)
@@ -134,13 +152,14 @@ class RegionsService(RadioService):
         db = self._db()
         if db.get_region_by_name(name) is not None:
             raise RegionExists(f'Region "{name}" already exists')
+        self._same(expect)
         try:
             rid = db.create_region(name, derive_scope_key_hex(name))
         except sqlite3.IntegrityError:
             raise RegionExists(f'Region "{name}" already exists')
         return db.get_region(rid)
 
-    def delete(self, region_id: int) -> Optional[str]:
+    def delete(self, region_id: int, expect: Optional[Expected] = None) -> Optional[str]:
         """Delete a region (channel mappings cascade). Returns a warning or None.
 
         Deleting the firmware default also clears it on the device, best effort.
@@ -150,16 +169,17 @@ class RegionsService(RadioService):
         if region is None:
             raise RegionNotFound('Region not found')
         was_default = bool(region.get('is_default'))
+        self._same(expect)
         db.delete_region(region_id)
 
         if was_default and self._connected():
             try:
-                self.set_default_flood_scope('', '')
+                self.set_default_flood_scope('', '', expect)
             except Exception as e:
                 return f"{e} Firmware default left as-is."
         return None
 
-    def set_default(self, region_id: int):
+    def set_default(self, region_id: int, expect: Optional[Expected] = None):
         """Mark a region as default locally and push it to the firmware.
 
         Returns (region, warning). The local flag is set even when the push
@@ -169,29 +189,31 @@ class RegionsService(RadioService):
         region = db.get_region(region_id)
         if region is None:
             raise RegionNotFound('Region not found')
+        self._same(expect)
         db.set_default_region(region_id)
 
         warning = None
         if self._connected():
             try:
-                self.set_default_flood_scope(region['name'], region['key_hex'])
+                self.set_default_flood_scope(region['name'], region['key_hex'], expect)
             except Exception as e:
                 warning = f"{e} Your choice is saved locally."
         else:
             warning = DISCONNECTED_WARNING
         return db.get_region(region_id), warning
 
-    def clear_default(self) -> Optional[str]:
+    def clear_default(self, expect: Optional[Expected] = None) -> Optional[str]:
         """Clear the default flag locally and on the firmware. Returns a warning or None."""
         db = self._db()
         had_default = db.get_default_region() is not None
+        self._same(expect)
         db.set_default_region(None)
         if not had_default:
             return None
         if not self._connected():
             return DISCONNECTED_WARNING
         try:
-            self.set_default_flood_scope('', '')
+            self.set_default_flood_scope('', '', expect)
         except Exception as e:
             return f"{e} Your choice is saved locally."
         return None

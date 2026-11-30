@@ -89,6 +89,8 @@ SCHEMAS = {
         'message': {'type': 'string', 'description': 'Human-readable, may change'},
         'required_role': {'type': 'string', 'enum': ['owner'],
                           'description': 'On a 403 from the role check'},
+        'channel': {'type': 'string', 'description': 'On a 409 channel_exists: the id of the '
+                    'channel that is there'},
     }, required=['code', 'message'])}),
     'ServerInfo': obj({
         'name': S,
@@ -153,6 +155,8 @@ SCHEMAS = {
         'muted': B, 'favorite': B,
         'notify_profile': {**NS, 'description': 'A profile id, or null (or empty) for every message. '
                            'Choosing a profile unmutes the channel'},
+        'region': {**NS, 'description': 'Name of a region (GET /regions) the sends of this '
+                   'channel are scoped to; null or empty: none. Read it back in Channel'},
     }, required=[]),
     'NotifyFrame': obj({
         'reason': {'type': 'string', 'enum': ['channel', 'profile', 'dm', 'room'],
@@ -303,6 +307,7 @@ SCHEMAS = {
         'name': S,
         'conversation': S,
         'region': {**NS, 'description': 'Region scope of sends'},
+        'is_public': {**B, 'description': 'The Public channel (slot 0): it cannot be deleted'},
     }),
     'ChannelEnvelope': obj({'channel': ref('Channel')}),
     'ChannelList': obj({'channels': array(ref('Channel'))}),
@@ -565,9 +570,11 @@ op('GET', f'{V1}/device', 'getDevice', 'The radio', tag='device', role='viewer',
 
 # -- notifications (R17) -----------------------------------------------------------------
 op('PATCH', f'{V1}/channels/{{channel_id}}', 'updateChannel',
-   'Mute, favourite or choose the notification profile of a channel', tag='channels',
+   'Mute, favourite, notification profile or region of a channel', tag='channels',
    role='owner', ok=(200, 'ConversationEnvelope'), errors=(400, 404),
-   params={'channel_id': {'type': 'string'}}, body='ChannelUpdate')
+   params={'channel_id': {'type': 'string'}}, body='ChannelUpdate',
+   description='Any bad field changes nothing. Answers the conversation; Channel.region is in '
+               'GET /channels/{channel_id}.')
 op('GET', f'{V1}/notifications/settings', 'getNotifySettings',
    "The caller's own notification switches", tag='notifications', role='viewer',
    ok=(200, 'NotifySettings'))
@@ -717,6 +724,7 @@ PATHS[f'{V1}/ws'] = {'get': {
 
 
 from app.api.v1 import openapi_messages  # noqa: E402,F401  (adds its schemas and operations)
+from app.api.v1 import openapi_channels  # noqa: E402,F401
 
 
 def build() -> dict:

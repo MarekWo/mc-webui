@@ -5,7 +5,7 @@ app/database.py in stage 3 R4. Database delegates to it.
 """
 
 import logging
-from typing import List, Dict
+from typing import List, Dict, Optional
 
 
 from app.domain.ids import channel_id, conversation_for_channel
@@ -79,11 +79,45 @@ class ChannelRepository:
                 self._events.append(conn, 'channel.changed', 'channel', cid,
                                     data={'slot': idx}, coalesce=True)
 
+    def add_channel(self, idx: int, name: str, secret: str,
+                    region_id: Optional[int] = None) -> None:
+        """A channel just written to a slot of the radio, with its region
+        scope (none when the region was deleted meanwhile), in one job."""
+        with self._connect() as conn:
+            self.upsert_channel(idx, name, secret)
+            if region_id is not None:
+                conn.execute(
+                    """INSERT OR REPLACE INTO channel_scopes (channel_idx, region_id)
+                       SELECT ?, id FROM regions WHERE id = ?""", (idx, region_id))
+
     @staticmethod
     def _forget_slot(conn, idx: int) -> None:
         """The per-slot state that belongs to the channel, not to the slot."""
         conn.execute("DELETE FROM read_status WHERE key = ?", (f'chan_{idx}',))
         conn.execute("DELETE FROM channel_scopes WHERE channel_idx = ?", (idx,))
+
+    def delete_channel_and_messages(self, idx: int) -> bool:
+        """A slot's channel and its history, in one job whose events name the
+        channel (J8). The slot's messages and, wherever they were received,
+        those of its channel; but nothing of a channel that is still in
+        another slot."""
+        with self._connect() as conn:
+            row = conn.execute("SELECT channel_id FROM channels WHERE idx = ?", (idx,)).fetchone()
+            where = """WHERE (channel_idx = ? OR channel_id = ?)
+                         AND (channel_id IS NULL OR channel_id NOT IN
+                              (SELECT c.channel_id FROM channels c
+                                WHERE c.idx != ? AND c.channel_id IS NOT NULL))"""
+            args = (idx, row['channel_id'] if row else None, idx)
+            counts = conn.execute(f"SELECT channel_id, COUNT(*) AS n FROM channel_messages {where} "
+                                  "GROUP BY channel_id", args).fetchall()
+            conn.execute(f"DELETE FROM channel_messages {where}", args)
+            for r in counts:
+                if r['channel_id']:
+                    self._events.append(conn, 'channel.messages_cleared', 'channel',
+                                        r['channel_id'],
+                                        conversation=conversation_for_channel(r['channel_id']),
+                                        data={'slot': idx, 'count': r['n']})
+            return self.delete_channel(idx)
 
     def get_channels(self) -> List[Dict]:
         with self._connect() as conn:

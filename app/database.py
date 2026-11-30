@@ -301,6 +301,12 @@ class Database:
     def get_channels(self, *args, **kwargs):
         return self.channel_repo.get_channels(*args, **kwargs)
 
+    def add_channel(self, *args, **kwargs):
+        return self._writer.call(self.channel_repo.add_channel, *args, **kwargs)
+
+    def delete_channel_and_messages(self, *args, **kwargs):
+        return self._writer.call(self.channel_repo.delete_channel_and_messages, *args, **kwargs)
+
     def delete_channel(self, *args, **kwargs):
         return self._writer.call(self.channel_repo.delete_channel, *args, **kwargs)
 
@@ -321,7 +327,10 @@ class Database:
         return self.region_repo.get_region_by_name(*args, **kwargs)
 
     def delete_region(self, *args, **kwargs):
-        return self._evwrite('delete_region', self.region_repo.delete_region, args, kwargs)
+        return self._writer.call(self.region_repo.delete_region, *args, **kwargs)
+
+    def set_channel_region(self, *args, **kwargs):
+        return self._writer.call(self.region_repo.set_channel_region, *args, **kwargs)
 
     def set_default_region(self, *args, **kwargs):
         return self._evwrite('set_default_region', self.region_repo.set_default_region, args, kwargs)

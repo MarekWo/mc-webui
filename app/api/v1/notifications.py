@@ -6,7 +6,7 @@
   2026-11-29), so GET answers ``stored: false`` and PATCH 409 ``not_a_device``.
   The device id comes from the authenticated principal only.
 - ``GET /notification-profiles``: the shared profile definitions.
-- ``PATCH /channels/<channel_id>``: owner: mute, favourite, profile.
+- ``PATCH /channels/<channel_id>``: owner: mute, favourite, profile, region.
 
 - ``GET /notifications``: the alerts missed since a cursor (J2,
   app/services/notify_backlog.py).
@@ -137,8 +137,16 @@ def update_channel(channel_id):
         known = {p['id'] for p in (notifications.profiles() if notifications else [])}
         if not isinstance(profile, str) or profile not in known:
             raise ValueError('notify_profile must be the id of an existing profile, or null')
-    if not (has_m or has_f or has_p):
-        raise ValueError('nothing to change: send muted, favorite and/or notify_profile')
+    has_r = 'region' in body
+    region = body.get('region')
+    if region == '':
+        region = None
+    if region is not None and not isinstance(region, str):
+        raise ValueError('region must be the name of an existing region, or null')
+    if not (has_m or has_f or has_p or has_r):
+        raise ValueError('nothing to change: send muted, favorite, notify_profile and/or region')
+    if has_r:
+        db.set_channel_region(channel_id, region)     # first: an unknown one changes nothing
     idx = int(row['idx'])
     if has_m or has_p:
         new_muted = muted if has_m else bool(row.get('muted'))

@@ -38,7 +38,11 @@ from app.auth.guard import current_principal
 from app.domain.contacts import is_chat_type
 from app.qr import LOW as QR_LOW, qr_png
 from app.redact import command_for_history, redact_command, redact_reply
-from app.services.channels import ChannelsService
+from app.services.channels import (
+    ChannelsService,
+    generation as _channels_generation,
+    write_lock as _channel_write_lock,
+)
 from app.services.message_meta import (
     build_channel_secrets as _build_channel_secrets,
     build_message_meta as _build_message_meta,
@@ -244,12 +248,8 @@ def _contact_names():
 # Channels don't change frequently, so caching for 30s is safe
 _channels_cache = None
 _channels_cache_timestamp = 0
+_channels_cache_generation = None    # /api/v1 changes channels too
 CHANNELS_CACHE_TTL = 30  # seconds
-
-# Serializes channel create/join to avoid duplicates from concurrent requests.
-# Without this, two near-simultaneous POSTs both find the same "first free"
-# slot (or adjacent slots) and each succeeds, producing duplicate entries.
-_channel_write_lock = threading.Lock()
 
 # Cache for contacts/detailed to reduce USB calls (4 calls per request!)
 # Contacts change infrequently, 60s cache is safe
@@ -271,13 +271,15 @@ def get_channels_cached(force_refresh=False):
     Returns:
         Tuple of (success, channels_list)
     """
-    global _channels_cache, _channels_cache_timestamp
+    global _channels_cache, _channels_cache_timestamp, _channels_cache_generation
 
+    generation = _channels_generation()
     current_time = time.time()
 
     # Return cached data if valid and not forcing refresh
     if (not force_refresh and
         _channels_cache is not None and
+        _channels_cache_generation == generation and
         (current_time - _channels_cache_timestamp) < CHANNELS_CACHE_TTL):
         logger.debug(f"Returning cached channels (age: {current_time - _channels_cache_timestamp:.1f}s)")
         return True, _channels_cache
@@ -289,6 +291,7 @@ def get_channels_cached(force_refresh=False):
     if success:
         _channels_cache = channels
         _channels_cache_timestamp = current_time
+        _channels_cache_generation = generation
         logger.debug(f"Channels cached ({len(channels)} channels)")
 
     return success, channels
@@ -2087,13 +2090,11 @@ def delete_channel(index):
 
     try:
         # The device goes first: the history is deleted only once the channel
-        # is really gone, so a failed removal loses nothing.
+        # is really gone, so a failed removal loses nothing (one database job
+        # with the channel itself).
         success, message = _tuple_call(lambda: _channels_service().remove(index))
 
         if success:
-            db = _get_db()
-            if db:
-                db.delete_channel_messages(index)
             invalidate_channels_cache()  # Clear cache to force refresh
             return jsonify({
                 'success': True,

@@ -209,7 +209,6 @@ EVENTS = {
                                           data=lambda a, r, c, b: {'slots': list(r or [])})],
     # -- configuration resources (ids only: never passwords) -------------------
     'create_region': [Spec('region.changed', 'region', lambda a, r, c, b: r)],
-    'delete_region': [Spec('region.removed', 'region', lambda a, r, c, b: a['region_id'] if r else None)],
     'set_default_region': [Spec('region.changed', 'region', lambda a, r, c, b: 'default', coalesce=True)],
     'create_analyzer': [Spec('analyzer.changed', 'analyzer', lambda a, r, c, b: r)],
     'update_analyzer': [Spec('analyzer.changed', 'analyzer',
@@ -256,6 +255,10 @@ EVENTS = {
 IN_REPOSITORY = {
     'upsert_channel': 'channel.added/changed/removed, change-detected (channels.py)',
     'delete_channel': 'channel.removed (channels.py)',
+    'add_channel': 'the events of upsert_channel, the region in the same job (channels.py)',
+    'delete_channel_and_messages': 'channel.messages_cleared per channel, channel.removed (channels.py)',
+    'delete_region': 'region.removed, channel.prefs_changed per channel scoped to it (regions.py)',
+    'set_channel_region': 'channel.prefs_changed (regions.py)',
     'insert_channel_message': 'message.added with the slot channel id (channel_messages.py)',
     'insert_dm_with_retry': 'message.added for the DM, one job with the retry row (database.py)',
     'insert_echo': 'message.echoes_changed per message, coalesced (echoes.py)',

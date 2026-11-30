@@ -9,6 +9,7 @@ from typing import Optional, List, Dict
 
 
 from app.storage.connection import ConnectionProvider
+from app.storage.radio_db.events import EventLog
 
 logger = logging.getLogger(__name__)
 
@@ -16,6 +17,7 @@ logger = logging.getLogger(__name__)
 class RegionRepository:
     def __init__(self, provider: ConnectionProvider):
         self._provider = provider
+        self._events = EventLog(provider)
 
     def _connect(self):
         return self._provider.transaction()
@@ -55,9 +57,41 @@ class RegionRepository:
             return dict(row) if row else None
 
     def delete_region(self, region_id: int) -> bool:
+        """Delete a region; the channels scoped to it lose their scope (cascade),
+        each with its event (G6)."""
         with self._connect() as conn:
+            channels = [r['channel_id'] for r in conn.execute(
+                """SELECT DISTINCT ch.channel_id FROM channel_scopes cs
+                   JOIN channels ch ON ch.idx = cs.channel_idx
+                   WHERE cs.region_id = ? AND ch.channel_id IS NOT NULL""", (region_id,))]
             cursor = conn.execute("DELETE FROM regions WHERE id = ?", (region_id,))
-            return cursor.rowcount > 0
+            if cursor.rowcount <= 0:
+                return False
+            for cid in channels:
+                self._prefs_changed(conn, cid)
+            self._events.append(conn, 'region.removed', 'region', region_id)
+            return True
+
+    def _prefs_changed(self, conn, channel_id: str) -> None:
+        self._events.append(conn, 'channel.prefs_changed', 'channel', channel_id, coalesce=True)
+
+    def set_channel_region(self, channel_id: str, region: Optional[str]) -> None:
+        """The region (by name; None for none) of a channel by its stable id, in
+        one job: LookupError without such a channel, ValueError without such a
+        region."""
+        with self._connect() as conn:
+            row = conn.execute("SELECT idx FROM channels WHERE channel_id = ? ORDER BY idx LIMIT 1",
+                               (channel_id,)).fetchone()
+            if row is None:
+                raise LookupError(f'No channel {channel_id}')
+            region_id = None
+            if region is not None:
+                found = conn.execute("SELECT id FROM regions WHERE name = ?", (region,)).fetchone()
+                if found is None:
+                    raise ValueError('region must be the name of an existing region, or null')
+                region_id = found['id']
+            self.set_channel_scope(row['idx'], region_id)
+            self._prefs_changed(conn, channel_id)
 
     def set_default_region(self, region_id: Optional[int]) -> None:
         """Clear any existing default, then set the given region as default.

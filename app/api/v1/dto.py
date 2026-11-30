@@ -220,7 +220,13 @@ def channel(item: Dict) -> Dict:
         'name': item.get('name') or '',
         'conversation': conversation_for_channel(item['channel_id']),
         'region': item.get('region') or None,
+        'is_public': _int(item.get('idx')) == 0,
     }
+
+
+def region(row: Dict) -> Dict:
+    """A regions row. Never its key: a private ($name) one is a secret."""
+    return {'id': int(row['id']), 'name': row['name'], 'is_default': bool(row['is_default'])}
 
 
 def contact(row: Dict, *, ignored: bool = False, blocked: bool = False) -> Dict:
