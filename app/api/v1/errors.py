@@ -24,6 +24,7 @@ from werkzeug.exceptions import HTTPException
 from app.auth.service import AuthError
 from app.radio.commands import NotConnected, RadioError, RadioRejected, RadioTimeout, WrongThread
 from app.services.base import RadioBusy
+from app.services.messaging import FirmwareTooOld, NotResendable
 from app.services.operations import NotCancellable, OperationCancelled, TooManyOperations
 from app.services.paths import NoAdvertPath
 from app.services.regions import RegionExists, RegionNotFound
@@ -58,6 +59,8 @@ EXCEPTIONS = {
     RoomPasswordUnreadable: (409, 'password_unreadable', None, 0),
     ClientIdReused: (409, 'client_id_reused', None, 0),
     SendInProgress: (409, 'send_in_progress', None, 2),
+    NotResendable: (409, 'not_resendable', None, 0),
+    FirmwareTooOld: (409, 'firmware_too_old', None, 0),
     NotARoom: (404, 'not_found', None, 0),
     RepeaterBusy: (429, 'radio_busy', None, BUSY_RETRY_AFTER),
     RadioBusy: (429, 'radio_busy', None, BUSY_RETRY_AFTER),

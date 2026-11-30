@@ -18,6 +18,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 from app.domain.notify_rules import channel_attention
 from app.domain.rooms import pick_author
+from app.services import message_meta
 
 DEFAULT_PAGE = 50
 MAX_PAGE = 200
@@ -136,6 +137,7 @@ class ConversationService:
         cms = db.channel_messages_by_ids([c['last_id'] for c in channels if c['last_id']])
         dms_rows = db.direct_messages_by_ids([d['last_id'] for d in dms if d['last_id']],
                                              chat_only=self._chat_only)
+        message_meta.attach(db, list(cms.values()))
         resolve_authors(db, list(dms_rows.values()))
         out = []
         ctx = own = None
@@ -212,6 +214,7 @@ class ConversationService:
         db = self._db()
         if kind == 'c':
             rows, more = db.channel_page(key, before=b, after=a, limit=limit)
+            message_meta.attach(db, rows)
         else:
             rows, more = db.dm_page(key, before=b, after=a, limit=limit,
                                     chat_only=self._chat_only)
@@ -241,7 +244,17 @@ class ConversationService:
             raise LookupError(f'No message {message_id}')
         if space == 'dm':
             resolve_authors(self._db(), [row])
+        else:
+            message_meta.attach(self._db(), [row])
         return space, row
+
+    def echoes(self, message_id: str) -> Tuple[List[Dict], bool]:
+        """(echo rows in the order heard, whether more exist); a DM has none.
+        LookupError for a message the caller may not see."""
+        space, row = self.message(message_id)
+        if space != 'cm':
+            return [], False
+        return message_meta.echoes_of(self._db(), row['id'])
 
     def messages_by_ids(self, ids) -> List[Tuple[str, Dict]]:
         """[(space, row)] in the order asked; unknown ids are left out."""
@@ -253,6 +266,7 @@ class ConversationService:
         cms = db.channel_messages_by_ids(sorted({i for s, i in refs if s == 'cm'}))
         dms = db.direct_messages_by_ids(sorted({i for s, i in refs if s == 'dm'}),
                                         chat_only=self._chat_only)
+        message_meta.attach(db, list(cms.values()))
         resolve_authors(db, list(dms.values()))
         out, seen = [], set()
         for space, row_id in refs:

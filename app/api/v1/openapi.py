@@ -217,6 +217,9 @@ SCHEMAS = {
         'status': {'type': 'string', 'description': 'pending, delivered or failed'},
         'attempt': NI, 'max_attempts': NI,
         'path': {**NS, 'description': 'Route the delivered attempt took (hex)'},
+        'hash_size': {**I, 'description': 'Bytes per hop in path'},
+        'snr': {**NN, 'description': 'SNR of the ACK; null when none was heard'},
+        'route': {**NS, 'description': 'How the ACK came, as the radio reported it'},
     }, description='Delivery of an own direct message'),
     'Message': obj({
         'id': {'type': 'string', 'description': 'cm:<n> (channel) or dm:<n> (direct)'},
@@ -231,10 +234,20 @@ SCHEMAS = {
         'txt_type': I,
         'snr': NN,
         'path_len': NI,
-        'echoes': {**NI, 'description': 'Repeats heard (channel messages)'},
+        'echoes': {**NI, 'description': 'Copies heard (channel messages); the list: '
+                   'GET /messages/{id}/echoes'},
         'delivery': nullable(ref('Delivery')),
         'author': {**nullable(ref('MessageAuthor')),
                    'description': 'Who wrote a room post (R18); null for anything else'},
+        'hops': {**NI, 'description': 'From path_len; 0 also for a direct route'},
+        'hash_size': {**NI, 'description': 'Bytes per hop of the path, 1 to 3'},
+        'region': {**NS, 'description': 'Region the packet was sent to, when it is one of '
+                   'the regions of this server (channel messages)'},
+        'packet_hash': {**NS, 'description': 'For analyzer links (channel messages); null '
+                        'until the packet is known: an own message has none before its '
+                        'first echo'},
+        'can_resend': {**B, 'description': 'An own channel message whose packet is stored '
+                       '(the firmware is checked by the resend)'},
     }),
     'MessageAuthor': obj({
         'prefix': {'type': 'string', 'description': 'First 4 bytes of the author key (8 hex)'},
@@ -681,6 +694,9 @@ PATHS[f'{V1}/ws'] = {'get': {
                                          'authenticate in the first frame'},
                   'default': ERROR_RESPONSE},
 }}
+
+
+from app.api.v1 import openapi_messages  # noqa: E402,F401  (adds its schemas and operations)
 
 
 def build() -> dict:

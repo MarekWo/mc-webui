@@ -23,7 +23,8 @@ MIN_APP = None
 FEATURES = ['auth', 'pairing', 'openapi', 'sync', 'conversations', 'contacts', 'channels',
             'device', 'send', 'read_markers', 'operations', 'ws', 'notify', 'rooms',
             # revision 2
-            'radio_identity', 'contacts.paged', 'send.client_id', 'notify.backlog']
+            'radio_identity', 'contacts.paged', 'send.client_id', 'notify.backlog',
+            'message.details', 'message.echoes', 'message.resend', 'analyzers']
 
 
 @api_v1_bp.route('/server', methods=['GET'])

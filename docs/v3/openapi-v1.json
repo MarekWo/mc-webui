@@ -13,6 +13,45 @@
       }
     },
     "schemas": {
+      "Analyzer": {
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "is_default": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "url_template": {
+            "description": "Replace {packetHash} with packet_hash",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "is_default",
+          "name",
+          "url_template"
+        ],
+        "type": "object"
+      },
+      "AnalyzerList": {
+        "properties": {
+          "analyzers": {
+            "description": "The enabled ones",
+            "items": {
+              "$ref": "#/components/schemas/Analyzer"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "analyzers"
+        ],
+        "type": "object"
+      },
       "AuthSettings": {
         "properties": {
           "demo": {
@@ -434,6 +473,10 @@
             "nullable": true,
             "type": "integer"
           },
+          "hash_size": {
+            "description": "Bytes per hop in path",
+            "type": "integer"
+          },
           "max_attempts": {
             "nullable": true,
             "type": "integer"
@@ -443,6 +486,16 @@
             "nullable": true,
             "type": "string"
           },
+          "route": {
+            "description": "How the ACK came, as the radio reported it",
+            "nullable": true,
+            "type": "string"
+          },
+          "snr": {
+            "description": "SNR of the ACK; null when none was heard",
+            "nullable": true,
+            "type": "number"
+          },
           "status": {
             "description": "pending, delivered or failed",
             "type": "string"
@@ -450,8 +503,11 @@
         },
         "required": [
           "attempt",
+          "hash_size",
           "max_attempts",
           "path",
+          "route",
+          "snr",
           "status"
         ],
         "type": "object"
@@ -563,6 +619,67 @@
         },
         "type": "object"
       },
+      "Echo": {
+        "description": "One copy of the packet this radio heard",
+        "properties": {
+          "direction": {
+            "description": "sent: a repeat of a message from this radio, matched when it was heard",
+            "enum": [
+              "incoming",
+              "sent"
+            ],
+            "type": "string"
+          },
+          "hash_size": {
+            "description": "Bytes per hop",
+            "type": "integer"
+          },
+          "hops": {
+            "type": "integer"
+          },
+          "path": {
+            "description": "Repeaters it came through, hex, hash_size bytes each; empty: straight from the sender",
+            "type": "string"
+          },
+          "snr": {
+            "nullable": true,
+            "type": "number"
+          },
+          "ts": {
+            "description": "When it was heard (unix seconds)",
+            "nullable": true,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "direction",
+          "hash_size",
+          "hops",
+          "path",
+          "snr",
+          "ts"
+        ],
+        "type": "object"
+      },
+      "EchoList": {
+        "properties": {
+          "echoes": {
+            "description": "In the order heard, at most 200",
+            "items": {
+              "$ref": "#/components/schemas/Echo"
+            },
+            "type": "array"
+          },
+          "has_more": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "echoes",
+          "has_more"
+        ],
+        "type": "object"
+      },
       "Ended": {
         "properties": {
           "ended": {
@@ -665,6 +782,10 @@
             "nullable": true,
             "type": "object"
           },
+          "can_resend": {
+            "description": "An own channel message whose packet is stored (the firmware is checked by the resend)",
+            "type": "boolean"
+          },
           "conversation": {
             "description": "c:<channel id> | d:<public key>; null for a DM whose contact is unknown",
             "nullable": true,
@@ -680,7 +801,17 @@
             "type": "object"
           },
           "echoes": {
-            "description": "Repeats heard (channel messages)",
+            "description": "Copies heard (channel messages); the list: GET /messages/{id}/echoes",
+            "nullable": true,
+            "type": "integer"
+          },
+          "hash_size": {
+            "description": "Bytes per hop of the path, 1 to 3",
+            "nullable": true,
+            "type": "integer"
+          },
+          "hops": {
+            "description": "From path_len; 0 also for a direct route",
             "nullable": true,
             "type": "integer"
           },
@@ -699,9 +830,19 @@
             "description": "Sent from this radio",
             "type": "boolean"
           },
+          "packet_hash": {
+            "description": "For analyzer links (channel messages); null until the packet is known: an own message has none before its first echo",
+            "nullable": true,
+            "type": "string"
+          },
           "path_len": {
             "nullable": true,
             "type": "integer"
+          },
+          "region": {
+            "description": "Region the packet was sent to, when it is one of the regions of this server (channel messages)",
+            "nullable": true,
+            "type": "string"
           },
           "sender": {
             "description": "Sender name (channel messages)",
@@ -730,13 +871,18 @@
         },
         "required": [
           "author",
+          "can_resend",
           "conversation",
           "delivery",
           "echoes",
+          "hash_size",
+          "hops",
           "id",
           "kind",
           "own",
+          "packet_hash",
           "path_len",
+          "region",
           "sender",
           "sender_ts",
           "snr",
@@ -1456,6 +1602,17 @@
         },
         "type": "object"
       },
+      "ResendRequest": {
+        "properties": {
+          "client_id": {
+            "description": "As in SendRequest: repeating the resend of this message with the same id never transmits twice. A later resend needs a new id",
+            "maxLength": 64,
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "Revoked": {
         "properties": {
           "revoked": {
@@ -1911,6 +2068,35 @@
   },
   "openapi": "3.0.3",
   "paths": {
+    "/api/v1/analyzers": {
+      "get": {
+        "description": "Owners learn of changes from analyzer.* events; viewers read it again when needed.",
+        "operationId": "listAnalyzers",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalyzerList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Packet analyzer links",
+        "tags": [
+          "conversations"
+        ],
+        "x-mc-role": "viewer"
+      }
+    },
     "/api/v1/auth/devices": {
       "get": {
         "operationId": "listDevices",
@@ -3142,6 +3328,120 @@
           "conversations"
         ],
         "x-mc-role": "viewer"
+      }
+    },
+    "/api/v1/messages/{message_id}/echoes": {
+      "get": {
+        "description": "Empty for a direct message. Re-read after message.echoes_changed.",
+        "operationId": "listMessageEchoes",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "message_id",
+            "required": true,
+            "schema": {
+              "description": "cm:<n> | dm:<n>",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EchoList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "The copies of a channel message this radio heard",
+        "tags": [
+          "conversations"
+        ],
+        "x-mc-role": "viewer"
+      }
+    },
+    "/api/v1/messages/{message_id}/resend": {
+      "post": {
+        "description": "The same packet, so only repeaters that missed it pass it on; no new message. 409 not_resendable: not an own channel message with a stored packet (can_resend). 409 firmware_too_old: the radio has no raw send. 504: no answer from the radio, it may have gone out.",
+        "operationId": "resendMessage",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "message_id",
+            "required": true,
+            "schema": {
+              "description": "cm:<n> | dm:<n>",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResendRequest"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageEnvelope"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          },
+          "504": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Put an own channel message on air again",
+        "tags": [
+          "conversations"
+        ],
+        "x-mc-role": "viewer_send"
       }
     },
     "/api/v1/notification-profiles": {

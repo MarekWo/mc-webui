@@ -589,7 +589,7 @@ class Database:
         return self._evwrite('update_message_pkt_payload', self.channel_message_repo.update_message_pkt_payload, args, kwargs)
 
     def update_message_raw_packet(self, *args, **kwargs):
-        return self._writer.call(self.channel_message_repo.update_message_raw_packet, *args, **kwargs)
+        return self._evwrite('update_message_raw_packet', self.channel_message_repo.update_message_raw_packet, args, kwargs)
 
     def has_own_channel_message_with_pkt_payload(self, *args, **kwargs):
         return self.channel_message_repo.has_own_channel_message_with_pkt_payload(*args, **kwargs)

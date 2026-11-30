@@ -75,11 +75,11 @@ class EchoRepository:
                 EventLog(self._provider).append(conn, 'message.echoes_changed', 'channel_message',
                                                 cm_id, coalesce=True)
 
-    def get_echoes_for_message(self, pkt_payload: str) -> List[Dict]:
+    def get_echoes_for_message(self, pkt_payload: str, limit: Optional[int] = None) -> List[Dict]:
         with self._connect() as conn:
             rows = conn.execute(
-                "SELECT * FROM echoes WHERE pkt_payload = ? ORDER BY received_at ASC, id ASC",
-                (pkt_payload,)
+                "SELECT * FROM echoes WHERE pkt_payload = ? ORDER BY received_at ASC, id ASC "
+                "LIMIT ?", (pkt_payload, -1 if limit is None else limit)
             ).fetchall()
             return [dict(r) for r in rows]
 

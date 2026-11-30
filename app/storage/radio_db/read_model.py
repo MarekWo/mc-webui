@@ -10,6 +10,8 @@ shapes the rows.
   of unread counts and last messages too (2.x hides them the same way): a
   channel message by sender name (a blocked contact's name or a blocked name),
   a DM by its contact's key.
+- What a channel message's packet tells (hops, hash, region, echo count)
+  comes from app/services/message_meta.py, which may need the channel key.
 - A DM read marker is the newest of ``dm_pk_<key>`` and ``dm_pk_<12-hex
   prefix>`` (2.x wrote those).
 """
@@ -24,14 +26,17 @@ BLOCKED_NAMES = """(SELECT c.name FROM blocked_contacts bc
                    UNION SELECT name FROM blocked_names)"""
 
 CM_COLUMNS = """m.id, m.channel_id, m.sender, m.content, m.timestamp, m.sender_timestamp,
-    m.is_own, m.txt_type, m.snr, m.path_len,
-    CASE WHEN m.pkt_payload IS NULL OR m.pkt_payload = '' THEN 0
-         ELSE (SELECT COUNT(*) FROM echoes e WHERE e.pkt_payload = m.pkt_payload) END
-        AS echo_count"""
+    m.is_own, m.txt_type, m.snr, m.path_len"""
+
+# The newest ACK of a DM's code, as get_ack_for_dm() picks it
+ACK = ("(SELECT k.{col} FROM acks k WHERE k.expected_ack = NULLIF(d.expected_ack, '') "
+       "ORDER BY k.received_at DESC LIMIT 1)")
 
 DM_COLUMNS = """d.id, d.contact_pubkey, d.direction, d.content, d.timestamp, d.sender_timestamp,
     d.txt_type, d.snr, d.path_len, d.delivery_status, d.delivery_attempt,
-    d.delivery_max_attempts, d.delivery_path, d.author_prefix,
+    d.delivery_max_attempts, d.delivery_path, d.delivery_path_hash_size, d.author_prefix,
+    """ + f"""{ACK.format(col='id')} AS ack_id, {ACK.format(col='snr')} AS ack_snr,
+    {ACK.format(col='route_type')} AS ack_route,
     (SELECT pc.type FROM contacts pc WHERE pc.public_key = d.contact_pubkey) AS peer_type"""
 
 # attention_count looks at no more than this many unread messages per channel

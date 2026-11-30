@@ -30,6 +30,7 @@ from app.radio.commands import NotConnected, RadioRejected, RadioTimeout
 from app.services.conversations import (DM_OWNER_ONLY, ROOM_TYPE, ConversationService, may_dm,
                                         parse_conversation, recipient_type)
 
+from app.services.messaging import FirmwareTooOld, NotResendable
 from app.services.rooms import LoginRequired, ReadOnly
 from app.services.sends import NotSent, check_client_id, send_once
 
@@ -59,7 +60,8 @@ def _raise_for(result: dict) -> None:
             raise NotSent(failure)
         raise failure
     failures = {'not_connected': NotConnected, 'device': RadioRejected,
-                'not_found': LookupError, 'ambiguous': ValueError, 'invalid': ValueError}
+                'not_found': LookupError, 'ambiguous': ValueError, 'invalid': ValueError,
+                'not_resendable': NotResendable, 'firmware': FirmwareTooOld}
     if kind in failures:
         raise NotSent(failures[kind](text))
     raise RuntimeError(text)              # 500 internal_error, text not shown

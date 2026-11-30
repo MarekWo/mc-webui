@@ -1,0 +1,218 @@
+"""What a channel message's packet tells about it: payload, hash, hops, echoes,
+region (2.x /api/messages*, and Message of /api/v1). Flask-free.
+
+Moved from app/routes/api.py (G1). meshcore does not deliver a message's
+packet payload, so it is stored when known and otherwise rebuilt here from
+the text and the channel key; echoes and the analyzer hash hang on it.
+Nothing is written. Channel keys, payloads and raw packets stay in here for
+v1: ``attach`` puts only the results on a row.
+"""
+
+import json
+import logging
+from typing import Dict, List, Optional
+
+from app.config import runtime_config
+from app.domain.packets import (
+    compute_packet_hash,
+    compute_pkt_payload,
+    decode_path_len,
+    transport_codes_from_raw_packet,
+)
+from app.domain.regions import PAYLOAD_TYPE_GRP_TXT, match_region_by_transport_code
+
+logger = logging.getLogger(__name__)
+
+MAX_ECHOES = 200
+
+
+def build_channel_secrets(db) -> dict:
+    """Build {channel_idx: secret_hex} lookup for pkt_payload computation.
+
+    Uses DB channels (fast) instead of get_channels_cached() which can block
+    on device communication when cache is cold."""
+    channel_secrets = {}
+    for ch_info in (db.get_channels() if db else []):
+        ch_key = ch_info.get('secret', ch_info.get('key', ''))
+        ch_idx = ch_info.get('idx', ch_info.get('index'))
+        if ch_key and ch_idx is not None:
+            channel_secrets[ch_idx] = ch_key
+    return channel_secrets
+
+
+def row_pkt_payload(row: dict, channel_secrets: dict):
+    """Return pkt_payload for a channel message row, computing it when not
+    stored (v2: meshcore doesn't provide it). Returns None when it cannot
+    be computed (legacy row or missing channel secret)."""
+    pkt_payload = row.get('pkt_payload')
+    if pkt_payload:
+        return pkt_payload
+
+    ch_idx = row.get('channel_idx', 0)
+    sender_ts = row.get('sender_timestamp')
+    txt_type = row.get('txt_type', 0)
+    if not sender_ts or ch_idx not in channel_secrets:
+        return None
+
+    # Use original text from raw_json (preserves trailing whitespace)
+    raw_text = None
+    raw_json_str = row.get('raw_json')
+    if raw_json_str:
+        try:
+            raw_text = json.loads(raw_json_str).get('text')
+        except (json.JSONDecodeError, TypeError):
+            pass
+    # Fallback: reconstruct from sender + content. An own row is stored under
+    # the name it went on air with, which after a rename is not the current one.
+    if not raw_text:
+        sender = row.get('sender', '')
+        if not sender and row.get('is_own'):
+            sender = runtime_config.get_device_name() or ''
+        raw_text = f"{sender}: {row.get('content', '')}" if sender else row.get('content', '')
+
+    return compute_pkt_payload(
+        channel_secrets[ch_idx], sender_ts, txt_type, raw_text
+    )
+
+
+def echo_fields(echoes: list) -> dict:
+    """The echo arrays a message carries to the frontend, index-aligned.
+
+    One entry per copy of the packet the node heard, in the order it heard
+    them, so the first entry is normally the copy the firmware delivered
+    (later copies are dropped as duplicates but still RX-logged). A copy
+    heard straight from the sender has an empty path; it is kept, since it
+    is the delivered copy whenever the sender was in direct range, and the
+    routes popup lists it as "Direct".
+    """
+    return {
+        'echo_count': len(echoes),
+        'echo_paths': [e.get('path') or '' for e in echoes],
+        'echo_snrs': [e.get('snr') for e in echoes],
+        'echo_hash_sizes': [e.get('hash_size') or 1 for e in echoes],
+    }
+
+
+def resolve_message_region(row: dict, pkt_payload, echoes: list, regions):
+    """Name of the region this packet was flood-scoped to, or None.
+
+    The packet carries only a 16-bit transport code, never the name, so this
+    recomputes the code for every region the instance knows (Settings →
+    Channels) and picks the one that reproduces it. The code comes from the
+    first echo that recorded one; an own message falls back to the raw_packet
+    snapshot taken at send time, so it resolves before any echo comes back.
+    Unscoped packets, and scoped ones from a region not configured here,
+    yield None.
+    """
+    if not regions or not pkt_payload:
+        return None
+    codes = next((e.get('transport_codes') for e in echoes if e.get('transport_codes')), None)
+    if not codes:
+        codes = transport_codes_from_raw_packet(row.get('raw_packet'))
+    if not codes:
+        return None
+    return match_region_by_transport_code(codes, PAYLOAD_TYPE_GRP_TXT,
+                                          bytes.fromhex(pkt_payload), regions)
+
+
+def build_message_meta(row: dict, pkt_payload, echoes: list, regions=None) -> dict:
+    """Assemble the meta payload (SNR, hops, route, region, analyzer hash) for one row.
+
+    Pure: takes the already-resolved pkt_payload, its echoes and the region
+    table so callers can batch the DB work."""
+    path_len_raw = row.get('path_len')
+    hop_count = None
+    path_hash_size = 1
+    if path_len_raw is not None:
+        hop_count, path_hash_size, _ = decode_path_len(path_len_raw)
+
+    meta = {
+        'success': True,
+        'snr': row.get('snr'),
+        'path_len': path_len_raw,
+        'hop_count': hop_count,
+        'path_hash_size': path_hash_size,
+        'pkt_payload': pkt_payload,
+    }
+
+    if pkt_payload:
+        meta['packet_hash'] = compute_packet_hash(pkt_payload)
+        if echoes:
+            meta.update(echo_fields(echoes))
+        region = resolve_message_region(row, pkt_payload, echoes, regions)
+        if region:
+            meta['region'] = region
+
+    return meta
+
+
+# -- /api/v1 ------------------------------------------------------------------------
+
+def path_shape(path_len) -> tuple:
+    """(hops, bytes per hop) of a stored path_len byte; None where unknown."""
+    if not isinstance(path_len, int) or isinstance(path_len, bool) or not 0 <= path_len <= 0xFF:
+        return None, None
+    hops, hash_size, _ = decode_path_len(path_len)
+    return hops, hash_size if hash_size <= 3 else None
+
+
+class _Keys:
+    """Channel keys for a batch of rows: by the row's channel id, else by its
+    slot. 2.x looks only at the slot, and rebuilds a message of a channel that
+    has left its slot with the next channel's key (a wrong hash)."""
+
+    def __init__(self, db):
+        self._by_slot, self._by_id = {}, {}
+        for ch in db.get_channels():
+            if ch.get('secret'):
+                self._by_slot[ch['idx']] = ch['secret']
+                if ch.get('channel_id'):
+                    self._by_id[ch['channel_id']] = ch['secret']
+
+    def payload(self, row: dict) -> Optional[str]:
+        """The row's payload, or None: one malformed row must not fail a page."""
+        slot = row.get('channel_idx') or 0
+        key = (self._by_id.get(row['channel_id']) if row.get('channel_id')
+               else self._by_slot.get(slot))
+        try:
+            return row_pkt_payload(row, {slot: key} if key else {}) or None
+        except Exception as e:          # bad key, out-of-range timestamp, odd raw JSON
+            logger.debug(f"No payload for channel message #{row.get('id')}: {type(e).__name__}")
+            return None
+
+
+def attach(db, rows: List[Dict]) -> None:
+    """Put ``hops``, ``hash_size``, ``region``, ``packet_hash``, ``can_resend``
+    and ``echo_count`` (J7) on channel message rows of the read model: four
+    reads for all the rows."""
+    rows = [r for r in rows if r is not None]
+    if not rows:
+        return
+    full = db.get_channel_messages_by_ids(sorted({r['id'] for r in rows}))
+    keys = _Keys(db)
+    payloads = {i: keys.payload(row) for i, row in full.items()}
+    echoes_by_payload = db.get_echoes_for_payloads(sorted({p for p in payloads.values() if p}))
+    regions = db.list_regions()
+    for r in rows:
+        row, payload = full.get(r['id']) or {}, payloads.get(r['id'])
+        echoes = echoes_by_payload.get(payload) or []
+        try:
+            region = resolve_message_region(row, payload, echoes, regions)
+        except ValueError:              # stored payload or codes that are not hex
+            region = None
+        r['hops'], r['hash_size'] = path_shape(row.get('path_len'))
+        r['region'] = region
+        r['packet_hash'] = compute_packet_hash(payload) if payload else None
+        r['can_resend'] = bool(row.get('is_own') and row.get('raw_packet'))
+        r['echo_count'] = len(echoes)
+
+
+def echoes_of(db, message_id: int, limit: int = MAX_ECHOES) -> tuple:
+    """(the first ``limit`` echo rows in the order heard, whether more exist)
+    of a channel message."""
+    row = db.get_channel_message_by_id(message_id)
+    payload = _Keys(db).payload(row) if row else None
+    if not payload:
+        return [], False
+    echoes = db.get_echoes_for_message(payload, limit=limit + 1)
+    return echoes[:limit], len(echoes) > limit

@@ -698,6 +698,10 @@ CASES = [
          url=f'{V1}/operations/{{op}}/cancel'),
 ]
 
+from tests import v1_cases_messages  # noqa: E402
+
+CASES += v1_cases_messages.cases(Case)
+
 # (operationId, status): why no case drives it
 NOT_COVERED = {
     ('pairWithCode', '429'): 'rate limit, tests/test_auth_web.py',

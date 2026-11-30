@@ -122,14 +122,34 @@ def _dm_updated(field='dm_id', when=None):
                 conversation=lambda a, r, conn, b: _dm_conv(conn, a.get(field)))
 
 
+def _raw_packet_before(a, conn):
+    row = conn.execute("SELECT raw_packet FROM channel_messages WHERE id = ?",
+                       (a['msg_id'],)).fetchone()
+    return row[0] if row else None
+
+
+def _became_resendable(a, r, conn, before):
+    """Message.can_resend (v1) changed; a rebuilt snapshot is no news."""
+    return a['msg_id'] if not before and a['raw_packet'] else None
+
+
 def _ack_dm(a, r, conn, b):
-    return (a.get('kwargs') or {}).get('dm_id')
+    dm_id = (a.get('kwargs') or {}).get('dm_id')
+    if dm_id is None and a.get('expected_ack'):
+        # Message.delivery finds the ACK by its code (v1), so it changes too
+        row = conn.execute("SELECT id FROM direct_messages WHERE expected_ack = ? "
+                           "AND direction = 'out' ORDER BY id DESC LIMIT 1",
+                           (a['expected_ack'],)).fetchone()
+        dm_id = row[0] if row else None
+    return dm_id
 
 
 EVENTS = {
     # -- messages ------------------------------------------------------------
     'update_message_pkt_payload': [Spec('message.updated', 'channel_message',
                                         lambda a, r, c, b: a['msg_id'], coalesce=True)],
+    'update_message_raw_packet': [Spec('message.updated', 'channel_message', _became_resendable,
+                                       before=_raw_packet_before, coalesce=True)],
     'delete_channel_messages': [Spec('channel.messages_cleared', 'channel',
                                      lambda a, r, c, b: (_slot_channel(c, a['channel_idx'])
                                                          or f"slot:{a['channel_idx']}") if r else None,
@@ -255,7 +275,6 @@ EXEMPT = {
     'insert_advertisement': 'diagnostic history; the contact effect is contact.changed',
     'seal_stored_secrets': 're-encodes stored passwords at rest (R14); no domain change',
     'insert_path': 'diagnostic history (paths table)',
-    'update_message_raw_packet': 'internal resend data',
     'dm_retry_add_code': 'internal retry state',
     'dm_retry_set_path_rotated': 'internal retry state',
     'begin_send': 'idempotency bookkeeping; the message has its own event',

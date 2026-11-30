@@ -16,10 +16,8 @@ from pathlib import Path
 from flask import Blueprint, jsonify, request, send_file, current_app
 from app import i18n
 from app.domain.regions import (
-    PAYLOAD_TYPE_GRP_TXT,
     derive_scope_key_hex,
     is_valid_region_name,
-    match_region_by_transport_code,
 )
 from app.domain.repeater_cli import (
     _REGION_DIRTYING,
@@ -30,9 +28,8 @@ from app.domain.repeater_cli import (
 from app.config import config, runtime_config
 from app.domain.packets import (
     compute_packet_hash,
-    compute_pkt_payload,
+    compute_pkt_payload,      # noqa: F401  (imported from here by tests)
     decode_path_len,
-    transport_codes_from_raw_packet,
 )
 from app.domain.messages import too_long_error
 from app.contacts_cache import get_all_names, get_all_contacts
@@ -42,6 +39,13 @@ from app.domain.contacts import is_chat_type
 from app.qr import LOW as QR_LOW, qr_png
 from app.redact import command_for_history, redact_command, redact_reply
 from app.services.channels import ChannelsService
+from app.services.message_meta import (
+    build_channel_secrets as _build_channel_secrets,
+    build_message_meta as _build_message_meta,
+    echo_fields as _echo_fields,
+    resolve_message_region as _resolve_message_region,
+    row_pkt_payload as _get_row_pkt_payload,
+)
 from app.services.regions import RegionExists, RegionNotFound, RegionsService
 
 logger = logging.getLogger(__name__)
@@ -561,55 +565,6 @@ def save_ui_settings(settings: dict) -> bool:
         return False
 
 
-def _build_channel_secrets(db) -> dict:
-    """Build {channel_idx: secret_hex} lookup for pkt_payload computation.
-
-    Uses DB channels (fast) instead of get_channels_cached() which can block
-    on device communication when cache is cold."""
-    channel_secrets = {}
-    for ch_info in (db.get_channels() if db else []):
-        ch_key = ch_info.get('secret', ch_info.get('key', ''))
-        ch_idx = ch_info.get('idx', ch_info.get('index'))
-        if ch_key and ch_idx is not None:
-            channel_secrets[ch_idx] = ch_key
-    return channel_secrets
-
-
-def _get_row_pkt_payload(row: dict, channel_secrets: dict):
-    """Return pkt_payload for a channel message row, computing it when not
-    stored (v2: meshcore doesn't provide it). Returns None when it cannot
-    be computed (legacy row or missing channel secret)."""
-    pkt_payload = row.get('pkt_payload')
-    if pkt_payload:
-        return pkt_payload
-
-    ch_idx = row.get('channel_idx', 0)
-    sender_ts = row.get('sender_timestamp')
-    txt_type = row.get('txt_type', 0)
-    if not sender_ts or ch_idx not in channel_secrets:
-        return None
-
-    # Use original text from raw_json (preserves trailing whitespace)
-    raw_text = None
-    raw_json_str = row.get('raw_json')
-    if raw_json_str:
-        try:
-            raw_text = json.loads(raw_json_str).get('text')
-        except (json.JSONDecodeError, TypeError):
-            pass
-    # Fallback: reconstruct from sender + content. An own row is stored under
-    # the name it went on air with, which after a rename is not the current one.
-    if not raw_text:
-        sender = row.get('sender', '')
-        if not sender and row.get('is_own'):
-            sender = runtime_config.get_device_name() or ''
-        raw_text = f"{sender}: {row.get('content', '')}" if sender else row.get('content', '')
-
-    return compute_pkt_payload(
-        channel_secrets[ch_idx], sender_ts, txt_type, raw_text
-    )
-
-
 @api_bp.route('/messages', methods=['GET'])
 def get_messages():
     """
@@ -835,77 +790,6 @@ def get_path_analyzer_messages():
     except Exception as e:
         logger.error(f"Error fetching path analyzer messages: {e}")
         return jsonify({'success': False, 'error': str(e)}), 500
-
-
-def _echo_fields(echoes: list) -> dict:
-    """The echo arrays a message carries to the frontend, index-aligned.
-
-    One entry per copy of the packet the node heard, in the order it heard
-    them, so the first entry is normally the copy the firmware delivered
-    (later copies are dropped as duplicates but still RX-logged). A copy
-    heard straight from the sender has an empty path; it is kept, since it
-    is the delivered copy whenever the sender was in direct range, and the
-    routes popup lists it as "Direct".
-    """
-    return {
-        'echo_count': len(echoes),
-        'echo_paths': [e.get('path') or '' for e in echoes],
-        'echo_snrs': [e.get('snr') for e in echoes],
-        'echo_hash_sizes': [e.get('hash_size') or 1 for e in echoes],
-    }
-
-
-def _resolve_message_region(row: dict, pkt_payload, echoes: list, regions):
-    """Name of the region this packet was flood-scoped to, or None.
-
-    The packet carries only a 16-bit transport code, never the name, so this
-    recomputes the code for every region the instance knows (Settings →
-    Channels) and picks the one that reproduces it. The code comes from the
-    first echo that recorded one; an own message falls back to the raw_packet
-    snapshot taken at send time, so it resolves before any echo comes back.
-    Unscoped packets, and scoped ones from a region not configured here,
-    yield None.
-    """
-    if not regions or not pkt_payload:
-        return None
-    codes = next((e.get('transport_codes') for e in echoes if e.get('transport_codes')), None)
-    if not codes:
-        codes = transport_codes_from_raw_packet(row.get('raw_packet'))
-    if not codes:
-        return None
-    return match_region_by_transport_code(codes, PAYLOAD_TYPE_GRP_TXT,
-                                          bytes.fromhex(pkt_payload), regions)
-
-
-def _build_message_meta(row: dict, pkt_payload, echoes: list, regions=None) -> dict:
-    """Assemble the meta payload (SNR, hops, route, region, analyzer hash) for one row.
-
-    Pure: takes the already-resolved pkt_payload, its echoes and the region
-    table so callers can batch the DB work."""
-    path_len_raw = row.get('path_len')
-    hop_count = None
-    path_hash_size = 1
-    if path_len_raw is not None:
-        hop_count, path_hash_size, _ = decode_path_len(path_len_raw)
-
-    meta = {
-        'success': True,
-        'snr': row.get('snr'),
-        'path_len': path_len_raw,
-        'hop_count': hop_count,
-        'path_hash_size': path_hash_size,
-        'pkt_payload': pkt_payload,
-    }
-
-    if pkt_payload:
-        meta['packet_hash'] = compute_packet_hash(pkt_payload)
-        if echoes:
-            meta.update(_echo_fields(echoes))
-        region = _resolve_message_region(row, pkt_payload, echoes, regions)
-        if region:
-            meta['region'] = region
-
-    return meta
 
 
 @api_bp.route('/messages/meta', methods=['GET'])

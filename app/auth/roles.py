@@ -108,6 +108,8 @@ VIEWER_READ = frozenset({
     'GET /api/v1/conversations/<conversation_id>/messages',
     'GET /api/v1/messages',
     'GET /api/v1/messages/<message_id>',
+    'GET /api/v1/messages/<message_id>/echoes',
+    'GET /api/v1/analyzers',
     'GET /api/v1/contacts',
     'GET /api/v1/contacts/<public_key>',
     'GET /api/v1/channels',
@@ -168,6 +170,7 @@ VIEWER_SEND = frozenset({
     'POST /api/read_status/mark_all_read',
     'POST /api/v1/conversations/<conversation_id>/messages',
     'POST /api/v1/conversations/<conversation_id>/read',
+    'POST /api/v1/messages/<message_id>/resend',
 })
 
 # Writes any signed-in caller may make to its own state, whatever

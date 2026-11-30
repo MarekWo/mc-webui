@@ -13,6 +13,7 @@ from typing import Dict, Optional
 
 from app.domain.ids import conversation_for_channel, conversation_for_dm
 from app.geo import sanitize_latlon
+from app.services.message_meta import path_shape
 
 
 def _int(value) -> Optional[int]:
@@ -66,6 +67,11 @@ def channel_message(row: Dict) -> Dict:
         'echoes': _int(row.get('echo_count')) or 0,
         'delivery': None,
         'author': None,
+        'hops': _int(row.get('hops')),
+        'hash_size': _int(row.get('hash_size')),
+        'region': row.get('region') or None,
+        'packet_hash': row.get('packet_hash') or None,
+        'can_resend': bool(row.get('can_resend')),
     }
 
 
@@ -73,12 +79,18 @@ def direct_message(row: Dict) -> Dict:
     own = row.get('direction') == 'out'
     delivery = None
     if own:
+        # An ACK row means delivered, whatever the stored status says (as 2.x)
+        acked = row.get('ack_id') is not None
         delivery = {
-            'status': row.get('delivery_status') or 'pending',
+            'status': 'delivered' if acked else row.get('delivery_status') or 'pending',
             'attempt': _int(row.get('delivery_attempt')),
             'max_attempts': _int(row.get('delivery_max_attempts')),
             'path': row.get('delivery_path') or None,
+            'hash_size': _int(row.get('delivery_path_hash_size')) or 1,
+            'snr': _num(row.get('ack_snr')),
+            'route': row.get('ack_route') or None,
         }
+    hops, hash_size = path_shape(row.get('path_len'))
     return {
         'id': f"dm:{row['id']}",
         'conversation': conversation_for_dm(row.get('contact_pubkey')),
@@ -94,6 +106,11 @@ def direct_message(row: Dict) -> Dict:
         'echoes': None,
         'delivery': delivery,
         'author': _author(row.get('author')),
+        'hops': hops,
+        'hash_size': hash_size,
+        'region': None,
+        'packet_hash': None,
+        'can_resend': False,
     }
 
 
@@ -107,6 +124,29 @@ def _author(value) -> Optional[Dict]:
 
 def message(space: str, row: Dict) -> Dict:
     return channel_message(row) if space == 'cm' else direct_message(row)
+
+
+def echo(row: Dict) -> Dict:
+    """One heard copy of a channel message's packet."""
+    path = row.get('path') or ''
+    hash_size = _int(row.get('hash_size')) or 1
+    return {
+        'path': path,
+        'hops': len(path) // (2 * hash_size),
+        'hash_size': hash_size,
+        'snr': _num(row.get('snr')),
+        'ts': _unix(row.get('received_at')),
+        'direction': 'sent' if row.get('direction') == 'sent' else 'incoming',
+    }
+
+
+def analyzer(row: Dict) -> Dict:
+    return {
+        'id': row['id'],
+        'name': row.get('name') or '',
+        'url_template': row.get('url_template') or '',
+        'is_default': bool(row.get('is_default')),
+    }
 
 
 # -- conversations ------------------------------------------------------------------
