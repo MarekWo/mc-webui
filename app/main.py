@@ -18,7 +18,7 @@ from flask_socketio import SocketIO, emit, join_room
 from werkzeug.middleware.proxy_fix import ProxyFix
 from app import i18n
 from app.config import config, runtime_config
-from app import demo_guard
+from app import demo_guard, socket_limits
 from app.redact import redact_command, install_library_log_filter
 from app.database import Database
 from app.device_manager import (
@@ -300,7 +300,9 @@ def create_app():
     app.register_blueprint(i18n_bp)
 
     # Initialize SocketIO
-    socketio.init_app(app, cors_allowed_origins="*", async_mode='threading')
+    socketio.init_app(app, cors_allowed_origins="*", async_mode='threading',
+                      **socket_limits.OPTIONS)
+    socket_limits.bound_websocket(socketio.server.eio)
 
     # Initialize in-memory log handler (ring buffer + WebSocket broadcast)
     log_handler = MemoryLogHandler(capacity=2000, socketio=socketio)

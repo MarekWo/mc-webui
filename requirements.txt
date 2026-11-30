@@ -38,6 +38,10 @@ python-socketio==5.18.1
 # WebSockets. Clients rely on that upgrade; without it they fall back to
 # long-polling and starve the browser's per-origin connection pool.
 python-engineio==4.15.1
+# Exact: app/socket_limits.py subclasses simple-websocket's server, which is
+# built on wsproto. Check tests/test_socket_limits.py before changing either.
+simple-websocket==1.1.0
+wsproto==1.3.2
 
 # v2: Direct MeshCore device communication (replaces bridge subprocess)
 meshcore>=2.3.7

@@ -193,6 +193,7 @@ mc-webui/
 │   ├── notify_profiles.py          # Notification profiles: rule matching, validation, storage
 │   ├── qr.py                       # QR codes as PNG (qrcode + pypng, no Pillow)
 │   ├── redact.py                   # Masks passwords in log lines and console history
+│   ├── socket_limits.py            # What one Socket.IO client may make the server keep
 │   ├── version.py                  # Git-based version management
 │   ├── migrate_v1.py               # Migration script from v1 flat files to v2 SQLite
 │   ├── meshcore/
