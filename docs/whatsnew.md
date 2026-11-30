@@ -10,6 +10,10 @@ For deep technical notes, see [architecture.md](architecture.md). For the full g
 
 ## Unreleased
 
+### Fixes
+
+- **A second update started right after the first is no longer cut off.** When an update brought a newer update service, the service restarted 45 seconds later even if another update had started by then. That update was killed halfway, which could leave the app without a working container or with two of them. The restart now waits until no update is running, and an update started while another one is running waits for its turn. Installations from source only; Docker Hub installations were not affected.
+
 ---
 
 ## 2.20.0 — 2026-11-30

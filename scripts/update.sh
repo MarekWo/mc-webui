@@ -38,6 +38,17 @@ fi
 info "Updating mc-webui in: $MCWEBUI_DIR"
 echo ""
 
+# One update at a time. The lock is also what keeps a scheduled restart of the
+# update webhook (restart-when-idle.sh) from killing an update that is running.
+# It sits on the directory itself, so root and the user share it and there is
+# no lock file to own or clean up.
+if command -v flock > /dev/null 2>&1 && exec 9< "$MCWEBUI_DIR"; then
+    if ! flock -n 9; then
+        info "Another update is running - waiting for it to finish..."
+        flock -w 120 9 || error "Another update is still running, try again later"
+    fi
+fi
+
 # Step 1: Git pull
 info "Pulling latest changes from Git..."
 BEFORE_HEAD="$(git rev-parse HEAD 2>/dev/null || echo unknown)"
@@ -47,7 +58,8 @@ BEFORE_HEAD="$(git rev-parse HEAD 2>/dev/null || echo unknown)"
 # prompt - "Username for 'https://github.com'" - even on this public repo.
 # GIT_TERMINAL_PROMPT=0 turns any auth failure into an error instead of
 # leaving the script waiting on stdin forever.
-if GIT_TERMINAL_PROMPT=0 git -c http.version=HTTP/1.1 pull; then
+# 9<&-: git may leave a background gc running, which must not hold the lock.
+if GIT_TERMINAL_PROMPT=0 git -c http.version=HTTP/1.1 pull 9<&-; then
     success "Git pull completed"
 else
     error "Git pull failed"
@@ -130,9 +142,18 @@ except Exception:
     if [ "$EUID" -eq 0 ]; then
         # Delayed and detached: when the webhook itself started this script, a
         # plain restart would kill the script along with it, and the web UI
-        # still has to read this run's result from the old process.
-        if systemd-run --quiet --on-active=45 systemctl restart "$service" 2> /dev/null; then
-            success "Update webhook will restart in 45 seconds"
+        # still has to read this run's result from the old process. It also
+        # waits for any other update to finish. The fixed unit name keeps a
+        # second run from scheduling a second restart.
+        local unit="$service-restart"
+        if systemctl is-active --quiet "$unit" 2> /dev/null; then
+            success "Update webhook restart is already scheduled"
+        elif ! command -v flock > /dev/null 2>&1; then
+            warn "Restart it to finish the update: sudo systemctl restart $service"
+        elif systemd-run --quiet --collect --unit="$unit" /bin/bash \
+                "$MCWEBUI_DIR/scripts/updater/restart-when-idle.sh" \
+                "$MCWEBUI_DIR" "$service" 2> /dev/null; then
+            success "Update webhook will restart in about 45 seconds"
         else
             warn "Could not schedule the restart. Run: sudo systemctl restart $service"
         fi

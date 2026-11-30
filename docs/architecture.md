@@ -216,6 +216,7 @@ mc-webui/
 │   ├── updater/                    # Remote update webhook service
 │   │   ├── updater.py              # Host webhook; picks the update path per install, answers only the host and its containers
 │   │   ├── update-image.sh         # Update a Docker Hub install (pull + recreate)
+│   │   ├── restart-when-idle.sh    # Restarts the webhook when no update is running
 │   │   └── install.sh              # systemd installer; also runs from curl | sudo bash
 │   └── watchdog/                   # Container health monitor
 └── README.md
