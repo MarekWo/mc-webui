@@ -17,7 +17,10 @@ import importlib.util
 import ipaddress
 import json
 import os
+import shutil
+import subprocess
 import threading
+import time
 import urllib.error
 import urllib.request
 from http.server import HTTPServer
@@ -315,6 +318,82 @@ def test_update_sh_can_read_the_version_from_the_file(updater):
     assert len(lines) == 1
     assert int(re.search(r'[0-9]+', lines[0].split('=', 1)[1]).group()) == updater.UPDATER_VERSION
     assert "'^UPDATER_VERSION *= *[0-9]+'" in UPDATE_SH_PATH.read_text(encoding='utf-8')
+
+
+# ================================================================
+# The webhook is not restarted under a running update
+# ================================================================
+
+RESTART_SH_PATH = UPDATER_PATH.parent / 'restart-when-idle.sh'
+needs_flock = pytest.mark.skipif(
+    not RESTART_SH_PATH.exists() or not shutil.which('flock') or not shutil.which('bash'),
+    reason='needs scripts/updater, bash and flock')
+
+
+@pytest.fixture
+def restart_script(tmp_path):
+    """Start restart-when-idle.sh with a systemctl that only records the call."""
+    bin_dir = tmp_path / 'bin'
+    bin_dir.mkdir()
+    calls = tmp_path / 'calls'
+    # A link to sh, not a script of our own: /tmp may be mounted noexec. Called
+    # as `systemctl restart <service>` it runs the file "restart" in the cwd.
+    (bin_dir / 'systemctl').symlink_to(shutil.which('sh'))
+    (tmp_path / 'restart').write_text(f'echo "restart $@" >> {calls}\nexit ${{FAKE_RC:-0}}\n')
+    repo = tmp_path / 'mc-webui'
+    repo.mkdir()
+    env = {**os.environ, 'PATH': f"{bin_dir}:{os.environ['PATH']}"}
+    started = []
+
+    def start(**extra):
+        proc = subprocess.Popen(
+            ['bash', str(RESTART_SH_PATH), str(repo), 'mc-webui-updater', '0.2'],
+            env={**env, **extra}, cwd=tmp_path)
+        started.append(proc)
+        return proc
+
+    start.repo = repo
+    start.calls = lambda: calls.read_text().splitlines() if calls.exists() else []
+    yield start
+    for proc in started:
+        proc.kill()
+        proc.wait()
+
+
+@needs_flock
+def test_restart_happens_when_no_update_runs(restart_script):
+    assert restart_script().wait(timeout=10) == 0
+    assert restart_script.calls() == ['restart mc-webui-updater']
+
+
+@needs_flock
+def test_restart_waits_for_a_running_update(restart_script):
+    # the way update.sh holds its lock: on the directory itself
+    update = subprocess.Popen(
+        ['flock', str(restart_script.repo), 'sh', '-c', 'echo locked; sleep 2'],
+        stdout=subprocess.PIPE)
+    with update:
+        assert update.stdout.readline().strip() == b'locked'
+        proc = restart_script()
+        time.sleep(1)
+        assert restart_script.calls() == [] and proc.poll() is None
+
+        assert update.wait(timeout=10) == 0
+    assert proc.wait(timeout=10) == 0
+    assert restart_script.calls() == ['restart mc-webui-updater']
+
+
+@needs_flock
+def test_failed_restart_is_not_repeated(restart_script):
+    assert restart_script(FAKE_RC='1').wait(timeout=10) == 1
+    assert len(restart_script.calls()) == 1
+
+
+@needs_updater
+def test_update_sh_locks_before_it_changes_anything():
+    text = UPDATE_SH_PATH.read_text(encoding='utf-8')
+    assert text.index('flock -n 9') < text.index('http.version=HTTP/1.1 pull')
+    assert 'restart-when-idle.sh' in text and '--on-active' not in text
 
 
 # ================================================================
