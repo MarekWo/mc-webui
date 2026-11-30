@@ -1,8 +1,9 @@
 """gunicorn settings for mc-server (ADR-006, stack A).
 
 One worker: the radio connection cannot be shared by two processes. 128
-threads: each open WebSocket holds one for its life (app/web/connections.py
-keeps 16 free for plain HTTP). No preload: the radio thread starts in the
+threads: each open WebSocket holds one for its life; app/web/connections.py
+has the budget. The worker class is gthread that reads a request before it
+gives it a thread (app/web/worker.py). No preload: the radio thread starts in the
 worker. SIGTERM: the worker stops the radio and the databases itself, then
 exits; gunicorn's own graceful wait would sit out every open WebSocket
 (measured 11.9 s and no radio stop without this hook, 1.07 s with it).
@@ -12,7 +13,7 @@ import os
 
 bind = f"{os.environ.get('FLASK_HOST', '0.0.0.0')}:{os.environ.get('FLASK_PORT', '5000')}"
 workers = 1
-worker_class = 'gthread'
+worker_class = 'app.web.worker.Worker'
 threads = int(os.environ.get('MC_GUNICORN_THREADS', '128'))
 preload_app = False
 timeout = 120             # a radio call can take tens of seconds on a 2.x route

@@ -18,9 +18,9 @@ def load_conf(monkeypatch, **env):
     return mod
 
 
-def test_one_worker_gthread_128_threads_no_preload(monkeypatch):
+def test_one_worker_gthread_based_128_threads_no_preload(monkeypatch):
     conf = load_conf(monkeypatch)
-    assert conf.workers == 1 and conf.worker_class == 'gthread'
+    assert conf.workers == 1 and conf.worker_class == 'app.web.worker.Worker'
     assert conf.threads == 128 and conf.preload_app is False
     assert conf.graceful_timeout < 10
     assert callable(conf.post_worker_init)
@@ -61,18 +61,23 @@ def test_limiter_keeps_http_threads_free():
     assert lim.acquire('c') and lim.open_count == 2
 
 
-def test_default_limit_reserves_16(monkeypatch):
+@pytest.mark.parametrize('threads, long_lived, anonymous, pre_auth', [
+    (128, 80, 24, 8), (64, 32, 16, 5), (8, 4, 2, 1)])
+def test_thread_budget_leaves_room_for_signed_in_requests(monkeypatch, threads, long_lived,
+                                                          anonymous, pre_auth):
     from app.web import connections
     monkeypatch.delenv('MC_MAX_LONG_LIVED', raising=False)
-    monkeypatch.setenv('MC_GUNICORN_THREADS', '64')
-    assert connections.default_limit() == 48
+    monkeypatch.setenv('MC_GUNICORN_THREADS', str(threads))
+    got = (connections.default_limit(), connections.anonymous_limit(), connections.pre_auth_limit())
+    assert got == (long_lived, anonymous, pre_auth)
+    assert sum(got) < threads
 
 
 def test_socket_refused_when_busy(make_app, monkeypatch):
-    from app.main import socketio
     from app.web import connections
     monkeypatch.setattr(connections.limiter, 'limit', 0)
+    # Counted where a thread is taken (app/web/gate.py): the transport request
     app = make_app(auth='off')
     with app.test_client() as c:
-        sc = socketio.test_client(app, namespace='/chat', flask_test_client=c)
-        assert not sc.is_connected('/chat')
+        resp = c.get('/socket.io/?EIO=4&transport=websocket', headers={'Upgrade': 'websocket'})
+        assert resp.status_code == 503 and resp.headers['Retry-After']

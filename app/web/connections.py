@@ -1,22 +1,49 @@
-"""Starvation guard for long-lived connections (ADR-006 decision 2).
+"""Thread budget of the server (ADR-006 decision 2, revised 2026-11-30).
 
-Under gunicorn gthread every open WebSocket (Socket.IO or /api/v1/ws) holds a
-worker thread for its whole life. Past ``limit`` the server refuses new ones
-(Socket.IO: connect refused 'busy'; plain WebSocket: close code 1013, "try
-again later"), so plain HTTP always keeps some threads. A home server has a
-handful of clients; this is for a reconnect storm.
+Under gunicorn gthread every request holds a worker thread, and an open
+WebSocket (Socket.IO or /api/v1/ws) or a long-polling GET holds one for as long
+as it lasts. The budget, for the default 128 threads:
+
+- 80 for long-lived connections (``limiter``); viewers and anonymous clients
+  together get at most half of that (``non_owners``);
+- 24 for requests without a valid credential (app/web/gate.py);
+- 8 for /api/v1/ws sockets before their auth frame (app/api/v1/ws.py);
+- so 16 are left for requests with a credential, whatever the rest does.
+
+Past a limit the answer is "busy" (HTTP 503; /api/v1/ws: close 1013). What a
+thread never waits for is the request itself: app/web/worker.py reads it
+before a thread takes it.
 """
 
 import os
 import threading
 
 DEFAULT_THREADS = 128
-HTTP_RESERVE = 16
+HTTP_RESERVE = 48           # threads never used by long-lived connections
+
+# A body up to this size is complete before a thread takes the request
+# (app/web/worker.py); a request without a credential may not send more.
+PREREAD_BODY = 64 * 1024
+
+
+def _threads() -> int:
+    return int(os.environ.get('MC_GUNICORN_THREADS', DEFAULT_THREADS) or DEFAULT_THREADS)
+
+
+def http_reserve() -> int:
+    return min(HTTP_RESERVE, max(1, _threads() // 2))
 
 
 def default_limit() -> int:
-    threads = int(os.environ.get('MC_GUNICORN_THREADS', DEFAULT_THREADS) or DEFAULT_THREADS)
-    return int(os.environ.get('MC_MAX_LONG_LIVED', max(1, threads - HTTP_RESERVE)))
+    return int(os.environ.get('MC_MAX_LONG_LIVED') or max(1, _threads() - http_reserve()))
+
+
+def anonymous_limit() -> int:
+    return max(1, http_reserve() // 2)
+
+
+def pre_auth_limit() -> int:
+    return max(1, http_reserve() // 6)
 
 
 class ConnectionLimiter:
@@ -56,10 +83,10 @@ class CountLimiter:
         self._counts = {}
         self._lock = threading.Lock()
 
-    def acquire(self, key) -> bool:
+    def acquire(self, key, limit: int = None) -> bool:
         with self._lock:
             n = self._counts.get(key, 0)
-            if n >= self.limit:
+            if n >= (self.limit if limit is None else limit):
                 return False
             self._counts[key] = n + 1
             return True
@@ -75,3 +102,12 @@ class CountLimiter:
     def count(self, key) -> int:
         with self._lock:
             return self._counts.get(key, 0)
+
+
+# Long-lived connections of viewers and anonymous (demo) clients, key 'all':
+# at most half of the shared limit.
+non_owners = CountLimiter(1 << 30)
+
+
+def non_owner_limit() -> int:
+    return max(1, limiter.limit // 2)
