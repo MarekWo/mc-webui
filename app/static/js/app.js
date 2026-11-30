@@ -5089,19 +5089,23 @@ function notifyChannelMessage(data) {
 }
 
 /**
- * Announce one direct message: the sender on top, the message underneath.
+ * Announce one direct message: the sender on top, the message underneath. A
+ * room post (txt_type 2 from a room server) has the room on top and "author:
+ * message" underneath; an unknown author shows as its key prefix.
  *
  * @param {Object} data - A 'new_message' payload of type 'dm'
  */
 function notifyDmMessage(data) {
     const pubkey = data.contact_pubkey || '';
+    const preview = makeChannelPreview(data.content, NOTIFICATION_BODY_MAX);
+    const author = data.room && data.txt_type === 2 ? (data.author || data.author_prefix) : '';
     notifyIncomingMessage({
         tag: `mc-dm-${pubkey || data.sender}`,
         title: data.sender,
         // txt_type 3: a remote CLI command the companion refused to run
         body: data.txt_type === 3
-            ? t('dm.remote_cli_notify', { cmd: makeChannelPreview(data.content, NOTIFICATION_BODY_MAX) })
-            : makeChannelPreview(data.content, NOTIFICATION_BODY_MAX),
+            ? t('dm.remote_cli_notify', { cmd: preview })
+            : (author ? `${author}: ${preview}` : preview),
         url: pubkey ? `/?dm=pk_${encodeURIComponent(pubkey)}` : '/'
     });
 }

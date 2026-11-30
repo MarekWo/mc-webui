@@ -228,8 +228,10 @@ class NotificationDispatcher:
             'conversation': conversation,
             'message': mid,
             'title': title,
-            # A room post's sender is its author (the title is the room)
-            'sender': ((message.get('author') if reason == 'room' else None)
+            # A room post's sender is its author (the title is the room), or
+            # the author's key prefix when no contact matches
+            'sender': (((message.get('author') or message.get('author_prefix'))
+                        if reason == 'room' else None)
                        or message.get('sender') or ''),
             'preview': preview,
             'txt_type': message.get('txt_type', 0) or 0,

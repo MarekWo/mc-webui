@@ -229,6 +229,18 @@ def test_room_post_notifies_with_reason_room(wired):
     assert emitted(sio)[0]['notify']['attention'] == 'dm'
 
 
+def test_an_unknown_room_author_is_named_by_its_key_prefix(wired):
+    bus, _, _, notes = wired
+    bus.publish('new_message', room_post(author=None))
+    assert (notes[0]['title'], notes[0]['sender']) == ('Room', 'a1b2c3d4')
+
+
+def test_a_plain_text_from_a_room_names_the_room(wired):
+    bus, _, _, notes = wired
+    bus.publish('new_message', room_post(txt_type=0, author=None, author_prefix=None))
+    assert notes[0]['sender'] == 'Room'
+
+
 def test_hidden_room_post_stays_owner_only(wired):
     bus, _, _, notes = wired
     bus.publish('new_message', room_post(room_shared=False))
