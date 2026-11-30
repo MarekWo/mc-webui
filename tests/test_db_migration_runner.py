@@ -296,13 +296,13 @@ def test_a_killed_backup_leaves_no_backup(tmp_path, monkeypatch):
     assert len(left) == 2 and left[0].startswith('other.') and left[1].endswith('.pre-v0002.db')
 
 
-def test_an_empty_leftover_is_neither_reused_nor_counted(tmp_path):
+def test_empty_leftovers_are_removed(tmp_path):
     path, bdir = _2x_file(tmp_path / 'x.db'), tmp_path / 'b'
     bdir.mkdir()
     for day in (1, 2, 3, 4):
         (bdir / f'x.2099-01-0{day}_000000.pre-v0002.db').write_bytes(b'')
     result = migrate(path, [BASE, ADD_B], backup_dir=bdir)
-    assert result.backup.exists() and result.backup.stat().st_size > 0
+    assert _names(bdir) == [result.backup.name] and result.backup.stat().st_size > 0
 
 
 def test_rotation_never_drops_the_way_back_of_this_upgrade(tmp_path):

@@ -70,8 +70,9 @@ back is complete. `<data directory>` below is what step 2 prints.
    is a leftover). Measured:
    1 second for 73 MB on an SSD, 4 seconds on a small VM (2 minutes of downtime with the copy and
    the image build); 55 seconds for 73 MB and 7 minutes for 390 MB on a slow
-   disk. Do not restart it meanwhile. If it is interrupted, the database
-   is still the 2.x one and the next start begins again with the same backup; no data is lost.
+   disk. Do not restart it meanwhile. If it is interrupted, the next
+   start carries on: the schema upgrade happens completely or not at all, and no data is lost
+   (only a compaction that was cut off is not repeated, see step 12).
 6. **Set the owner password** (R13). Open the page; it asks for a one-time setup code:
 
    ```bash

@@ -66,6 +66,9 @@ def pre_migrate_backup(db_path: Path, backup_dir: Path, to_version: int,
     backup_dir.mkdir(parents=True, exist_ok=True)
     for left in backup_dir.glob(f'{db_path.stem}.*{PRE_MIGRATE_MARK}*.db{PART}*'):
         _remove(left, 'unfinished')
+    for left in backup_dir.glob(f'{db_path.stem}.*{PRE_MIGRATE_MARK}*.db'):
+        if left.stat().st_size == 0:         # cut off before the .part names
+            _remove(left, 'empty')
     same = _unchanged_backup(db_path, backup_dir, to_version, from_version)
     if same is not None:
         logger.warning(f'Backup before database upgrade to schema v{to_version}: '
