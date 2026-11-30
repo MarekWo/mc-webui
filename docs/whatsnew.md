@@ -10,6 +10,10 @@ For deep technical notes, see [architecture.md](architecture.md). For the full g
 
 ## Unreleased
 
+---
+
+## 2.20.0 — 2026-11-30
+
 This release is mostly fixes. The **Security** ones close several ways a password or a channel key could be seen, or an update started, by someone who should not be able to. Updating is recommended for everyone, and first of all for instances that run in demo mode or have the optional update service installed.
 
 ### Security
