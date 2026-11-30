@@ -60,8 +60,8 @@ ERAS = {
 LABELS = list(ERAS)
 OLDEST, LATEST = LABELS[0], LABELS[-1]
 
-#: what the versioned migrations after the baseline add (0002 rooms, R18)
-POST_BASELINE_TABLES = {'rooms'}
+#: what the versioned migrations after the baseline add (0002 rooms, R18; 0003 send_requests)
+POST_BASELINE_TABLES = {'rooms', 'send_requests'}
 POST_BASELINE_COLUMNS = {('direct_messages', 'author_prefix')}
 
 
@@ -534,7 +534,7 @@ class TestMigrationMechanism:
         assert [r['version'] for r in query(db.db_path, "SELECT version FROM schema_version")] == [1]
         with contextlib.closing(sqlite3.connect(db.db_path)) as conn:
             assert conn.execute("PRAGMA user_version").fetchone()[0] == latest
-        assert db.schema_version == latest == 2
+        assert db.schema_version == latest == 3
 
     # Was pinned_bug audit-10.6-no-backup-before-migrate: the first open by a
     # versioned build backs the old file up first (R4, app/storage/backup.py)
@@ -546,7 +546,7 @@ class TestMigrationMechanism:
             'mc_9cebbd27.db', 'mc_9cebbd27.db-wal', 'mc_9cebbd27.db-shm'}
         assert leftovers == {'backups'}
         [backup] = list((tmp_path / 'backups').iterdir())
-        assert backup.name.startswith('mc_9cebbd27.') and backup.name.endswith('.pre-v0002.db')
+        assert backup.name.startswith('mc_9cebbd27.') and backup.name.endswith('.pre-v0003.db')
         with contextlib.closing(sqlite3.connect(backup)) as conn:
             assert conn.execute("PRAGMA user_version").fetchone()[0] == 0
             assert conn.execute("SELECT count(*) FROM contacts").fetchone()[0] == before
@@ -590,7 +590,7 @@ class TestMigrationMechanism:
         assert set(b['indexes']) - made_by_code == set(l['indexes']) - made_by_code
         # 0002 (rooms, R18) is unreleased v3 work on top of the baseline, which
         # is still the last released shape; TestRoomsMigration covers it.
-        assert RADIO_MIGRATIONS[-1].version == 2, (
+        assert RADIO_MIGRATIONS[-1].version == 3, (
             'a migration was added after 0002: add a fixture for the last released shape')
 
 
@@ -626,7 +626,7 @@ class TestRoomsMigration:
     def test_author_prefix_is_backfilled_from_raw_json(self, tmp_path):
         path = self.at_baseline(tmp_path)
         db = Database(path)
-        assert db.schema_version == 2
+        assert db.schema_version == 3
         got = {r['id']: r['author_prefix'] for r in query(
             path, "SELECT id, author_prefix FROM direct_messages WHERE id >= 100")}
         assert got == {100: 'a1b2c3d4', 101: None, 102: None, 103: None, 104: None}

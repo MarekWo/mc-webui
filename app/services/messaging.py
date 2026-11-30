@@ -518,6 +518,7 @@ class ChannelMessagingService(RadioService):
                     return {
                         'success': False,
                         'error_kind': 'timeout' if scope_res.get('timed_out') else 'device',
+                        'not_sent': True,       # the scope comes before the message
                         'error': f"Could not set region scope ({scope_name}): {scope_res.get('error')}",
                     }
                 try:

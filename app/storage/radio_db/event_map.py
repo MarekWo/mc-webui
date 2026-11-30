@@ -258,6 +258,8 @@ EXEMPT = {
     'update_message_raw_packet': 'internal resend data',
     'dm_retry_add_code': 'internal retry state',
     'dm_retry_set_path_rotated': 'internal retry state',
+    'begin_send': 'idempotency bookkeeping; the message has its own event',
+    'finish_send': 'idempotency bookkeeping',
     'vacuum': 'no domain change',
     'create_backup': 'no domain change',
     'cleanup_old_backups': 'no domain change',

@@ -816,6 +816,47 @@
         ],
         "type": "object"
       },
+      "NotificationPage": {
+        "properties": {
+          "cursor": {
+            "description": "since of the next page",
+            "maxLength": 256,
+            "type": "string"
+          },
+          "more": {
+            "type": "boolean"
+          },
+          "notifications": {
+            "description": "Oldest first",
+            "items": {
+              "$ref": "#/components/schemas/NotifyFrame"
+            },
+            "type": "array"
+          },
+          "radio": {
+            "description": "Public key of the radio this data belongs to; null before its first connect. Keep one cache per radio: the same channel has the same id on every radio",
+            "nullable": true,
+            "type": "string"
+          },
+          "resync_reason": {
+            "description": "As in /sync",
+            "nullable": true,
+            "type": "string"
+          },
+          "resync_required": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "cursor",
+          "more",
+          "notifications",
+          "radio",
+          "resync_reason",
+          "resync_required"
+        ],
+        "type": "object"
+      },
       "NotificationProfile": {
         "properties": {
           "id": {
@@ -1606,6 +1647,12 @@
       },
       "SendRequest": {
         "properties": {
+          "client_id": {
+            "description": "Your own id of this send, unique per device. Repeating a send with the same id and text never transmits twice: 200 with the first message; 504 again when the radio never answered (it may be on air: a new id only when the user says so); 409 send_in_progress; 409 client_id_reused for another text. After a refusal (502, 503, 404...) the id is free. Kept 7 days per radio",
+            "maxLength": 64,
+            "nullable": true,
+            "type": "string"
+          },
           "text": {
             "description": "At most 200 bytes of UTF-8 once trimmed",
             "type": "string"
@@ -2848,7 +2895,7 @@
         "x-mc-role": "viewer"
       },
       "post": {
-        "description": "201 once the radio took it. 504: no answer from the radio, the message may still have gone out. A DM is then retried in the background; follow message.updated events and delivery. Viewers only with viewer_can_send, and only to chat contacts and to rooms shared with viewers post (403 for repeaters, sensors and other rooms). A room post: 409 login_required without a session, 409 read_only for the guest role, before anything is sent.",
+        "description": "201 once the radio took it, 200 for a repeat of a client_id that was sent. 504: no answer from the radio, the message may still have gone out. A DM is then retried in the background; follow message.updated events and delivery. Viewers only with viewer_can_send, and only to chat contacts and to rooms shared with viewers post (403 for repeaters, sensors and other rooms). A room post: 409 login_required without a session, 409 read_only for the guest role, before anything is sent.",
         "operationId": "sendMessage",
         "parameters": [
           {
@@ -2872,6 +2919,16 @@
           "required": true
         },
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageEnvelope"
+                }
+              }
+            },
+            "description": "OK"
+          },
           "201": {
             "content": {
               "application/json": {
@@ -3109,6 +3166,61 @@
           }
         },
         "summary": "The shared notification profiles",
+        "tags": [
+          "notifications"
+        ],
+        "x-mc-role": "viewer"
+      }
+    },
+    "/api/v1/notifications": {
+      "get": {
+        "description": "What the notify frames of the messages after the cursor would have been, with the rules as they are now: no own, blocked or meanwhile read messages, and only what the caller may read. A paired device with notifications off gets none. A page may be empty and still have more. Follow /sync from your own cursor: this one only pages here. With resync_required the gap is too long: use attention_count.",
+        "operationId": "listMissedNotifications",
+        "parameters": [
+          {
+            "description": "A cursor of /sync or /ws: the last one the client was live at",
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Notifications per page",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationPage"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Alerts since a cursor",
         "tags": [
           "notifications"
         ],
@@ -3749,7 +3861,7 @@
     },
     "/api/v1/ws": {
       "get": {
-        "description": "A WebSocket (JSON text frames). Not callable as plain HTTP (400).\n\n1. Connect to ws(s)://<server>/api/v1/ws. Past a connection limit it closes\n   1013 (retry later): sockets before their auth frame 8 in all and 4 per\n   address, 8 per address in all, and the long-lived limit of the server,\n   of which viewers get half. For a handshake that carries a valid X-MC-Token\n   (recommended for apps) or session cookie only the last one applies; the\n   auth frame is needed all the same. A browser page of another origin is closed 1008.\n2. With auth on, send within 3 s {\"type\": \"auth\", \"token\": \"<device token>\"}\n   (apps) or {\"type\": \"auth\", \"csrf\": \"<CSRF value>\"} (a browser page; the\n   session cookie travels with the handshake). Anything else, a bad\n   credential or nothing in time: close 4001. With auth off nothing is\n   needed (an auth frame is ignored). The server answers\n   {\"type\": \"ready\", \"role\": \"owner|viewer\", \"auth\": \"on|off\", \"ping_interval\": 25,\n   \"radio\": \"<public key>|null\"}.\n3. Within 10 s (else 1008) send {\"type\": \"resume\", \"cursor\": \"<cursor>\"} with the cursor of /sync or\n   of the last event received. The server replays the events after it as\n   {\"type\": \"event\", \"event\": <SyncEvent>} and then sends\n   {\"type\": \"caught_up\", \"cursor\": \"<cursor>\"}. Without a usable cursor it\n   sends {\"type\": \"resync_required\", \"cursor\": \"<head>\", \"reason\", \"radio\"} first\n   (as in /sync): keep that cursor, re-read the resources. Nothing is lost or repeated between the\n   replay and the live events. A replay longer than 20 pages of /sync is\n   cut with 4008: catch up with /sync, then resume.\n4. Live frames: event (as above; viewers do not get owner-only types, see\n   /sync), and for owners {\"type\": \"operation\", \"event\":\n   \"operation.started|operation.progress|operation.finished\", \"operation\":\n   <Operation>}; the client that started an operation also gets\n   {\"type\": \"operation.result\", \"operation\": <OperationWithResult>} (never for\n   sensitive kinds: read those with GET /operations/{id});\n   {\"type\": \"device_status\", \"status\": {\"connected\": <bool>}};\n   {\"type\": \"notify\", \"notify\": <NotifyFrame>} for an incoming message that\n   calls for attention (R17: decided on the server from the channel's mute\n   and notification profile; every DM; room posts unless the room is muted\n   or the post is part of the backlog a room re-sends after a login). Live only: not in /sync, no cursor,\n   nothing replayed after a reconnect (use attention_count). Viewers get only\n   what they may read; a paired device with notifications off gets none.\n   {\"type\": \"ping\"} is answered {\"type\": \"pong\"}; unexpected frames get\n   {\"type\": \"error\", \"code\", \"message\"}. The server pings at protocol level\n   every 25 s and closes 1008 without a pong. Client frames are at most 4096\n   bytes (1009); one that keeps sending without reading is closed 1008.\n\nClose codes: 1001 server shutting down; 1008 origin or missing pong; 1009\nframe too big; 1011 internal error; 1013 busy; 4001 authentication failed\nor the credential was revoked (do not retry with it); 4008 lagging (the\nclient did not keep up or stopped reading for 10 s: catch up with /sync from\nthe last cursor and resume); 4009 the\nevent log changed (radio swapped or restored: resync).",
+        "description": "A WebSocket (JSON text frames). Not callable as plain HTTP (400).\n\n1. Connect to ws(s)://<server>/api/v1/ws. Past a connection limit it closes\n   1013 (retry later): sockets before their auth frame 8 in all and 4 per\n   address, 8 per address in all, and the long-lived limit of the server,\n   of which viewers get half. For a handshake that carries a valid X-MC-Token\n   (recommended for apps) or session cookie only the last one applies; the\n   auth frame is needed all the same. A browser page of another origin is closed 1008.\n2. With auth on, send within 3 s {\"type\": \"auth\", \"token\": \"<device token>\"}\n   (apps) or {\"type\": \"auth\", \"csrf\": \"<CSRF value>\"} (a browser page; the\n   session cookie travels with the handshake). Anything else, a bad\n   credential or nothing in time: close 4001. With auth off nothing is\n   needed (an auth frame is ignored). The server answers\n   {\"type\": \"ready\", \"role\": \"owner|viewer\", \"auth\": \"on|off\", \"ping_interval\": 25,\n   \"radio\": \"<public key>|null\"}.\n3. Within 10 s (else 1008) send {\"type\": \"resume\", \"cursor\": \"<cursor>\"} with the cursor of /sync or\n   of the last event received. The server replays the events after it as\n   {\"type\": \"event\", \"event\": <SyncEvent>} and then sends\n   {\"type\": \"caught_up\", \"cursor\": \"<cursor>\"}. Without a usable cursor it\n   sends {\"type\": \"resync_required\", \"cursor\": \"<head>\", \"reason\", \"radio\"} first\n   (as in /sync): keep that cursor, re-read the resources. Nothing is lost or repeated between the\n   replay and the live events. A replay longer than 20 pages of /sync is\n   cut with 4008: catch up with /sync, then resume.\n4. Live frames: event (as above; viewers do not get owner-only types, see\n   /sync), and for owners {\"type\": \"operation\", \"event\":\n   \"operation.started|operation.progress|operation.finished\", \"operation\":\n   <Operation>}; the client that started an operation also gets\n   {\"type\": \"operation.result\", \"operation\": <OperationWithResult>} (never for\n   sensitive kinds: read those with GET /operations/{id});\n   {\"type\": \"device_status\", \"status\": {\"connected\": <bool>}};\n   {\"type\": \"notify\", \"notify\": <NotifyFrame>} for an incoming message that\n   calls for attention (R17: decided on the server from the channel's mute\n   and notification profile; every DM; room posts unless the room is muted\n   or the post is part of the backlog a room re-sends after a login). Live only: not in /sync, no cursor,\n   nothing replayed after a reconnect (GET /notifications?since=). Viewers get only\n   what they may read; a paired device with notifications off gets none.\n   {\"type\": \"ping\"} is answered {\"type\": \"pong\"}; unexpected frames get\n   {\"type\": \"error\", \"code\", \"message\"}. The server pings at protocol level\n   every 25 s and closes 1008 without a pong. Client frames are at most 4096\n   bytes (1009); one that keeps sending without reading is closed 1008.\n\nClose codes: 1001 server shutting down; 1008 origin or missing pong; 1009\nframe too big; 1011 internal error; 1013 busy; 4001 authentication failed\nor the credential was revoked (do not retry with it); 4008 lagging (the\nclient did not keep up or stopped reading for 10 s: catch up with /sync from\nthe last cursor and resume); 4009 the\nevent log changed (radio swapped or restored: resync).",
         "operationId": "openEventStream",
         "responses": {
           "101": {

@@ -160,6 +160,13 @@ SCHEMAS = {
         'title': S, 'sender': S, 'preview': {**S, 'description': 'At most 120 characters'},
         'txt_type': I, 'ts': NI, 'sound': B,
     }, description='Body of a live-only {"type": "notify", "notify": ...} frame on /api/v1/ws'),
+    'NotificationPage': obj({
+        'notifications': {**array(ref('NotifyFrame')), 'description': 'Oldest first'},
+        'cursor': {'type': 'string', 'maxLength': 256, 'description': 'since of the next page'},
+        'more': B,
+        'resync_required': B, 'resync_reason': {**NS, 'description': 'As in /sync'},
+        'radio': RADIO_KEY,
+    }),
     'DeviceEnvelope': obj({'device': ref('Device')}),
     'Revoked': obj({'revoked': I}),
     'PairingCodeRequest': obj({'role': ROLE, 'device_name': S}, required=[]),
@@ -306,7 +313,16 @@ SCHEMAS = {
     'RadioEnvelope': obj({'device': ref('Radio')}),
     # -- sending (R16) -------------------------------------------------------------
     'SendRequest': obj({'text': {'type': 'string',
-                                 'description': 'At most 200 bytes of UTF-8 once trimmed'}}),
+                                 'description': 'At most 200 bytes of UTF-8 once trimmed'},
+                        'client_id': {**NS, 'maxLength': 64, 'description':
+                                      'Your own id of this send, unique per device. Repeating '
+                                      'a send with the same id and text never transmits '
+                                      'twice: 200 with the first message; 504 again when the '
+                                      'radio never answered (it may be on air: a new id only '
+                                      'when the user says so); 409 send_in_progress; 409 '
+                                      'client_id_reused for another text. After a refusal '
+                                      '(502, 503, 404...) the id is free. Kept 7 days per '
+                                      'radio'}}, required=['text']),
     'ReadRequest': obj({
         'ts': {'type': 'integer', 'minimum': 0, 'description': 'Read up to (unix seconds); '
                'clamped to the newest message'},
@@ -531,15 +547,28 @@ op('PATCH', f'{V1}/notifications/settings', 'updateNotifySettings',
    body='NotifySettingsUpdate',
    description='Any signed-in device, viewers too. A browser session gets 409 not_a_device: '
                'its switch is kept by the browser.')
+op('GET', f'{V1}/notifications', 'listMissedNotifications', 'Alerts since a cursor',
+   tag='notifications', role='viewer', ok=(200, 'NotificationPage'), errors=(400,),
+   query={'since': ({'type': 'string'}, 'A cursor of /sync or /ws: the last one the client '
+                    'was live at'),
+          'limit': ({'type': 'integer', 'minimum': 1, 'maximum': 200, 'default': 50},
+                    'Notifications per page')},
+   description='What the notify frames of the messages after the cursor would have been, '
+               'with the rules as they are now: no own, blocked or meanwhile read messages, '
+               'and only what the caller may read. A paired device with notifications off '
+               'gets none. A page may be empty and still have more. Follow /sync from your '
+               'own cursor: this one only pages here. With resync_required the gap is too '
+               'long: use attention_count.')
 op('GET', f'{V1}/notification-profiles', 'listNotificationProfiles',
    'The shared notification profiles', tag='notifications', role='viewer',
    ok=(200, 'NotificationProfileList'))
 
 # -- sending (R16) -------------------------------------------------------------------------
 op('POST', f'{V1}/conversations/{{conversation_id}}/messages', 'sendMessage',
-   'Send a message', tag='conversations', role='viewer_send', ok=(201, 'MessageEnvelope'),
+   'Send a message', tag='conversations', role='viewer_send',
+   ok=[(200, 'MessageEnvelope'), (201, 'MessageEnvelope')],
    errors=(400, 404, 409, 502, 503, 504), params=CONV_ID, body='SendRequest',
-   description='201 once the radio took it. 504: no answer from the radio, the message '
+   description='201 once the radio took it, 200 for a repeat of a client_id that was sent. 504: no answer from the radio, the message '
                'may still have gone out. A DM is then retried in the background; follow '
                'message.updated events and delivery. Viewers only with viewer_can_send, '
                'and only to chat contacts and to rooms shared with viewers post (403 for '
@@ -630,7 +659,7 @@ WS_PROTOCOL = '''A WebSocket (JSON text frames). Not callable as plain HTTP (400
    calls for attention (R17: decided on the server from the channel's mute
    and notification profile; every DM; room posts unless the room is muted
    or the post is part of the backlog a room re-sends after a login). Live only: not in /sync, no cursor,
-   nothing replayed after a reconnect (use attention_count). Viewers get only
+   nothing replayed after a reconnect (GET /notifications?since=). Viewers get only
    what they may read; a paired device with notifications off gets none.
    {"type": "ping"} is answered {"type": "pong"}; unexpected frames get
    {"type": "error", "code", "message"}. The server pings at protocol level

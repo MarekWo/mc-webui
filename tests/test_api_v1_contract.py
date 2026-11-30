@@ -301,6 +301,19 @@ def _radio_replies(reply):
     return setup
 
 
+def _sent_before(ctx):
+    _conversations(ctx)
+    r = ctx.client.post(f"{V1}/conversations/{ctx.vars['conv']}/messages",
+                        json={'text': 'hi', 'client_id': 'a-1'})
+    assert r.status_code == 201
+
+
+def _missed(ctx):
+    _conversations(ctx)
+    ctx.vars['start'] = ctx.db.event_cursor()
+    ctx.db.insert_channel_message(1, 'Kosu', 'missed', 1004)
+
+
 def _viewers_send(ctx):
     _conversations(ctx)
     ctx.app.auth.set_viewer_can_send(True)
@@ -503,6 +516,11 @@ CASES = [
          url=f'{V1}/channels/{{cid}}', json={'muted': True}),
     Case('GET', f'{V1}/notification-profiles', 200, 'viewer', setup=_profiles,
          check=lambda ctx, b: [p['id'] for p in b['profiles']] == ['p1']),
+    Case('GET', f'{V1}/notifications', 200, 'viewer', setup=_missed,
+         url=f'{V1}/notifications?since={{start}}',
+         check=lambda ctx, b: [n['preview'] for n in b['notifications']] == ['missed']
+         and b['cursor'] == ctx.db.event_cursor()),
+    Case('GET', f'{V1}/notifications', 400, 'viewer', url=f'{V1}/notifications?limit=0'),
     Case('GET', f'{V1}/notifications/settings', 200, 'viewer',
          check=lambda ctx, b: b['settings'] == {'enabled': True, 'sound': True, 'stored': True}),
     Case('GET', f'{V1}/notifications/settings', 200, 'owner', name='session',
@@ -530,6 +548,13 @@ CASES = [
          json={'text': '  hello mesh  '},
          check=lambda ctx, b: b['message']['own'] and b['message']['text'] == 'hello mesh'
          and b['message']['conversation'] == ctx.vars['conv']),
+    Case('POST', f'{V1}/conversations/{{conversation_id}}/messages', 200, 'owner', radio=True,
+         setup=_sent_before, url=f'{V1}/conversations/{{conv}}/messages', name='repeat',
+         json={'text': 'hi', 'client_id': 'a-1'},
+         check=lambda ctx, b: len(ctx.device.commands.called('send_chan_msg')) == 1),
+    Case('POST', f'{V1}/conversations/{{conversation_id}}/messages', 409, 'owner', radio=True,
+         setup=_sent_before, url=f'{V1}/conversations/{{conv}}/messages', name='reused id',
+         json={'text': 'other', 'client_id': 'a-1'}),
     Case('POST', f'{V1}/conversations/{{conversation_id}}/messages', 201, 'viewer', radio=True,
          setup=_viewers_send, url=f'{V1}/conversations/{{conv}}/messages', name='viewer may send',
          json={'text': 'hi'}),

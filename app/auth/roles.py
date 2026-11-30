@@ -115,6 +115,7 @@ VIEWER_READ = frozenset({
     'GET /api/v1/device',
     # R17: the caller's own notification switches; the shared profiles
     'GET /api/v1/notifications/settings',
+    'GET /api/v1/notifications',
     'GET /api/v1/notification-profiles',
     # R18: rooms the owner shares (hidden ones are a 404 for viewers)
     'GET /api/v1/rooms',

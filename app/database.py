@@ -29,6 +29,7 @@ from app.storage.radio_db.observer_brokers import ObserverBrokerRepository
 from app.storage.radio_db.analyzers import AnalyzerRepository
 from app.storage.radio_db.regions import RegionRepository
 from app.storage.radio_db.channels import ChannelRepository
+from app.storage.radio_db.send_requests import SendRequestRepository
 from app.storage.radio_db.settings import SettingsRepository
 from app.storage.radio_db.device import DeviceRepository
 from app.storage.migrations.runner import discover, migrate
@@ -58,6 +59,7 @@ class Database:
         self.echo_repo = EchoRepository(self._provider)
         self.direct_message_repo = DirectMessageRepository(self._provider)
         self.dm_retry_repo = DmRetryRepository(self._provider)
+        self.send_request_repo = SendRequestRepository(self._provider)     # J1
         self.events = EventLog(self._provider)
         self.channel_message_repo = ChannelMessageRepository(self._provider)
         self.contact_path_repo = ContactPathRepository(self._provider)
@@ -496,6 +498,12 @@ class Database:
                                    conversation=conversation_for_dm(dm.get('contact_pubkey')))
             return dm_id
         return self._writer.call(job)
+
+    def begin_send(self, *args, **kwargs):
+        return self._writer.call(self.send_request_repo.begin, *args, **kwargs)
+
+    def finish_send(self, *args, **kwargs):
+        return self._writer.call(self.send_request_repo.finish, *args, **kwargs)
 
     def dm_retry_set_attempt(self, *args, **kwargs):
         return self._evwrite('dm_retry_set_attempt', self.dm_retry_repo.set_attempt, args, kwargs)

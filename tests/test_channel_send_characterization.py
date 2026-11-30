@@ -356,7 +356,7 @@ class TestScopeFailures:
 
         result = radio.dm.send_channel_message(IDX, 'hello')
 
-        assert result == {'success': False, 'error_kind': 'device', 'error': (
+        assert result == {'success': False, 'not_sent': True, 'error_kind': 'device', 'error': (
             'Could not set region scope (pl): '
             'Device refused the region scope: ERR_CODE_NOT_FOUND')}
         assert radio.commands.names() == ['set_flood_scope']
@@ -378,7 +378,7 @@ class TestScopeFailures:
 
         result = radio.dm.send_channel_message(IDX, 'hello')
 
-        assert result == {'success': False, 'error_kind': 'device', 'error': (
+        assert result == {'success': False, 'not_sent': True, 'error_kind': 'device', 'error': (
             'Could not set region scope (bad): '
             'Scope key must be 16 bytes (32 hex chars)')}
         assert radio.commands.calls == []
@@ -390,7 +390,7 @@ class TestScopeFailures:
 
         result = radio.dm.send_channel_message(IDX, 'hello')
 
-        assert result == {'success': False, 'error_kind': 'device',
+        assert result == {'success': False, 'not_sent': True, 'error_kind': 'device',
                           'error': 'Could not set region scope (none): serial write failed'}
         assert reconnects == []
         assert radio.commands.names() == ['set_flood_scope']
@@ -404,7 +404,7 @@ class TestScopeFailures:
 
         result = radio.dm.send_channel_message(IDX, 'hello')
 
-        assert result == {'success': False, 'error_kind': 'timeout', 'error': (
+        assert result == {'success': False, 'not_sent': True, 'error_kind': 'timeout', 'error': (
             'Could not set region scope (none): Device not responding (timeout)')}
         assert reconnects == [1]
         assert radio.commands.names() == ['set_flood_scope']
@@ -431,7 +431,7 @@ class TestScopeFailures:
 
         result = radio.dm.send_channel_message(IDX, 'hello')
 
-        assert result == {'success': False, 'error_kind': 'timeout', 'error': (
+        assert result == {'success': False, 'not_sent': True, 'error_kind': 'timeout', 'error': (
             'Could not set region scope (none): Device not responding (timeout)')}
         assert radio.commands.names() == ['set_flood_scope', 'set_flood_scope']
         assert_nothing_sent(radio, db)

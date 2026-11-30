@@ -8,6 +8,9 @@
 - ``GET /notification-profiles``: the shared profile definitions.
 - ``PATCH /channels/<channel_id>``: owner: mute, favourite, profile.
 
+- ``GET /notifications``: the alerts missed since a cursor (J2,
+  app/services/notify_backlog.py).
+
 ``notify`` frames themselves go over /api/v1/ws (app/web/ws_hub.py).
 """
 from flask import current_app, g, jsonify, request
@@ -79,6 +82,28 @@ def _refresh_hub(device_id, prefs):
     hub = getattr(current_app, 'ws_hub', None)
     if hub is not None:
         hub.set_notify_prefs(f'device:{device_id}', prefs['enabled'], prefs['sound'])
+
+
+@api_v1_bp.route('/notifications', methods=['GET'])
+def list_missed_notifications():
+    from app.auth.guard import current_role
+    from app.services.notify_backlog import DEFAULT_LIMIT, MAX_LIMIT, NotificationBacklog
+    raw = request.args.get('limit')
+    try:
+        limit = DEFAULT_LIMIT if raw in (None, '') else int(raw)
+    except ValueError:
+        limit = 0
+    if not 1 <= limit <= MAX_LIMIT:
+        raise ValueError(f'limit must be an integer from 1 to {MAX_LIMIT}')
+    prefs = DEFAULTS
+    p = getattr(g, 'mc_principal', None)
+    svc = _service()
+    if p is not None and p.kind == 'token' and svc is not None:
+        prefs = svc.device_notify(p.device_id) or DEFAULTS
+    backlog = NotificationBacklog(lambda: current_app.db, current_app.notifications,
+                                  current_role())
+    return jsonify(backlog.page(request.args.get('since'), limit,
+                                enabled=prefs['enabled'], sound=prefs['sound']))
 
 
 @api_v1_bp.route('/notification-profiles', methods=['GET'])
