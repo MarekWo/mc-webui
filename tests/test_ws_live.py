@@ -2,7 +2,11 @@
 simple_websocket client): auth, resume without gaps or repeats, revocation,
 the connection limit, a lagging client, owner-only operation frames."""
 
+import base64
+import hashlib
 import json
+import socket
+import struct
 import threading
 import time
 
@@ -42,8 +46,28 @@ def token(app, role='owner'):
     return app.auth.pair_with_password(PASSWORD, f'{role} phone', role=role)
 
 
+class Client(simple_websocket.Client):
+    """simple_websocket's client, minus a race that made these tests flaky.
+
+    Its handshake handles only the 101 of what it read. A frame that arrived
+    in the same read (``ready``, a 1013 close) stays in the parser until more
+    bytes come: the close code was lost (1005) or the frame never showed up.
+    """
+
+    def _thread(self):
+        self.connected = self._handle_events()
+        super()._thread()
+
+
 def connect(app, headers=None):
-    return simple_websocket.Client.connect(app.ws_url, headers=headers)
+    return Client.connect(app.ws_url, headers=headers)
+
+
+def wait_until(condition, timeout=5):
+    deadline = time.monotonic() + timeout
+    while not condition():
+        assert time.monotonic() < deadline, 'condition not met in time'
+        time.sleep(0.01)
 
 
 def send(ws, **frame):
@@ -87,6 +111,37 @@ def ready(app, role='owner', cursor=None, paired=None):
 
 def events(frames):
     return [f['event'] for f in frames if f['type'] == 'event']
+
+
+@pytest.mark.parametrize('tail, expected', [
+    (b'\x88\x02' + struct.pack('!H', 1013), 1013),
+    (b'\x81\x05ready', 'ready'),
+    (b'\x81\x05ready' + b'\x88\x02' + struct.pack('!H', 1013), 'ready'),
+])
+def test_client_sees_a_frame_sent_together_with_the_101(tail, expected):
+    """Guards the test client itself: handshake reply and frames in one packet."""
+    listener = socket.create_server(('127.0.0.1', 0))
+
+    def serve():
+        conn, _ = listener.accept()
+        request = b''
+        while b'\r\n\r\n' not in request:
+            request += conn.recv(4096)
+        key = next(line.split(b': ', 1)[1] for line in request.split(b'\r\n')
+                   if line.lower().startswith(b'sec-websocket-key'))
+        accept = base64.b64encode(hashlib.sha1(
+            key + b'258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest())
+        conn.sendall(b'HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n'
+                     b'Connection: Upgrade\r\nSec-WebSocket-Accept: ' + accept
+                     + b'\r\n\r\n' + tail)
+        conn.close()
+    threading.Thread(target=serve, daemon=True).start()
+    ws = Client.connect(f'ws://127.0.0.1:{listener.getsockname()[1]}/')
+    if expected == 'ready':
+        assert ws.receive(5) == 'ready'
+    else:
+        assert close_code(ws) == expected
+    listener.close()
 
 
 def test_resume_replays_then_streams_live(live):
@@ -285,8 +340,9 @@ def test_unauthenticated_sockets_have_their_own_small_pool(live, monkeypatch, ws
     app = live()
     monkeypatch.setattr(ws_module.PRE_AUTH, 'limit', 1)
     monkeypatch.setattr(connections.limiter, 'limit', 100)
+    wait_until(lambda: ws_module.PRE_AUTH.count('all') == 0)     # earlier tests' sockets
     idle = connect(app)                                   # holds the one pre-auth slot
-    time.sleep(0.2)
+    wait_until(lambda: ws_module.PRE_AUTH.count('all') == 1)
     assert close_code(connect(app)) == 1013
     send(idle, type='auth', token=token(app)['token'])
     assert recv(idle)['type'] == 'ready'                  # slot released after auth
@@ -300,11 +356,13 @@ def test_unauthenticated_sockets_have_their_own_small_pool(live, monkeypatch, ws
 def test_pre_auth_and_total_caps_per_address(live, monkeypatch, ws_module):
     app = live()
     monkeypatch.setattr(ws_module.PRE_AUTH_PER_IP, 'limit', 1)
+    ip = '127.0.0.1'
+    wait_until(lambda: ws_module.PER_IP.count(ip) == 0)          # earlier tests' sockets
     idle = connect(app)
-    time.sleep(0.2)
+    wait_until(lambda: ws_module.PRE_AUTH_PER_IP.count(ip) == 1)
     assert close_code(connect(app)) == 1013
     idle.close()
-    time.sleep(0.3)
+    wait_until(lambda: ws_module.PER_IP.count(ip) == 0)
     monkeypatch.setattr(ws_module.PER_IP, 'limit', 1)
     first, _ = ready(app)
     recv_until(first, 'caught_up')
