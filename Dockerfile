@@ -4,7 +4,7 @@
 FROM python:3.11-slim
 
 # Install runtime + build deps, pip install, then remove build-only packages
-# Build deps (gcc, *-dev) needed for Pillow/pycryptodome wheels on ARM
+# Build deps (gcc, *-dev) needed for pycryptodome wheels on ARM
 RUN apt-get update && apt-get install -y \
     curl \
     udev \
@@ -12,8 +12,6 @@ RUN apt-get update && apt-get install -y \
     dbus \
     gcc \
     python3-dev \
-    libjpeg-dev \
-    zlib1g-dev \
     && rm -rf /var/lib/apt/lists/*
 
 # Set working directory
@@ -24,7 +22,7 @@ COPY requirements.txt .
 
 # Install Python dependencies, then remove build-only packages
 RUN pip install --no-cache-dir -r requirements.txt \
-    && apt-get purge -y gcc python3-dev libjpeg-dev zlib1g-dev \
+    && apt-get purge -y gcc python3-dev \
     && apt-get autoremove -y \
     && rm -rf /var/lib/apt/lists/*
 

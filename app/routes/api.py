@@ -31,6 +31,7 @@ from app.archiver import manager as archive_manager
 from app.contacts_cache import get_all_names, get_all_contacts
 from app.geo import sanitize_latlon, scrub_geo
 from app import demo_guard
+from app.qr import LOW as QR_LOW, qr_png
 from app.redact import command_for_history, redact_command, redact_reply
 
 logger = logging.getLogger(__name__)
@@ -2257,8 +2258,6 @@ def get_channel_qr(index):
         JSON with QR data or PNG image
     """
     try:
-        import qrcode
-
         # Get channel info
         success, channels = cli.get_channels()
         if not success:
@@ -2285,37 +2284,11 @@ def get_channel_qr(index):
         format_type = request.args.get('format', 'json')
 
         if format_type == 'png':
-            # Generate PNG QR code
-            qr = qrcode.QRCode(
-                version=1,
-                error_correction=qrcode.constants.ERROR_CORRECT_L,
-                box_size=10,
-                border=4,
-            )
-            qr.add_data(qr_json)
-            qr.make(fit=True)
-
-            img = qr.make_image(fill_color="black", back_color="white")
-
-            # Convert to PNG bytes
-            buf = BytesIO()
-            img.save(buf, format='PNG')
-            buf.seek(0)
-
-            return send_file(buf, mimetype='image/png')
+            return send_file(BytesIO(qr_png(qr_json, error_correction=QR_LOW)), mimetype='image/png')
 
         else:  # JSON format
             # Generate base64 data URL for inline display
-            qr = qrcode.QRCode(version=1, box_size=10, border=4)
-            qr.add_data(qr_json)
-            qr.make(fit=True)
-
-            img = qr.make_image(fill_color="black", back_color="white")
-            buf = BytesIO()
-            img.save(buf, format='PNG')
-            buf.seek(0)
-
-            img_base64 = base64.b64encode(buf.read()).decode()
+            img_base64 = base64.b64encode(qr_png(qr_json)).decode()
             data_url = f"data:image/png;base64,{img_base64}"
 
             return jsonify({
