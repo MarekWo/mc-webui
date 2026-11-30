@@ -38,7 +38,8 @@ back is complete. `<data directory>` below is what step 2 prints.
    cp .env .env-2x
    ```
 
-   The watchdog has to be off during the first 3.0 start: it restarts an unhealthy
+   The watchdog has to be off from here to step 9. It starts a container you stopped (then the
+   copy is of a live database), and during the first 3.0 start it restarts an unhealthy
    container, and on a slow disk the container is unhealthy until the database is upgraded:
    the upgrade is cut off and starts its current step again (seen: 2 restarts for a 390 MB
    database; on a larger or slower one it may never finish).
@@ -132,7 +133,8 @@ If you already re-ran the updater installer, run the one from 2.20.1 again
 No copy? Use `backups/<name>.<date>.pre-v0002.db`: with the container stopped, move
 `<name>.db`, `<name>.db-wal` **and** `<name>.db-shm` away, then copy the backup to `<name>.db`.
 A leftover `-wal` file makes the restored database unreadable ("malformed"). If the first
-start was interrupted there can be several: the oldest complete one is the 2.x database. A file
+start was interrupted there can be several: the oldest complete one is the 2.x database (only
+the newest 3 are kept, so after more interruptions it may be gone: hence step 3). A file
 much smaller than the database is incomplete, a later one may already be half upgraded.
 
 **Do not just start 2.x on the 3.0 data.** It starts without a warning and shows all messages,

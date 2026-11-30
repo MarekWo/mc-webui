@@ -347,10 +347,12 @@ You can create and download database backups directly from the web UI:
 ### Manual backup (CLI)
 
 `sudo` is needed: `server/instance.key` (without it saved passwords cannot be read) belongs to
-root, and an archive made without `sudo` lacks it. Stop the container, so the copy is consistent.
+root, and an archive made without `sudo` lacks it. Stop the container, so the copy is consistent,
+and first the watchdog if you installed it: it starts a stopped container again.
 
 ```bash
 cd ~/mc-webui
+sudo systemctl stop mc-webui-watchdog    # only if installed; start it again afterwards
 docker compose stop
 sudo tar -czf ../mc-webui-backup-$(date +%Y%m%d).tar.gz -C <data directory> .
 docker compose start
@@ -368,7 +370,8 @@ sudo tar -tzf ../mc-webui-backup-YYYYMMDD.tar.gz | grep -E "instance.key|mc_.*db
 ### Restore from backup
 
 ```bash
-# Stop application
+# Stop application (and the watchdog, if installed; start it again afterwards)
+sudo systemctl stop mc-webui-watchdog
 cd ~/mc-webui
 docker compose down
 
