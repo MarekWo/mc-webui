@@ -175,8 +175,6 @@ docker logs --tail 80 mc-webui 2>&1 | grep -A5 -E "Refusing to start|MigrationEr
 
 ## Release gate: not yet checked live
 
-- The update polls (see Changed) on the test server: they answered 400 there until the fix,
-  which is not deployed yet.
 - Android wrapper: login, session after a restart and background notifications confirmed by
   Marek on the test server behind Nginx Proxy Manager with Basic auth (2026-11-30).
 - The updater v3 on a real host: source install, `install.sh` re-run and the Update button's
