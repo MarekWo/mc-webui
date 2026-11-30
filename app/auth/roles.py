@@ -12,6 +12,7 @@ classified once whatever its arguments. HEAD and OPTIONS count as GET.
   secrets (channel QR, backups, logs, console history, diagnostics captures,
   MQTT broker credentials) and GETs that transmit (repeater requests go over
   the air on the owner's login session).
+- READ_POST are reads whose arguments come in a body; a viewer may make them.
 - Writes are owner-only, except VIEWER_SEND when ``viewer_can_send`` is on.
 """
 
@@ -151,6 +152,12 @@ OWNER_READ = frozenset({
     'GET /api/v1/capabilities',
 }) | OWNER_PAGES
 
+# Reads too long for a query string (one read marker per conversation).
+READ_POST = frozenset({
+    'POST /api/messages/updates',
+    'POST /api/dm/updates',
+})
+
 # Writes a viewer may make when the server allows viewers to send.
 VIEWER_SEND = frozenset({
     'POST /api/messages',
@@ -211,7 +218,7 @@ def decide(role: Optional[str], key: Optional[str], viewer_can_send: bool) -> Op
         return 'forbidden'
     if key.startswith('GET '):
         return None if key in VIEWER_READ else 'forbidden'
-    if key in SELF_WRITE:
+    if key in SELF_WRITE or key in READ_POST:
         return None
     if key in VIEWER_SEND and viewer_can_send:
         return None

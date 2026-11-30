@@ -325,6 +325,7 @@ CASES = [
     P('/api/messages', json={'text': 'contract test', 'channel_idx': 0}, bug_nc=NC_STATUS),
     Case('POST', '/api/messages', data='{"text": ', variant='malformed json', bug=BAD_JSON),
     G('/api/messages/updates'),
+    P('/api/messages/updates', json={'last_seen': {'0': 1}}),
     G('/api/messages/search', query={'q': 'hello'}),
     G('/api/archives'),
     P('/api/sync'),
@@ -365,6 +366,7 @@ CASES = [
     P('/api/dm/messages', json={'recipient': 'Kosu', 'text': 'contract dm'}),
     Case('POST', '/api/dm/messages', data='{"text": ', variant='malformed json', bug=BAD_JSON),
     G('/api/dm/updates'),
+    P('/api/dm/updates', json={'last_seen': {}}),
     G('/api/dm/auto_retry'),
     P('/api/dm/auto_retry', json={'direct_max_retries': 3}),
 

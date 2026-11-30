@@ -24,6 +24,11 @@ errorlog = '-'
 loglevel = os.environ.get('MC_LOG_LEVEL', 'info').lower()
 forwarded_allow_ips = '*' if os.environ.get('MC_TRUST_PROXY', 'false').lower() == 'true' else '127.0.0.1'
 
+# 0 = no limit of gunicorn's own (its default of 4094 refused update polls that
+# list many read markers; it allows no other value above 8190). The worker
+# bounds the whole head: MAX_HEAD, 64 KiB (app/web/worker.py).
+limit_request_line = 0
+
 # SCRIPT_NAME / PATH_INFO as request headers: no proxy of ours sends them
 forwarder_headers = ''
 

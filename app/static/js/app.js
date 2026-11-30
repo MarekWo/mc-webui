@@ -6251,15 +6251,16 @@ async function checkForUpdates() {
     }
 
     try {
-        // Build query with last seen timestamps
-        const lastSeenParam = encodeURIComponent(JSON.stringify(lastSeenTimestamps));
-
         // Add timeout to prevent hanging
         const controller = new AbortController();
         const timeoutId = setTimeout(() => controller.abort(), 15000); // 15s timeout
 
         const stateVersionAtRequest = channelStateVersion;
-        const response = await fetch(`/api/messages/updates?last_seen=${lastSeenParam}`, {
+        // The markers go in the body: a long URL is refused on the way
+        const response = await fetch('/api/messages/updates', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ last_seen: lastSeenTimestamps }),
             signal: controller.signal
         });
         clearTimeout(timeoutId);
@@ -7217,12 +7218,14 @@ function startDmTo(username) {
  */
 async function checkDmUpdates() {
     try {
-        const lastSeenParam = encodeURIComponent(JSON.stringify(dmLastSeenTimestamps));
-
         const controller = new AbortController();
         const timeoutId = setTimeout(() => controller.abort(), 10000);
 
-        const response = await fetch(`/api/dm/updates?last_seen=${lastSeenParam}`, {
+        // The markers go in the body: one per conversation outgrows a URL
+        const response = await fetch('/api/dm/updates', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ last_seen: dmLastSeenTimestamps }),
             signal: controller.signal
         });
         clearTimeout(timeoutId);

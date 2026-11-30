@@ -26,6 +26,11 @@ def test_one_worker_gthread_based_192_threads_no_preload(monkeypatch):
     assert callable(conf.post_worker_init)
 
 
+def test_the_request_line_has_no_limit_below_the_workers_own(monkeypatch):
+    """gunicorn's 4094 refused update polls (6309 bytes seen); > 8190 is not settable."""
+    assert load_conf(monkeypatch).limit_request_line == 0
+
+
 def test_forwarded_headers_only_with_trust_proxy(monkeypatch):
     assert load_conf(monkeypatch).forwarded_allow_ips == '127.0.0.1'
     assert load_conf(monkeypatch, MC_TRUST_PROXY='true').forwarded_allow_ips == '*'

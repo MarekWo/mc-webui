@@ -3088,6 +3088,36 @@
   },
   "status": 500
  },
+ "POST /api/dm/updates [connected]": {
+  "shape": {
+   "conversations": [
+    {
+     "conversation_id": "str",
+     "display_name": "str",
+     "latest_timestamp": "int",
+     "unread_count": "int"
+    }
+   ],
+   "success": "bool",
+   "total_unread": "int"
+  },
+  "status": 200
+ },
+ "POST /api/dm/updates [not connected]": {
+  "shape": {
+   "conversations": [
+    {
+     "conversation_id": "str",
+     "display_name": "str",
+     "latest_timestamp": "int",
+     "unread_count": "int"
+    }
+   ],
+   "success": "bool",
+   "total_unread": "int"
+  },
+  "status": 200
+ },
  "POST /api/i18n/reload [connected]": {
   "shape": {
    "languages": {
@@ -3154,6 +3184,60 @@
    "success": "bool"
   },
   "status": 400
+ },
+ "POST /api/messages/updates [connected]": {
+  "shape": {
+   "channel_notify_profiles": {
+    "3": "str"
+   },
+   "channels": [
+    {
+     "has_updates": "bool",
+     "index": "int",
+     "last_message_preview": "str",
+     "last_message_time": "int",
+     "latest_timestamp": "int",
+     "name": "str",
+     "unread_count": "int"
+    }
+   ],
+   "favorite_channels": [
+    "int"
+   ],
+   "muted_channels": [
+    "int"
+   ],
+   "success": "bool",
+   "total_unread": "int"
+  },
+  "status": 200
+ },
+ "POST /api/messages/updates [not connected]": {
+  "shape": {
+   "channel_notify_profiles": {
+    "3": "str"
+   },
+   "channels": [
+    {
+     "has_updates": "bool",
+     "index": "int",
+     "last_message_preview": "str",
+     "last_message_time": "int",
+     "latest_timestamp": "int",
+     "name": "str",
+     "unread_count": "int"
+    }
+   ],
+   "favorite_channels": [
+    "int"
+   ],
+   "muted_channels": [
+    "int"
+   ],
+   "success": "bool",
+   "total_unread": "int"
+  },
+  "status": 200
  },
  "POST /api/notification-profiles [connected]": {
   "shape": {

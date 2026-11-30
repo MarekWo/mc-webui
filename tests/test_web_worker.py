@@ -24,6 +24,7 @@ worker.MAX_PENDING = 20
 worker_class = 'app.web.worker.Worker'
 bind = '127.0.0.1:{port}'
 workers, threads, keepalive = 1, 2, 2
+limit_request_line = 0
 """
 
 APP = """
@@ -228,3 +229,11 @@ def test_garbage_does_not_stop_the_worker(port):
                  b'GET / HTTP/1.1\r\nContent-Length: 5\r\nContent-Length: 7\r\n\r\n'):
         conn(port, junk).close()
     assert get(port) == OK
+
+
+def test_a_long_request_line_is_served_up_to_the_head_limit(port):
+    """GET update polls of 2.x pages: 30 000 bytes worked there."""
+    assert get(port, b'/?last_seen=' + b'x' * 30000).startswith(b'HTTP/1.1 200')
+    big = conn(port, b'GET /?' + b'x' * 70000)
+    assert answer(big).startswith(b'HTTP/1.1 431')
+    big.close()

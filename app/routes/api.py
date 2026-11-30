@@ -2311,7 +2311,18 @@ def _make_preview(content, max_len=60):
     return stripped
 
 
-@api_bp.route('/messages/updates', methods=['GET'])
+def _last_seen_arg():
+    """The client's read markers: JSON text of the GET query, or the POST body's
+    ``last_seen`` object. The body is for a list of any length (a proxy or
+    the server refuses a long URL); the query stays for older pages."""
+    if request.method == 'POST':
+        body = request.get_json(silent=True)
+        markers = body.get('last_seen') if isinstance(body, dict) else None
+        return markers if isinstance(markers, dict) else {}
+    return json.loads(request.args.get('last_seen', '{}'))
+
+
+@api_bp.route('/messages/updates', methods=['GET', 'POST'])
 def get_messages_updates():
     """
     Check for new messages across all channels without fetching full message content.
@@ -2320,7 +2331,7 @@ def get_messages_updates():
     OPTIMIZED: Reads messages file only ONCE and computes stats for all channels.
     Previously read the file N*2 times (once per channel, twice if updates).
 
-    Query parameters:
+    GET query parameter, or key of the POST JSON body (an object there):
         last_seen (str): JSON object with last seen timestamps per channel
                         Format: {"0": 1234567890, "1": 1234567891, ...}
 
@@ -2343,12 +2354,11 @@ def get_messages_updates():
     """
     try:
         # Parse last_seen timestamps from query param
-        last_seen_str = request.args.get('last_seen', '{}')
         try:
-            last_seen = json.loads(last_seen_str)
+            last_seen = _last_seen_arg()
             # Convert keys to integers and values to floats
             last_seen = {int(k): float(v) for k, v in last_seen.items()}
-        except (json.JSONDecodeError, ValueError):
+        except (json.JSONDecodeError, ValueError, TypeError):
             last_seen = {}
 
         # Get list of channels from DB (fast) to avoid blocking on device
@@ -3340,13 +3350,13 @@ def set_ui_config():
         return jsonify({'success': False, 'error': str(e)}), 500
 
 
-@api_bp.route('/dm/updates', methods=['GET'])
+@api_bp.route('/dm/updates', methods=['GET', 'POST'])
 def get_dm_updates():
     """
     Check for new DMs across all conversations.
     Used for notification badge updates.
 
-    Query params:
+    GET query parameter, or key of the POST JSON body (an object there):
         last_seen (str): JSON object with last seen timestamps per conversation
                         Format: {"pk_xxx": 1234567890, "name_yyy": 1234567891, ...}
 
@@ -3367,9 +3377,8 @@ def get_dm_updates():
     """
     try:
         # Parse last_seen timestamps
-        last_seen_str = request.args.get('last_seen', '{}')
         try:
-            last_seen = json.loads(last_seen_str)
+            last_seen = _last_seen_arg()
         except json.JSONDecodeError:
             last_seen = {}
 
@@ -3397,6 +3406,8 @@ def get_dm_updates():
                     continue
                 last_msg_ts = c.get('last_message_timestamp', 0)
                 last_seen_ts = last_seen.get(conv_id, 0)
+                if not isinstance(last_seen_ts, (int, float)):
+                    last_seen_ts = 0
 
                 if last_msg_ts > last_seen_ts and pk:
                     db_msgs = db.get_dm_messages(pk, limit=200)

@@ -588,6 +588,40 @@ class TestDmUnreadCounts:
         assert resp.get_json()['total_unread'] == 4
 
 
+class TestUpdatesByPost:
+    """The markers in a JSON body; the GET query stays for older pages."""
+
+    def test_channels_answer_as_with_get(self, client, channels, now):
+        channels.insert_channel_message(0, 'Kosu', 'a', now - 100)
+        channels.insert_channel_message(0, 'Kosu', 'b', now - 10)
+        seen = {'0': now - 50}
+        body = post(client, '/api/messages/updates', {'last_seen': seen}).get_json()
+        assert body == updates(client, seen)[0] and body['total_unread'] == 1
+
+    def test_dms_answer_as_with_get(self, client, dms, now):
+        seen = {f'pk_{KOSU}': now - 300}
+        body = post(client, '/api/dm/updates', {'last_seen': seen}).get_json()
+        assert body == dm_updates(client, seen)[0] and body['total_unread'] == 3
+
+    def test_more_markers_than_a_url_can_carry(self, client, dms, now):
+        seen = {f'pk_{i:064x}': now for i in range(500)}
+        seen[f'pk_{ANNA}'] = now
+        body = post(client, '/api/dm/updates', {'last_seen': seen}).get_json()
+        assert [c['conversation_id'] for c in body['conversations']] == [f'pk_{KOSU}']
+
+    @pytest.mark.parametrize('url', ['/api/messages/updates', '/api/dm/updates'])
+    @pytest.mark.parametrize('body', [None, [], {}, {'last_seen': [1, 2]}, {'last_seen': None},
+                                      {'last_seen': {'0': None, 'pk_' + '1' * 64: 'x'}}])
+    def test_malformed_markers_count_everything(self, client, url, body):
+        assert post(client, url, body).status_code == 200
+        assert client.post(url, data='{"last_seen": ').status_code == 200
+
+    def test_a_marker_that_is_no_number(self, client, dms):
+        for marker in (None, 'x', {}):
+            body = post(client, '/api/dm/updates', {'last_seen': {f'pk_{ANNA}': marker}}).get_json()
+            assert body['total_unread'] == 4
+
+
 # ============================================================================
 # Contact sync: DeviceManager._sync_contacts_to_db and its callers
 # ============================================================================

@@ -208,6 +208,16 @@ def test_viewer_token(auth_app):
     assert c.post('/api/device/reboot').status_code == 403
 
 
+@pytest.mark.parametrize('path', ['/api/messages/updates', '/api/dm/updates'])
+def test_update_polls_by_post_are_reads(auth_app, path):
+    """Markers in a body: a viewer who may not send polls too; CSRF as for any POST."""
+    body = {'last_seen': {}}
+    assert auth_app.auth.viewer_can_send() is False
+    assert token_client(auth_app, 'viewer')[0].post(path, json=body).status_code == 200
+    assert owner_client(auth_app).post(path, json=body).status_code == 200
+    assert auth_app.test_client().post(path, json=body).status_code == 401
+
+
 def test_every_get_rule_is_classified(auth_app):
     """Default deny needs a decision per GET route: add a new one to
     VIEWER_READ, OWNER_READ or PUBLIC in app/auth/roles.py."""
@@ -255,6 +265,12 @@ def test_demo_visitor_is_a_viewer_who_may_send(demo_app):
         assert c.get('/api/logs').status_code == 403
         assert c.get('/console').status_code == 403
         assert "role: 'viewer'" in c.get('/').get_data(as_text=True)
+
+
+def test_demo_visitor_polls_for_updates(demo_app):
+    with demo_app.test_client() as c:
+        for path in ('/api/messages/updates', '/api/dm/updates'):
+            assert c.post(path, json={'last_seen': {}}).status_code == 200
 
 
 def test_demo_owner_signs_in(demo_app):
