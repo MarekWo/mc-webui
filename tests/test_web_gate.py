@@ -588,6 +588,16 @@ def test_binary_attachments_are_not_collected(demo_app):
             server.manager.sid_from_eio_sid(eio_sid, '/chat') is None
 
 
+@pytest.mark.parametrize('junk', [b'\0' * 50, 'x', '9', '2{', '2' + '[' * 20000, '4/chat,"x"', '', '2', '2[]',
+                                  '2[{}]', '2"x"', '3', '3/chat,5', '0{', '5-[', '6'])
+def test_junk_packets_are_no_server_error(demo_app, caplog, junk):
+    with demo_app.test_client() as c:
+        sc = socket_client(demo_app, c, '/chat')
+        sio_server()._handle_eio_message(sc.eio_sid, junk)
+        assert sc.is_connected('/chat')
+    assert not [r for r in caplog.records if r.exc_info]
+
+
 def test_text_packets_decode_as_before():
     from app.web.socket_manager import TextPacket
     p = TextPacket(encoded_packet='2/console,7["send_command",{"command":"help"}]')
@@ -619,6 +629,29 @@ def test_socketio_frames_are_sent_whole():
     import flask_sock
     assert flask_sock.Server is sockets.Server
     assert sio_server().eio._async['websocket'] is sockets.EngineIoWebSocket
+
+
+@pytest.mark.parametrize('wrap', [True, False])
+def test_a_slow_reader_gets_whole_frames(wrap):
+    """A socket with a timeout (app/web/worker.py gives it one) sends only what
+    fits; the WebSocket library ignores how much that was."""
+    from app.web import sockets
+    left, right = socket.socketpair()
+    left.settimeout(5)
+    out = sockets.SendAll(left, 5) if wrap else left
+    data, got = os.urandom(4_000_000), []
+
+    def read():
+        time.sleep(0.3)
+        while chunk := right.recv(65536):
+            got.append(chunk)
+    reader = threading.Thread(target=read)
+    reader.start()
+    out.send(data)
+    left.close()
+    reader.join(10)
+    right.close()
+    assert (b''.join(got) == data) is wrap
 
 
 def test_unread_messages_are_bounded(demo_app, live, monkeypatch):

@@ -31,10 +31,24 @@ class AdmittedOnlyManager(socketio.Manager):
 class TextPacket(packet.Packet):
     """No binary events: nothing in this app sends them, and the library keeps
     every attachment a client announces (and as many as it announces). A client
-    that tries is disconnected from the namespace."""
+    that tries is disconnected from the namespace; so is one that sends
+    something else that is no packet (the library would log a traceback each)."""
+
+    def __init__(self, *args, encoded_packet=None, **kwargs):
+        if encoded_packet is not None and not encoded_packet:
+            encoded_packet = str(packet.DISCONNECT)         # an empty one
+        super().__init__(*args, encoded_packet=encoded_packet, **kwargs)
 
     def decode(self, encoded_packet):
-        attachments = super().decode(encoded_packet)
-        if attachments or self.packet_type in (packet.BINARY_EVENT, packet.BINARY_ACK):
+        try:
+            attachments = super().decode(encoded_packet)
+            bad = attachments or self.packet_type not in (
+                packet.CONNECT, packet.DISCONNECT, packet.EVENT, packet.ACK)
+            if self.packet_type in (packet.EVENT, packet.ACK):
+                bad = bad or not (isinstance(self.data, list) and (
+                    self.packet_type == packet.ACK or (self.data and isinstance(self.data[0], str))))
+        except Exception:
+            bad, self.namespace = True, None
+        if bad:
             self.packet_type, self.data, self.id = packet.DISCONNECT, None, None
         return 0
