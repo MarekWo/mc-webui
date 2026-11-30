@@ -133,7 +133,7 @@ python-socketio's `AsyncServer` **before** the switch, not after.
 An open WebSocket is an unfinished request to gunicorn, so it never drains on
 its own. Both stacks can shut down cleanly; A needs its own handler.
 
-## Migration cost, counted on `v3` at d5d8021
+## Migration cost, counted on `v3` at c3b6332
 
 | Unit | Count | A | B |
 |---|---|---|---|

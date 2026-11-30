@@ -516,7 +516,7 @@ Ignored since 3.0: `MC_DEMO_UNLOCK_CODE`, `MC_DEMO_TRUSTED_NETS` (a warning is l
 
 ## Testing
 
-[tests/README.md](../tests/README.md) has the recipes, fixtures and fakes. About 2590 tests (2589 at b379ea0); they need no radio and no running app.
+[tests/README.md](../tests/README.md) has the recipes, fixtures and fakes. About 2590 tests (2589 at 53c3675); they need no radio and no running app.
 
 ```bash
 docker compose -f docker-compose.test.yml run --rm tests            # Docker, Python 3.11

@@ -158,7 +158,7 @@ def test_viewer_gets_no_owner_only_notify():
 
 
 def test_viewer_gets_no_cli_text_dm_even_without_the_flag():
-    """1596e00: txt_type 1-3 from a chat contact is hidden from viewers."""
+    """5f33602: txt_type 1-3 from a chat contact is hidden from viewers."""
     hub = WsHub()
     viewer = client(role='viewer', key='device:2')
     hub.register(viewer)
