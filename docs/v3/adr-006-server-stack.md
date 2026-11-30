@@ -169,6 +169,13 @@ Concretely, for R1–R6 and beyond:
    (close code 1013, "try again later"), so HTTP always keeps at least 16
    threads. A home server has a handful of clients; the guard is there so a
    reconnect storm cannot take HTTP down.
+   *Revised 2026-11-30:* counting WebSockets did not keep HTTP alive. Under
+   gunicorn's `gthread` any unfinished request held a thread too, and a
+   Socket.IO connection that joined no namespace was not counted. The budget
+   is now 80 long-lived / 24 without a credential / 8 before the auth frame /
+   16 left, counted where the thread is taken (`app/web/gate.py`), and a
+   thread gets only a request that was read (`app/web/worker.py`, a subclass
+   of gunicorn's worker). See [architecture.md](../architecture.md), Runtime.
 3. **Radio loop stays in its own thread** (R3 gateway owns it). Routes reach
    it only through the gateway's `execute()`, which refuses to run on the loop
    thread.

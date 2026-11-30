@@ -572,9 +572,11 @@ op('POST', f'{V1}/rooms/{{public_key}}/logout', 'logoutRoom', 'Log out of a room
 WS_PROTOCOL = '''A WebSocket (JSON text frames). Not callable as plain HTTP (400).
 
 1. Connect to ws(s)://<server>/api/v1/ws. Past a connection limit it closes
-   1013 (retry later): unauthenticated sockets 8 in all and 4 per address,
-   8 per address in all, and the long-lived limit of the server, of which
-   viewers get half. A browser page of another origin is closed 1008.
+   1013 (retry later): sockets before their auth frame 8 in all and 4 per
+   address, 8 per address in all, and the long-lived limit of the server,
+   of which viewers get half. A handshake that carries a valid X-MC-Token
+   (recommended for apps) or session cookie does not count among the first;
+   the auth frame is needed all the same. A browser page of another origin is closed 1008.
 2. With auth on, send within 3 s {"type": "auth", "token": "<device token>"}
    (apps) or {"type": "auth", "csrf": "<CSRF value>"} (a browser page; the
    session cookie travels with the handshake). Anything else, a bad

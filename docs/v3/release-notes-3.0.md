@@ -119,9 +119,20 @@ upgrade needs manual steps.
 
 - The container runs **gunicorn** (gthread, one worker, 128 threads) instead of the
   Werkzeug development server (ADR-006). `docker stop` still takes about a second; the
-  log no longer has Werkzeug's per-request lines. More than 112 open WebSockets are
-  refused (`busy`) so plain HTTP always keeps threads. `python -m app.main` remains for
+  log no longer has Werkzeug's per-request lines. Open connections and requests without a
+  login have limits of their own (80 live connections, 24 requests without a login), so
+  that neither takes the threads of signed-in requests. `python -m app.main` remains for
   development.
+- **Without a login** nobody receives live data or opens a live connection any more: the
+  system log's stream reached connections that were about to be refused, and silent,
+  slow or unfinished connections stopped the server. Request bodies are limited (1 MB;
+  16 KB where no login is needed). What remains possible without a login and what a
+  reverse proxy should do: [authentication.md](../authentication.md#what-the-server-withstands).
+- A Socket.IO client must send its token in the `X-MC-Token` header of the HTTP request
+  (`auth.token` alone is no longer enough). Browsers are not affected; apps use
+  `/api/v1/ws`, where sending the header in the handshake is recommended.
+- With `MC_TRUST_PROXY=true` the Socket.IO Origin check compares with the host the proxy
+  reports (`X-Forwarded-Host`), as pages already did.
 
 - Saved repeater and MQTT passwords and the upload token are encrypted at rest (R14);
   the first 3.0 start encrypts the existing ones (log: "Encrypted N stored password(s)").

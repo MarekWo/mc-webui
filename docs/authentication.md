@@ -95,5 +95,29 @@ encrypted with `instance.key`.
 
 `MC_TRUST_PROXY=true` trusts one proxy hop's `X-Forwarded-For`. Turn it on only when
 port 5000 is not reachable directly (bind it to `127.0.0.1` or keep it off the LAN):
-otherwise anyone can forge the header, which also defeats the per-address login limits. Back up `instance.key` separately if you want saved
+otherwise anyone can forge the header, which also defeats the per-address limits.
+Without it (or behind a tunnel that does not pass the client address on) all clients
+share the proxy's address, and with it the per-address limits: failed logins of a
+stranger then delay your own login (open sessions and paired apps are not affected).
+
+The proxy should read the whole request before passing it on (nginx and Nginx Proxy
+Manager do), limit connections and the rate of `/login`, `/setup` and
+`/api/v1/auth/*` per client, and time out slow clients.
+
+## What the server withstands
+
+Without a login nobody opens a live connection (Socket.IO), and requests without a login
+share a small part of the server's threads: slow or unfinished requests, silent
+connections and large bodies do not stop it for those who are signed in, and `/health`
+keeps answering. What it cannot withstand, with or without a proxy that does not filter:
+
+- a flood of complete requests or connections: CPU, network and the log are finite;
+- while somebody keeps all places for requests without a login busy (24; one address
+  gets at most 18), **new** logins and pairings are answered 503. Who is signed in is
+  not affected;
+- in demo mode a visitor is a viewer: visitors can use up the visitors' live
+  connections (the owner's are kept free) and send messages;
+- with `MC_AUTH=off` everybody is the owner, and none of the above applies.
+
+Back up `instance.key` separately if you want saved
 repeater and MQTT passwords to survive a restore onto a new machine.
