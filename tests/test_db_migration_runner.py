@@ -160,11 +160,18 @@ def test_not_enough_space_refuses_the_upgrade(tmp_path, monkeypatch):
     assert user_version(path) == 1
 
 
+def _sqlite_file(path, version=0):
+    with contextlib.closing(sqlite3.connect(path)) as conn:
+        conn.execute('CREATE TABLE t (a)')
+        conn.execute(f'PRAGMA user_version = {version}')
+        conn.commit()
+
+
 def test_keeps_the_newest_three_pre_migrate_backups(tmp_path):
     bdir = tmp_path / 'b'
     bdir.mkdir()
     for stamp in ('2026-01-01_000000', '2026-01-02_000000', '2026-01-03_000000'):
-        (bdir / f'x.{stamp}.pre-v0001.db').write_bytes(b'')
+        _sqlite_file(bdir / f'x.{stamp}.pre-v0001.db')
     (bdir / 'other.2026-01-01_000000.pre-v0001.db').write_bytes(b'')
     (bdir / 'x.2026-01-01.db').write_bytes(b'')          # a nightly backup
     path = _v1_file(tmp_path / 'x.db')
@@ -187,3 +194,145 @@ def test_nightly_cleanup_leaves_pre_migrate_backups(tmp_path):
         os.utime(p, (0, 0))
     assert db.cleanup_old_backups(bdir, 7) == 1
     assert [p.exists() for p in old] == [False, True]
+
+
+# ----------------------------------------------------------------------------
+# Interrupted upgrades
+# ----------------------------------------------------------------------------
+
+class Killed(BaseException):
+    """As a killed process: no migration code gets to react."""
+
+
+def _killed(conn):
+    conn.execute('ALTER TABLE t ADD COLUMN b')
+    raise Killed()
+
+
+def _2x_file(path, rows=3):
+    with contextlib.closing(sqlite3.connect(path)) as conn:
+        conn.execute('PRAGMA journal_mode = WAL')
+        conn.execute('CREATE TABLE t (a)')
+        conn.executemany('INSERT INTO t VALUES (?)', [(i,) for i in range(rows)])
+        conn.commit()
+    return path
+
+
+BASE = _mig(1, lambda c: c.execute('CREATE TABLE IF NOT EXISTS t (a)'), reapply=True)
+ADD_B = _mig(2, lambda c: c.execute('ALTER TABLE t ADD COLUMN b'))
+
+
+def _interrupted(path, bdir):
+    with pytest.raises(Killed):
+        migrate(path, [BASE, _mig(2, _killed)], backup_dir=bdir)
+
+
+def _names(bdir):
+    return sorted(p.name for p in bdir.iterdir() if not p.name.endswith(('-wal', '-shm')))
+
+
+def test_an_interrupted_upgrade_leaves_the_old_version(tmp_path):
+    """Not half upgraded: 0001 is undone together with 0002."""
+    path = _2x_file(tmp_path / 'x.db')
+    _interrupted(path, tmp_path / 'b')
+    assert version_of(path) == 0
+    assert migrate(path, [BASE, ADD_B]).applied == [1, 2] and version_of(path) == 2
+
+
+def test_the_next_start_reuses_an_unchanged_backup(tmp_path):
+    path, bdir = _2x_file(tmp_path / 'x.db'), tmp_path / 'b'
+    for _ in range(5):
+        _interrupted(path, bdir)
+    first = _names(bdir)
+    assert len(first) == 1
+    result = migrate(path, [BASE, ADD_B], backup_dir=bdir)
+    assert _names(bdir) == first and result.backup.name == first[0]
+    with contextlib.closing(sqlite3.connect(result.backup)) as conn:
+        assert conn.execute('SELECT count(*) FROM t').fetchone()[0] == 3
+
+
+@pytest.mark.parametrize('change', ['INSERT INTO t VALUES (99)', 'UPDATE t SET a = 99 WHERE a = 1'])
+def test_a_database_used_since_gets_a_new_backup(tmp_path, change, monkeypatch):
+    """Back on 2.x for a while, then upgraded again: the old backup is stale."""
+    path, bdir = _2x_file(tmp_path / 'x.db'), tmp_path / 'b'
+    _interrupted(path, bdir)
+    old = bdir / _names(bdir)[0]
+    old = old.rename(bdir / 'x.2026-01-01_000000.pre-v0002.db')
+    with contextlib.closing(sqlite3.connect(path)) as conn:
+        conn.execute(change)
+        conn.commit()
+    result = migrate(path, [BASE, ADD_B], backup_dir=bdir)
+    assert result.backup != old and len(_names(bdir)) == 2
+    with contextlib.closing(sqlite3.connect(result.backup)) as conn:
+        assert conn.execute('SELECT 1 FROM t WHERE a = 99').fetchone()
+
+
+def test_a_backup_for_another_upgrade_is_not_reused(tmp_path):
+    path, bdir = _2x_file(tmp_path / 'x.db'), tmp_path / 'b'
+    _interrupted(path, bdir)
+    backup_mod.pre_migrate_backup(path, bdir, 3)
+    assert len(_names(bdir)) == 2
+
+
+def test_a_killed_backup_leaves_no_backup(tmp_path, monkeypatch):
+    path, bdir = _2x_file(tmp_path / 'x.db'), tmp_path / 'b'
+    seen = []
+
+    def half(src, dest):
+        seen.append(dest.name)
+        dest.write_bytes(b'half')
+        raise OSError('No space left on device')
+    with monkeypatch.context() as m:
+        m.setattr(backup_mod, 'backup_to', half)
+        with pytest.raises(MigrationError, match='No space left'):
+            migrate(path, [BASE, ADD_B], backup_dir=bdir)
+    assert seen[0].endswith('.pre-v0002.db.part') and _names(bdir) == []
+    # A process killed there cannot tidy up: the next start does.
+    (bdir / 'x.2026-01-01_000000.pre-v0002.db.part').write_bytes(b'half')
+    (bdir / 'x.2026-01-01_000000.pre-v0002.db.part-journal').write_bytes(b'')
+    (bdir / 'other.2026-01-01_000000.pre-v0002.db.part').write_bytes(b'')
+    migrate(path, [BASE, ADD_B], backup_dir=bdir)
+    left = _names(bdir)
+    assert len(left) == 2 and left[0].startswith('other.') and left[1].endswith('.pre-v0002.db')
+
+
+def test_an_empty_leftover_is_neither_reused_nor_counted(tmp_path):
+    path, bdir = _2x_file(tmp_path / 'x.db'), tmp_path / 'b'
+    bdir.mkdir()
+    for day in (1, 2, 3, 4):
+        (bdir / f'x.2099-01-0{day}_000000.pre-v0002.db').write_bytes(b'')
+    result = migrate(path, [BASE, ADD_B], backup_dir=bdir)
+    assert result.backup.exists() and result.backup.stat().st_size > 0
+
+
+def test_rotation_never_drops_the_way_back_of_this_upgrade(tmp_path):
+    """Half upgraded copies (3.0 pre-release builds) must not push out the 2.x one."""
+    path, bdir = _2x_file(tmp_path / 'x.db'), tmp_path / 'b'
+    bdir.mkdir()
+    _sqlite_file(bdir / 'x.2026-01-01_000000.pre-v0002.db', 0)
+    for day in (2, 3, 4):
+        _sqlite_file(bdir / f'x.2026-01-0{day}_000000.pre-v0002.db', 1)
+    with contextlib.closing(sqlite3.connect(path)) as conn:
+        conn.execute('PRAGMA user_version = 1')
+    new = backup_mod.pre_migrate_backup(path, bdir, 2, from_version=1)
+    assert _names(bdir) == ['x.2026-01-01_000000.pre-v0002.db',
+                            'x.2026-01-04_000000.pre-v0002.db', new.name]
+
+
+def test_a_full_disk_is_the_error_that_is_reported(tmp_path):
+    """SQLite rolls back by itself then; ROLLBACK would fail and hide it."""
+    path = _2x_file(tmp_path / 'x.db')
+
+    def fill(conn):
+        conn.execute('PRAGMA max_page_count = 3')
+        conn.execute('CREATE TABLE big (a)')
+        conn.executemany('INSERT INTO big VALUES (?)', [('x' * 4000,)] * 50)
+    with pytest.raises(MigrationError, match='0002.*database or disk is full'):
+        migrate(path, [BASE, _mig(2, fill)])
+
+    def lost(conn):
+        conn.execute('ROLLBACK')         # as SQLite does when the disk is full
+        raise sqlite3.OperationalError('database or disk is full')
+    with pytest.raises(MigrationError, match='database or disk is full'):
+        migrate(path, [BASE, _mig(2, lost)])
+    assert version_of(path) == 0

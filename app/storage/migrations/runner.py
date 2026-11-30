@@ -3,8 +3,8 @@
 A migration is a module ``mNNNN_<name>.py`` in a migrations package with
 ``VERSION`` (int), ``NAME`` (str), ``upgrade(conn)`` and optionally
 ``REAPPLY = True``. migrate() runs every migration newer than the file's
-user_version, each in its own transaction that also sets user_version, so the
-file is always at a defined version. A file newer than this build is refused
+user_version in one transaction that also sets user_version: an interrupted
+upgrade leaves the file as it was, never half upgraded. A file newer than this build is refused
 untouched.
 
 ``REAPPLY`` marks the baseline (0001) until 3.0 freezes it: it is idempotent
@@ -12,6 +12,7 @@ and runs on every open, as the schema script and ALTERs did before R4, so a
 schema change merged from dev still reaches files already at version 1.
 """
 
+import contextlib
 import importlib
 import logging
 import pkgutil
@@ -21,6 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, List, Optional
 
+from app.storage import progress
 from app.storage.backup import InsufficientSpace, pre_migrate_backup
 from app.storage.connection import open_connection
 
@@ -121,30 +123,46 @@ def migrate(path, migrations: List[Migration], backup_dir=None) -> MigrationResu
             "SELECT count(*) FROM sqlite_master WHERE type = 'table'").fetchone()[0] > 0
         if pending and has_tables and backup_dir is not None:
             try:
-                backup = pre_migrate_backup(Path(path), Path(backup_dir), pending[-1])
+                with progress.working('backup before a database upgrade'):
+                    backup = pre_migrate_backup(Path(path), Path(backup_dir), pending[-1],
+                                                from_version=start)
             except (InsufficientSpace, OSError, sqlite3.Error) as e:
                 raise MigrationError(f'{e} - the database was not upgraded') from e
 
-        version, applied = start, []
+        if not pending and not any(m.reapply for m in migrations):
+            return MigrationResult(start, start, [])
+        with (progress.working('database upgrade') if pending else contextlib.nullcontext()):
+            applied = _apply(conn, path, migrations, start, backup)
+        for mig in applied:
+            logger.info(f'Migration {mig.version:04d} ({mig.name}) applied to {Path(path).name}')
+        return MigrationResult(start, max(start, latest), [m.version for m in applied], backup)
+    finally:
+        conn.close()
+
+
+def _apply(conn, path, migrations: List[Migration], start: int,
+           backup: Optional[Path]) -> List[Migration]:
+    """Run what is pending (and the reapplied ones) as one transaction."""
+    version, applied, mig = start, [], migrations[0]
+    try:
+        conn.execute('BEGIN IMMEDIATE')
         for mig in migrations:
             if mig.version <= version and not mig.reapply:
                 continue
-            conn.execute('BEGIN IMMEDIATE')
-            try:
-                mig.upgrade(conn)
-                new_version = max(version, mig.version)
-                conn.execute(f'PRAGMA user_version = {int(new_version)}')
-                conn.execute('COMMIT')
-            except Exception as e:
-                conn.execute('ROLLBACK')
-                logger.critical(f'Migration {mig.version:04d} ({mig.name}) failed on {path}: {e!r}; '
-                                f'the file stays at schema version {version}'
-                                + (f'; backup taken before the upgrade: {backup}' if backup else ''))
-                raise MigrationError(f'migration {mig.version:04d} {mig.name} failed: {e}') from e
+            mig.upgrade(conn)
             if mig.version > version:
-                applied.append(mig.version)
-                logger.info(f'Migration {mig.version:04d} ({mig.name}) applied to {Path(path).name}')
-            version = new_version
-        return MigrationResult(start, version, applied, backup)
-    finally:
-        conn.close()
+                applied.append(mig)
+                version = mig.version
+        conn.execute(f'PRAGMA user_version = {int(version)}')
+        conn.execute('COMMIT')
+        return applied
+    except Exception as e:
+        try:
+            if conn.in_transaction:      # a full disk has already rolled it back
+                conn.execute('ROLLBACK')
+        except sqlite3.Error as undo:
+            logger.error(f'Rollback after a failed migration: {undo}')
+        logger.critical(f'Migration {mig.version:04d} ({mig.name}) failed on {path}: {e!r}; '
+                        f'the file stays at schema version {start}'
+                        + (f'; backup taken before the upgrade: {backup}' if backup else ''))
+        raise MigrationError(f'migration {mig.version:04d} {mig.name} failed: {e}') from e

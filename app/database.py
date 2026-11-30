@@ -8,6 +8,7 @@ import logging
 from pathlib import Path
 from typing import Optional
 
+from app.storage import progress
 from app.storage.connection import ConnectionProvider
 from app.storage.writer import DatabaseWriter
 from app.storage.radio_db.maintenance import MaintenanceRepository
@@ -170,10 +171,11 @@ class Database:
                 # 2.x plaintext (backups copy pages as they are). One-time:
                 # later passes seal nothing.
                 try:
-                    conn = self._writer.connection()
-                    conn.execute('PRAGMA wal_checkpoint(TRUNCATE)')
-                    conn.execute('VACUUM')
-                    conn.execute('PRAGMA wal_checkpoint(TRUNCATE)')
+                    with progress.working('compacting the database'):
+                        conn = self._writer.connection()
+                        conn.execute('PRAGMA wal_checkpoint(TRUNCATE)')
+                        conn.execute('VACUUM')
+                        conn.execute('PRAGMA wal_checkpoint(TRUNCATE)')
                 except Exception as e:
                     logger.warning(f"Could not compact the database after encrypting: {e}")
             return {'sealed': sealed, 'unreadable': unreadable}
