@@ -192,10 +192,113 @@ def test_existing_transcript_is_scrubbed_when_read(client):
         'cmd Hilltop password ***'
 
 
-# ---------------------------------------------------------------- raw frames (R18 review M1)
+# ================================================================
+# The raw frames the meshcore library logs at DEBUG
+# ================================================================
 
 KEY = 'e448c6c57203' + 'ab' * 26
+TIMESTAMP = (1764000000).to_bytes(4, 'little')
 
+
+def cli_frame(txt_type, text):
+    return (bytes([0x02, txt_type, 0]) + TIMESTAMP
+            + bytes.fromhex(KEY[:12]) + text.encode())
+
+
+def raw_line(frame):
+    """meshcore Commands.send()"""
+    return f"Sending raw data: {frame.hex()}"
+
+
+def old_raw_line(frame):
+    """The same for a bytearray in older meshcore versions (2.3.19)"""
+    return f"Sending raw data: {bytearray(frame)}"
+
+
+def pkt_line(frame):
+    """meshcore tcp_cx and serial_cx"""
+    pkt = b'\x3c' + len(frame).to_bytes(2, 'little') + frame
+    return f"sending pkt : {pkt}"
+
+
+SECRET = "hunter2 'pw'"
+
+SECRET_FRAMES = {
+    'login': b'\x1a' + bytes.fromhex(KEY) + SECRET.encode(),
+    'cli_data': cli_frame(1, f'password {SECRET}'),
+    'cli_cmd': cli_frame(3, f'set wifi.pwd {SECRET}'),
+    'device_cli': b'\x42' + f'set wifi.pwd {SECRET}'.encode(),
+    'custom_var': b'\x29' + f'wifi_password:{SECRET}'.encode(),
+    'channel_key': b'\x20\x03' + b'ch'.ljust(32, b'\x00') + SECRET.encode().ljust(16, b'!'),
+    'private_key': b'\x18' + SECRET.encode(),
+}
+
+
+@pytest.mark.parametrize('line', [raw_line, old_raw_line, pkt_line])
+@pytest.mark.parametrize('name', sorted(SECRET_FRAMES))
+def test_secret_frames_are_masked(name, line):
+    message = line(SECRET_FRAMES[name])
+    cleaned = SecretLogFilter.clean(message)
+
+    assert cleaned.endswith('***')
+    assert cleaned.split(': ')[0] == message.split(': ')[0]
+    assert 'hunter2' not in cleaned
+    assert b'hunter2'.hex() not in cleaned
+
+
+@pytest.mark.parametrize('line', [raw_line, pkt_line])
+def test_pin_frame_is_masked(line):
+    pin = (998877).to_bytes(4, 'little')
+    cleaned = SecretLogFilter.clean(line(b'\x25' + pin))
+    assert cleaned.endswith('25***')
+    assert pin.hex() not in cleaned
+
+
+def test_login_frame_keeps_the_contact_key():
+    assert SecretLogFilter.clean(raw_line(SECRET_FRAMES['login'])) == \
+        'Sending raw data: 1a' + KEY + '***'
+
+
+@pytest.mark.parametrize('line', [raw_line, pkt_line])
+@pytest.mark.parametrize('frame', [
+    b'\x02\x00\x00' + TIMESTAMP + bytes.fromhex(KEY[:12]) + b'hello',  # plain message
+    b'\x1a' + bytes.fromhex(KEY),                                      # blank login
+    b'\x29gps:1',                                                      # harmless custom var
+    b'\x16\x03',
+    b'',
+])
+def test_other_frames_are_left_alone(frame, line):
+    assert SecretLogFilter.clean(line(frame)) == line(frame)
+
+
+@pytest.mark.parametrize('message', [
+    'Sending raw data: <memory at 0x1a>',
+    "sending pkt : b'unterminated",
+])
+def test_unknown_frame_format_is_hidden(message):
+    assert SecretLogFilter.clean(message).endswith(': ***')
+
+
+def test_login_frame_is_masked_on_the_way_to_the_log_ring():
+    from app.log_handler import MemoryLogHandler
+    install_library_log_filter()
+    ring = MemoryLogHandler()
+    lib_logger = logging.getLogger('meshcore')
+    level = lib_logger.level
+    lib_logger.addHandler(ring)
+    lib_logger.setLevel(logging.DEBUG)
+    try:
+        lib_logger.debug(raw_line(SECRET_FRAMES['login']))
+        lib_logger.debug(pkt_line(SECRET_FRAMES['login']))
+    finally:
+        lib_logger.removeHandler(ring)
+        lib_logger.setLevel(level)
+    messages = [entry['message'] for entry in ring.buffer]
+    assert len(messages) == 2
+    assert all(m.endswith('***') and 'hunter2' not in m for m in messages)
+
+
+# ---------------------------------------------------------------- v3: R18 review M1, diagnostics
 
 def _frame_line(data):
     """The line meshcore 2.3.19 Commands.send() logs (commands/base.py)."""
@@ -249,3 +352,13 @@ def test_login_frame_through_the_logger_ring_and_diagnostics(caplog):
                              list(getattr(ring, 'buffer', getattr(ring, '_buffer', []))))
     line = _frame_line(b'\x1a' + bytes.fromhex(KEY) + b'RoomSecret-1')
     assert secret not in scrub_log_message(line)
+
+
+@pytest.mark.parametrize('line', [raw_line, old_raw_line, pkt_line])
+@pytest.mark.parametrize('name', sorted(SECRET_FRAMES))
+def test_secret_frames_are_masked_in_a_diagnostics_capture(name, line):
+    """scrub_log_message: whatever logger the line came from."""
+    from app.redact import scrub_log_message
+    scrubbed = scrub_log_message(line(SECRET_FRAMES[name]))
+    assert 'hunter2' not in scrubbed and b'hunter2'.hex() not in scrubbed
+    assert scrubbed.endswith('***')

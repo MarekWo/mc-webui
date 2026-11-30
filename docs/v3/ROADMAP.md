@@ -45,7 +45,7 @@ mc-webui apart from every other MeshCore client and they stay the core of v3.
 
 ## Branching
 
-- `v3` was cut from `dev` at 51ba773 (2.20.0-dev). `main` is untouched.
+- `v3` was cut from `dev` at 51ba773 (2.20.0-dev). `main` is untouched. `VERSION` is `3.0.0-dev` since the merge of 2.20.0.
 - Web UI fixes keep landing on `dev`; `dev` is merged into `v3` regularly
   (dev→v3 is allowed; only main→dev is banned).
 - Every v3 stage session works on `v3`, not `dev` — the project CLAUDE.md says

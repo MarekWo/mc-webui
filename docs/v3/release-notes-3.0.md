@@ -143,8 +143,11 @@ upgrade needs manual steps.
   and read-status imports, the leftover `meshcore-bridge/` and
   `scripts/check_compat.py`, and the unused `python-dotenv` / `python-dateutil`
   dependencies. Without a database the 2.x routes answer 503 instead of reading files.
-- With `MC_LOG_LEVEL=DEBUG` the raw frames the meshcore library logs no longer show
-  login passwords or remote CLI texts.
+- With `MC_LOG_LEVEL=DEBUG` the frames sent to the radio are logged with their secrets
+  masked (login passwords, remote and device CLI texts, the PIN, secret custom variables,
+  channel keys, an imported private key), as in 2.20.0. Received frames are not masked: a
+  DEBUG log can still show channel keys, an exported private key or a CLI reply that
+  echoes a password.
 - The service worker no longer precaches pages (`/`, `/console`).
 - Repeater requests that transmit (status, telemetry, settings, regions, neighbours,
   clock) need the page's CSRF value like writes do; the web UI sends it.

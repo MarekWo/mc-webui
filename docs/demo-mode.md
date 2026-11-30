@@ -31,11 +31,11 @@ someone remembers to lock it.
 | The console and the system log | Both are owner-only since 3.0, including read-only console commands |
 | Channels | Create, join, delete, change region scope |
 | Contacts | Delete, bulk cleanup, push to device, block, ignore, protect, path edits |
-| Repeaters | Login, settings, CLI, reboot, **power off**, stored passwords |
+| Repeaters | Login, settings, CLI, reboot, **power off**, stored passwords, and every query that goes out under your login (status, telemetry, settings, regions, neighbours, clock) |
 | This server | Update trigger (rebuilds the containers), backups, database vacuum, retention settings |
 | External publishing | Observer/MQTT settings and brokers, diagnostics capture and upload |
 | Shared preferences | UI language, chat settings, toast notification settings, DM retry policy, analyzer and region registries |
-| Secrets | Repeater passwords, backup downloads, diagnostic captures, the server log |
+| Secrets | Channel keys (the channel list comes without them, the QR code is refused), repeater passwords, backup downloads, diagnostic captures, the server log |
 
 **Still works:**
 
