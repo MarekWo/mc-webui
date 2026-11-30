@@ -10,9 +10,17 @@ For deep technical notes, see [architecture.md](architecture.md). For the full g
 
 ## Unreleased
 
+---
+
+## 2.20.2 — 2026-11-30
+
 ### Security
 
 - **Two more ways to exhaust the server's memory through the live connection are closed.** With no login, a client could keep sending a message that never ended, or binary attachments the app does not use, and the server kept all of it until it ran out of memory. A message is now cut off at 64 KB while it arrives, and binary packets are refused. As with 2.20.1, this matters most where strangers can reach the interface, such as an instance in demo mode.
+
+### Deploy notes
+
+- A normal update is enough; no manual step.
 
 ---
 
