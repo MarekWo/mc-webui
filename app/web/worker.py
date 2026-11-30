@@ -28,6 +28,7 @@ from gunicorn import http
 from gunicorn.workers.gthread import TConn, ThreadWorker
 
 from app.web.connections import PREREAD_BODY
+from app.web.startup import StartupResponder
 
 REQUEST_SECONDS = 20.0           # head and pre-read body must arrive within this
 IO_SECONDS = 120.0               # one blocking read or write of a dispatched request
@@ -116,6 +117,11 @@ class Worker(ThreadWorker):
         self._next_expiry = 0.0
         self._raise_file_limit()
         super().init_process()
+
+    def load_wsgi(self):
+        # create_app() may upgrade a database for minutes
+        with StartupResponder(self.sockets):
+            super().load_wsgi()
 
     def _raise_file_limit(self):
         try:
