@@ -6,7 +6,8 @@
 - ``direct_messages.author_prefix``: a room pushes stored posts as txt_type 2
   (signed plain) DMs from the room itself; the 4-byte author key prefix
   (meshcore ``signature``, 8 hex) was kept only in raw_json until now and is
-  backfilled from there.
+  backfilled from there. On every open (REAPPLY; all of it is idempotent):
+  2.x may have stored posts in the file since (a rollback in place).
 """
 
 import logging
@@ -15,6 +16,7 @@ logger = logging.getLogger(__name__)
 
 VERSION = 2
 NAME = 'rooms'
+REAPPLY = True
 
 
 def upgrade(conn):
@@ -35,13 +37,20 @@ def upgrade(conn):
         )""")
 
     columns = {r[1] for r in conn.execute("PRAGMA table_info(direct_messages)").fetchall()}
-    if 'author_prefix' not in columns:
+    first = 'author_prefix' not in columns
+    if first:
         conn.execute("ALTER TABLE direct_messages ADD COLUMN author_prefix TEXT")
     filled = conn.execute(
         """UPDATE direct_messages
               SET author_prefix = lower(json_extract(raw_json, '$.signature'))
             WHERE txt_type = 2 AND author_prefix IS NULL
               AND CASE WHEN json_valid(raw_json)
-                       THEN json_type(raw_json, '$.signature') END = 'text'""").rowcount
+                       THEN json_type(raw_json, '$.signature') END = 'text'
+              AND CASE WHEN json_valid(raw_json)
+                       THEN json_extract(raw_json, '$.signature') END <> ''""").rowcount
     if filled:
         logger.info(f"Migration: author prefix on {filled} room post(s)")
+    if filled and not first:
+        # As in 0001: no event announced these, clients with a cursor resync
+        conn.execute("UPDATE sync_state SET value = lower(hex(randomblob(8))) "
+                     "WHERE key = 'log_id'")

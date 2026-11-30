@@ -147,7 +147,8 @@ upgrading again the newest one is the 2.x database. The newest 3 are kept.
 **Do not just start 2.x on the 3.0 data.** It starts without a warning and shows all messages,
 but every saved repeater and MQTT password is now the encrypted text, which 2.x uses as if it
 were the password (logins time out, brokers refuse). And after a second upgrade to 3.0 the
-messages received in between appear in `/api/v1` (apps resync by themselves) under the channel their slot holds then.
+messages received in between appear in `/api/v1` (apps resync by themselves), channel messages
+under the channel their slot holds then, room posts with their authors.
 
 ### If 3.0 does not start
 

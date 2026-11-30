@@ -4,12 +4,13 @@ A migration is a module ``mNNNN_<name>.py`` in a migrations package with
 ``VERSION`` (int), ``NAME`` (str), ``upgrade(conn)`` and optionally
 ``REAPPLY = True``. migrate() runs every migration newer than the file's
 user_version in one transaction that also sets user_version: an interrupted
-upgrade leaves the file as it was, never half upgraded. A file newer than this build is refused
-untouched.
+upgrade leaves the file as it was, never half upgraded. A file newer than
+this build is refused untouched.
 
 ``REAPPLY`` marks the baseline (0001) until 3.0 freezes it: it is idempotent
 and runs on every open, as the schema script and ALTERs did before R4, so a
-schema change merged from dev still reaches files already at version 1.
+schema change merged from dev still reaches files already at version 1. The
+other use is an idempotent backfill of rows 2.x wrote to a 3.0 file (0002).
 """
 
 import contextlib

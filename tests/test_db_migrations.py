@@ -656,6 +656,31 @@ class TestRoomsMigration:
         Database(path)
         assert shape(path) == first
 
+    def test_posts_2x_stored_later_get_their_author(self, tmp_path):
+        """A rollback in place: 2.x keeps the signature in raw_json only."""
+        path = self.at_baseline(tmp_path)
+        db = Database(path)
+        cursor = db.event_cursor()
+        db.close()
+        with contextlib.closing(sqlite3.connect(path)) as conn:
+            for i, sig in ((200, 'DEADBEEF'), (201, '')):
+                conn.execute(
+                    "INSERT INTO direct_messages (id, contact_pubkey, direction, content, "
+                    "timestamp, txt_type, raw_json) VALUES (?, NULL, 'in', 'on 2.x', 1, 2, ?)",
+                    (i, json.dumps({'txt_type': 2, 'signature': sig})))
+            conn.commit()
+        db = Database(path)
+        got = {r['id']: r['author_prefix'] for r in query(
+            path, "SELECT id, author_prefix FROM direct_messages WHERE id >= 100")}
+        assert got == {100: 'a1b2c3d4', 101: None, 102: None, 103: None, 104: None,
+                       200: 'deadbeef', 201: None}
+        assert db.read_events(cursor).resync_required
+        cursor = db.event_cursor()
+        db.close()
+        db = Database(path)                      # nothing new: the cursor stays good
+        assert not db.read_events(cursor).resync_required
+        db.close()
+
 
 class TestChannelIdsAfterA2xDetour:
     """A file 3.0 has had, written to by 2.x again (no channel_id), reopened."""
