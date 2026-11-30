@@ -463,8 +463,8 @@ in `/etc/systemd/system/mc-webui-updater.service` and restart the service.
 
 **Refreshing the service itself:** a git checkout restarts the service on its
 own when an update brings a newer `updater.py`. A Docker Hub installation does
-not: run the installer line above again. The update window tells you when that
-is needed.
+not: run the installer line above again, after updating mc-webui itself. The
+update window tells you when that is needed.
 
 ---
 

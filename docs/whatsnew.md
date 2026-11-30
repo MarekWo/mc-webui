@@ -10,11 +10,23 @@ For deep technical notes, see [architecture.md](architecture.md). For the full g
 
 ## Unreleased
 
+This release is mostly fixes. The **Security** ones close several ways a password or a channel key could be seen, or an update started, by someone who should not be able to. Updating is recommended for everyone, and first of all for instances that run in demo mode or have the optional update service installed.
+
+### Security
+
+- **The update service's own port no longer takes orders from your whole network.** The optional update service (the one behind **Update now**, port 5050 on the host) started an update, as root, for anyone who could reach that port, and a web page open in a browser on the same network could trigger it too. The port now answers only the host itself and the containers running on it, ignores requests that come from a web page, and writes every refused request to its log with the address it came from (`journalctl -u mc-webui-updater`). The **Update now** button in the web interface works as before, for anyone who can open the interface.
+
+- **Passwords typed into the console are no longer written to the log or the command history.** A line such as `login <name> <password>`, `set pin <pin>` or `cmd <name> password <new>` was logged whole, which put the password into the log viewer, `docker logs` and any diagnostics capture, and it was saved in the console's command history and transcript. The log and the transcript now show `***` in its place, and the history keeps the command without the password, so recalling it asks you to type the password again. History and transcript files written by earlier versions are cleaned the first time they are read.
+
+- **A saved repeater password can no longer be read back from the server.** To spare you retyping after a failed login, the login prompt under **My Repeaters** used to fetch the saved admin password and fill it in, which meant anyone who could reach the interface could ask the server for it too. The server no longer hands it out. After a failed login to a repeater with a saved password, leave the field empty and press **Log in** to try again with the saved one, or type a different password. One thing is lost with this: the eye button can no longer reveal a password you saved earlier.
+
+- **Demo mode no longer hands channel keys to visitors or lets them use your repeater logins.** On an instance running with `MC_DEMO=true`, a visitor who had not unlocked it could still read every channel's shared key, from the channel list and from the channel's QR code, and could query any repeater you were logged in to (status, telemetry, settings, regions, neighbours, clock), each request going out over the radio under your login. While locked, the channel list now comes without keys, and the QR code and those repeater requests are refused. Nothing changes once the instance is unlocked, or on installations that do not use demo mode.
+
+- **Demo mode: visitors can no longer reach repeaters through direct messages.** Repeaters, room servers and sensors treat some direct messages as commands when the sender has rights on them, and the radio sends with its owner's rights. A visitor may now send direct messages to chat contacts only, and the conversations with repeaters, room servers and sensors are hidden from visitors. The unlocked owner keeps full access.
+
 ### Fixes
 
 - **The contacts page is no longer empty for a minute after a restart over Bluetooth.** Over BLE the app could stop waiting for the radio's contact list while the radio was still sending it, so it started with no contacts, showed an empty list for the next minute and did not refresh its stored contacts until the next restart. The app now waits for the list that is on its way, does not keep an empty list, and updates its stored contacts when the list arrives.
-
-- **Demo mode: visitors can no longer send commands to repeaters through direct messages.** A repeater runs a plain-text direct message from a client that is admin on it as a command, so if the demo radio was logged in as admin on a repeater, a visitor could send it `reboot` or change its password, and the reply showed up in a conversation other visitors could read. Room servers and sensors read messages the same way. A visitor may now send direct messages to chat contacts only, and the conversations with repeaters, room servers and sensors are hidden from visitors. The unlocked owner keeps full access.
 
 - **Contacts keep their type and flags.** Receiving a direct message rewrote the sender's stored contact as a plain chat contact and cleared its flags, so a repeater that replied to a remote command became a chat contact. Every advert cleared a contact's flags (favourite, telemetry) in the app's list until the next contact sync, and an advert from a contact known only from earlier adverts reset its type too. Any update that does not know the type or the flags now leaves them as stored. A contact the radio adds by itself is also saved with its flags and route, and so is one that announces itself again while it is already on the radio with manual approval on. The type and flags are now taken from the radio's contact list, or kept as they were stored.
 
@@ -52,14 +64,6 @@ For deep technical notes, see [architecture.md](architecture.md). For the full g
 
 - **Contact cleanup removes exactly the contacts it listed.** Cleanup deleted each matched contact by its name. With two contacts sharing a name, the wrong one could be removed, for example a companion instead of the repeater the filter had selected. Contacts are now deleted by their key.
 
-- **Passwords typed into the console are no longer written to the log or the command history.** A line such as `login <name> <password>`, `set pin <pin>` or `cmd <name> password <new>` was logged whole, which put the password into the log viewer, `docker logs` and any diagnostics capture, and it was saved in the console's command history and transcript. The log and the transcript now show `***` in its place, and the history keeps the command without the password, so recalling it asks you to type the password again. History and transcript files written by earlier versions are cleaned the first time they are read.
-
-- **A saved repeater password can no longer be read back from the server.** To spare you retyping after a failed login, the login prompt under **My Repeaters** used to fetch the saved admin password and fill it in, which meant anyone who could reach the interface could ask the server for it too. The server no longer hands it out. After a failed login to a repeater with a saved password, leave the field empty and press **Log in** to try again with the saved one, or type a different password. One thing is lost with this: the eye button can no longer reveal a password you saved earlier.
-
-- **Demo mode no longer hands channel keys to visitors or lets them use your repeater logins.** On an instance running with `MC_DEMO=true`, a visitor who had not unlocked it could still read every channel's shared key, from the channel list and from the channel's QR code, and could query any repeater you were logged in to (status, telemetry, settings, regions, neighbours, clock), each request going out over the radio under your login. While locked, the channel list now comes without keys, and the QR code and those repeater requests are refused. Nothing changes once the instance is unlocked, or on installations that do not use demo mode.
-
-- **The update service's own port no longer takes orders from your whole network.** The optional update service (the one behind **Update now**, port 5050 on the host) started an update, as root, for anyone who could reach that port, and a web page open in a browser on the same network could trigger it too. The port now answers only the host itself and the containers running on it, ignores requests that come from a web page, and writes every refused request to its log with the address it came from (`journalctl -u mc-webui-updater`). The **Update now** button in the web interface works as before, for anyone who can open the interface.
-
 - **The console shows the battery again.** `bat` always answered *Battery info unavailable* and `status` showed no voltage, because the radio's reply was read the wrong way. Both now show what the radio reports.
 
 - **The watchdog stops restarting the app every 40 seconds while a network radio is unreachable.** With a radio connected over WiFi/TCP or Bluetooth, a restart cannot bring back a radio that has stopped answering, yet the watchdog kept restarting the container about every 40 seconds for as long as the radio stayed silent (71 times during one 75-minute outage), and each restart dropped repeater logins and messages still being retried. After three restarts that do not help, it now waits 2 minutes, then 4, then 8, up to 15 minutes between attempts, logging each skipped restart with the time of the next one, and goes back to normal once the radio has been connected for 5 minutes. USB radios keep the old behaviour, including the USB reset after three quick restarts.
@@ -68,16 +72,23 @@ For deep technical notes, see [architecture.md](architecture.md). For the full g
 
 ### Deploy notes
 
-- The watchdog is not restarted by `mcupdate`, so the change above takes effect only after `sudo systemctl restart mc-webui-watchdog`.
+Nothing here is needed for the app to run: after a normal update everything works, including **Update now**. Two services on the host keep running their old code until you restart them, and the fixes to them wait until then.
 
-- The update service keeps running its old code until it is restarted, so the protection above is not active the moment this version is installed.
+- **Update service (recommended, security).** Update mc-webui first, then refresh the service. Doing it the other way round makes **Update now** fail until mc-webui is updated by hand.
   - **Installed from source (git checkout):** restart it once after updating:
     ```bash
     sudo systemctl restart mc-webui-updater
     ```
-    From the next update on, the update script does this by itself whenever the service is older than the checkout.
+    From the next update on, the update script does this by itself whenever the service is older than the checkout. If you start that update from the web interface, the restart follows about 45 seconds after it finishes; do not start another update in that time.
   - **Installed from Docker Hub:** run the installer line from the README (*Remote updates from web GUI*) again. Until you do, the update window shows a reminder.
-- If **Update now** stops working after the service was refreshed, look at `journalctl -u mc-webui-updater`: a refused request is logged with its address, and a container on a network the service does not recognise can be allowed with `UPDATER_ALLOW_NETS` (see the README).
+  - If **Update now** stops working after that, look at `journalctl -u mc-webui-updater`: a refused request is logged with its address, and a container on a network the service does not recognise can be allowed with `UPDATER_ALLOW_NETS` (see the README).
+
+- **Watchdog.** `mcupdate` does not restart it. To get the new restart policy:
+  ```bash
+  sudo systemctl restart mc-webui-watchdog
+  ```
+
+- **If you call the API from your own scripts:** the route that returned a saved repeater password (`GET /api/repeaters/<key>/password`) is gone, and a failed `POST /api/dm/messages` now answers with 400, 404 or 503 where it used to answer 500.
 
 ---
 

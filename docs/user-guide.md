@@ -640,7 +640,7 @@ Click a repeater row to log in. The first time, you are asked for the repeater p
 
 - The repeater decides your role from the password: **ADMIN** (full access) or **GUEST** (read-only: Status, Telemetry, Neighbors).
 - **Important:** a wrong password and an unreachable repeater look identical — MeshCore repeaters simply never answer a bad login. When a login times out, check reachability first (is the repeater several flood hops away?) before assuming the password is wrong.
-- Because of that ambiguity, when a one-click login fails the retry prompt comes back with your **saved password already filled in** — a failure is far more often a flaky connection than a wrong password, so you can just retry without retyping it.
+- Because of that ambiguity, when a one-click login fails the retry prompt lets you try again with the **saved password**: leave the field empty and press **Log in** — a failure is far more often a flaky connection than a wrong password. Type something only to use a different password. The server never sends a saved password back, so the eye button shows only what you type.
 - Logins can take up to a minute on flood paths. Pinning a direct path (below) makes them much faster.
 
 ### Row Actions

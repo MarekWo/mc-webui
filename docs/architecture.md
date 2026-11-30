@@ -128,7 +128,7 @@ The `/repeaters` (list) and `/repeaters/manage` (per-repeater tools) panels are 
 
 `app/demo_guard.py` turns a publicly shared instance read-only. User-facing guide: [demo-mode.md](demo-mode.md).
 
-- **Default deny, not a blacklist** — an `@api_bp.before_request` hook refuses every non-GET on `/api/*` unless the path is on `WRITE_ALLOWLIST` (sending, resending, read markers, and the two unlock endpoints). An endpoint added later is therefore locked without anyone touching this module, which matters because six mutating endpoints already had no frontend caller and would never have made a hand-written blacklist. A short `READ_DENYLIST` covers the GETs that hand out secrets (repeater passwords, backup list/download, capture download, `/api/logs`) since the write guard never sees them
+- **Default deny, not a blacklist** — an `@api_bp.before_request` hook refuses every non-GET on `/api/*` unless the path is on `WRITE_ALLOWLIST` (sending, resending, read markers, and the two unlock endpoints). An endpoint added later is therefore locked without anyone touching this module, which matters because six mutating endpoints already had no frontend caller and would never have made a hand-written blacklist. A short `READ_DENYLIST` covers the GETs that hand out secrets (backup list/download, capture download, `/api/logs`, a channel's QR code) or transmit under the operator's repeater login (status, telemetry, settings, regions, neighbours, clock), since the write guard never sees them. Channel keys are also left out of the channel list, and visitors may DM chat contacts only and never see DM threads with other types
 - **Two bypasses of the HTTP layer, both closed separately** — the console is a Socket.IO event (`send_command` on `/console`), not a route, so it is guarded in `handle_send_command` against `CONSOLE_READONLY`; the log viewer is guarded at the `/logs` connect handshake by returning `False`
 - **Unlock is stateless** — the cookie holds `HMAC(MC_DEMO_UNLOCK_CODE, "mc-webui-demo-unlock-v1")`, compared with `hmac.compare_digest`. No session, and deliberately not Flask's `session`, whose `SECRET_KEY` is a hardcoded public constant. Changing the code invalidates every issued cookie
 - **Trusted networks refuse to match through a proxy** — when a request carries `X-Forwarded-For`/`X-Real-IP`/`Forwarded`/`CF-Connecting-IP` and `MC_TRUST_PROXY` is off, `remote_addr` belongs to the proxy or tunnel rather than the visitor, so it is not matched against `MC_DEMO_TRUSTED_NETS`. Without this, publishing through a LAN-hosted tunnel while trusting the LAN would unlock the instance for every visitor at once. `log_startup_state()` reports the resulting configuration at boot
@@ -191,6 +191,7 @@ mc-webui/
 │   ├── contacts_cache.py           # Persistent contacts cache (DB-backed)
 │   ├── read_status.py              # Server-side read status manager (DB-backed)
 │   ├── notify_profiles.py          # Notification profiles: rule matching, validation, storage
+│   ├── redact.py                   # Masks passwords in log lines and console history
 │   ├── version.py                  # Git-based version management
 │   ├── migrate_v1.py               # Migration script from v1 flat files to v2 SQLite
 │   ├── meshcore/
@@ -213,7 +214,7 @@ mc-webui/
 │   ├── update.sh                   # Update a git checkout (pull + rebuild)
 │   ├── docker-entrypoint.sh        # Container startup (BLE cleanup)
 │   ├── updater/                    # Remote update webhook service
-│   │   ├── updater.py              # Host webhook; picks the update path per install
+│   │   ├── updater.py              # Host webhook; picks the update path per install, answers only the host and its containers
 │   │   ├── update-image.sh         # Update a Docker Hub install (pull + recreate)
 │   │   └── install.sh              # systemd installer; also runs from curl | sudo bash
 │   └── watchdog/                   # Container health monitor
@@ -485,7 +486,7 @@ These are top-level routes (not under `/api/`), consumed by Docker's healthcheck
 | POST | `/api/read_status/mark_all_read` | Mark all messages as read |
 | GET | `/api/version` | Get app version |
 | GET | `/api/check-update` | Check for available updates |
-| GET | `/api/updater/status` | Get updater service status |
+| GET | `/api/updater/status` | Get updater service status. `updater_outdated` is true when the host runs an updater from before 2.20.0, which answers anyone on the network |
 | POST | `/api/updater/trigger` | Trigger remote update |
 | GET | `/api/advertisements` | Get recent advertisements |
 | POST | `/api/demo/unlock` | Demo mode: exchange `{code}` for the unlock cookie (403 on a wrong code, after a 1 s delay) |
