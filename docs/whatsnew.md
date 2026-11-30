@@ -10,9 +10,29 @@ For deep technical notes, see [architecture.md](architecture.md). For the full g
 
 ## Unreleased
 
+---
+
+## 2.20.1 — 2026-11-30
+
+A security release. Updating is recommended for everyone, and first of all for instances that strangers can reach, such as those in demo mode.
+
+### Security
+
+- **Two ways to exhaust the server through the live connection are closed.** The library behind live updates had two faults (CVE-2026-48802 and CVE-2026-48804) that let a single connection, with no login or unlock code, make the server use more and more threads or memory until it stopped responding. Both are fixed by updating it. This matters most where strangers can reach the interface, such as an instance in demo mode.
+
+- **Demo mode: the server log no longer leaks to visitors.** A visitor who had not unlocked the instance was refused the live log, but lines logged in the moment before the refusal were still sent to that connection. The log can contain addresses and message text. It now goes only to connections that have been let in. Installations that do not use demo mode were not affected.
+
+- **Oversized requests are refused.** A request body was read into memory whole, whatever its size, so one large request could use hundreds of megabytes. Bodies over 8 MB now get an error.
+
 ### Fixes
 
+- **Sharing a channel as a QR code works on 32-bit ARM again (Docker image for `arm/v7`, such as a Raspberry Pi 2).** Every QR code failed there because a library the image needed was removed while it was built. QR codes no longer need it, on any platform.
+
 - **A second update started right after the first is no longer cut off.** When an update brought a newer update service, the service restarted 45 seconds later even if another update had started by then. That update was killed halfway, which could leave the app without a working container or with two of them. The restart now waits until no update is running, and an update started while another one is running waits for its turn. Installations from source only; Docker Hub installations were not affected.
+
+### Deploy notes
+
+- A normal update is enough; no manual step. If you have not refreshed the update service since 2.20.0, see the notes of that release below.
 
 ---
 

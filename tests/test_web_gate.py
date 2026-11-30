@@ -100,6 +100,15 @@ def test_a_signed_in_owner_receives_pushes(auth_app):
     assert names(sc) == ['log_entry']
 
 
+def test_a_client_about_to_be_let_in_receives_nothing_before_the_decision(auth_app, monkeypatch):
+    c = owner_client(auth_app)
+    publish_during_connect(auth_app, monkeypatch, 'log_entry')
+    sc = socket_client(auth_app, c, '/logs', auth={'csrf': c.environ_base['HTTP_X_CSRF_TOKEN']})
+    assert sc.is_connected('/logs') and names(sc) == []
+    auth_app.events.publish('log_entry', {'message': 'after'})
+    assert [p['args'][0]['message'] for p in sc.queue] == ['after']
+
+
 def test_with_auth_off_pushes_arrive(make_app):
     app = make_app(auth='off')
     with app.test_client() as c:
