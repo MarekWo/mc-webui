@@ -75,7 +75,7 @@ def _run_migrations(conn):
         conn.execute("ALTER TABLE channel_messages ADD COLUMN raw_packet TEXT")
         logger.info("Migration: added channel_messages.raw_packet column")
 
-    # Stable channel ids (R12): columns, index, one-time backfill
+    # Stable channel ids (R12): columns, index, backfill
     _add_channel_ids(conn)
 
     # Configured paths used to allow exact duplicates - the same route
@@ -139,9 +139,11 @@ def _dedupe_contact_paths(conn):
 def _add_channel_ids(conn):
     """channels.channel_id and channel_messages.channel_id (stage 3, R12).
 
-    The backfill runs once per file (marker in sync_state): a message gets the
-    id of the channel its slot holds now, which is the best a file without
-    history of slot changes can say.
+    A message without an id gets the one of the channel its slot holds now,
+    which is the best a file without history of slot changes can say. On every
+    open, because 2.x may have written to the file since (a rollback in place).
+    Each message is tried once (the highest id tried is in sync_state): one
+    whose slot was empty then must not join a channel put there later.
     """
     from app.domain.ids import channel_id
 
@@ -160,17 +162,36 @@ def _add_channel_ids(conn):
     conn.execute("INSERT OR IGNORE INTO sync_state (key, value) "
                  "VALUES ('log_id', lower(hex(randomblob(8))))")
 
-    done = conn.execute("SELECT 1 FROM sync_state WHERE key = 'channel_ids_backfilled'").fetchone()
-    if done:
-        return
-    for idx, name, secret in conn.execute(
-            "SELECT idx, name, secret FROM channels WHERE channel_id IS NULL").fetchall():
-        conn.execute("UPDATE channels SET channel_id = ? WHERE idx = ?",
-                     (channel_id(secret, name), idx))
-    updated = conn.execute(
-        """UPDATE channel_messages SET channel_id =
-               (SELECT channel_id FROM channels WHERE channels.idx = channel_messages.channel_idx)
-           WHERE channel_id IS NULL""").rowcount
-    conn.execute("INSERT OR REPLACE INTO sync_state (key, value) VALUES ('channel_ids_backfilled', '1')")
+    state = {row[0]: row[1] for row in conn.execute(
+        "SELECT key, value FROM sync_state WHERE key IN "
+        "('channel_ids_backfilled', 'channel_ids_backfilled_to')").fetchall()}
+    first = 'channel_ids_backfilled' not in state
+    top = conn.execute("SELECT COALESCE(MAX(id), 0) FROM channel_messages").fetchone()[0]
+    tried = int(state.get('channel_ids_backfilled_to') or 0)
+
+    updated = 0
+    for idx, name, secret, stored in conn.execute(
+            "SELECT idx, name, secret, channel_id FROM channels").fetchall():
+        # Not ``stored``: 2.x changes a slot's channel without it, and the next
+        # radio sync (upsert_channel) turns that into the proper events.
+        cid = channel_id(secret, name)
+        if cid is None:
+            continue
+        if stored is None:
+            conn.execute("UPDATE channels SET channel_id = ? WHERE idx = ?", (cid, idx))
+        if top > tried:
+            updated += conn.execute(
+                "UPDATE channel_messages SET channel_id = ? "
+                "WHERE channel_id IS NULL AND channel_idx = ? AND id > ?",
+                (cid, idx, tried)).rowcount
+    if top > tried or first:
+        conn.executemany("INSERT OR REPLACE INTO sync_state (key, value) VALUES (?, ?)",
+                         [('channel_ids_backfilled', '1'),
+                          ('channel_ids_backfilled_to', str(max(top, tried)))])
     if updated:
         logger.info(f"Migration: channel ids on {updated} channel messages")
+    if updated and not first:
+        # No event announced these messages: a new log id makes clients with
+        # a cursor of this file resync.
+        conn.execute("UPDATE sync_state SET value = lower(hex(randomblob(8))) "
+                     "WHERE key = 'log_id'")

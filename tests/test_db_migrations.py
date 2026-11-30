@@ -29,6 +29,7 @@ from pathlib import Path
 import pytest
 
 from app.database import Database, RADIO_MIGRATIONS, SCHEMA_FILE
+from app.domain.ids import channel_id
 
 pytestmark = pytest.mark.characterization
 
@@ -298,8 +299,8 @@ class TestDataSurvives:
         # tables the old schema did not have come in empty
         for table in set(after) - set(before):
             expected[table] = 0
-        # R12: the log id and the channel-id backfill marker
-        expected['sync_state'] = 2
+        # R12: the log id and the two channel-id backfill markers
+        expected['sync_state'] = 3
         if has_seed(label, SEED_DUP):
             expected['contact_paths'] -= 1  # the duplicate route is collapsed
         assert after == expected
@@ -654,3 +655,87 @@ class TestRoomsMigration:
         first = shape(path)
         Database(path)
         assert shape(path) == first
+
+
+class TestChannelIdsAfterA2xDetour:
+    """A file 3.0 has had, written to by 2.x again (no channel_id), reopened."""
+
+    KEY_A, KEY_B = 'a1' * 16, 'b2' * 16
+
+    @pytest.fixture
+    def path(self, tmp_path):
+        db = Database(tmp_path / 'x.db')
+        db.upsert_channel(1, 'one', self.KEY_A)
+        db.insert_channel_message(1, 'Kosu', 'on 3.0', 1000)
+        db.insert_channel_message(5, 'Kosu', 'slot 5 is empty', 1001)
+        self.cursor = db.event_cursor()
+        db.close()
+        return tmp_path / 'x.db'
+
+    @staticmethod
+    def two_x(path, *statements):
+        with contextlib.closing(sqlite3.connect(path)) as conn:
+            for s in statements:
+                conn.execute(s)
+            conn.commit()
+
+    @staticmethod
+    def ids(path):
+        with contextlib.closing(sqlite3.connect(path)) as conn:
+            return dict(conn.execute('SELECT content, channel_id FROM channel_messages'))
+
+    MSG = ("INSERT INTO channel_messages (channel_idx, sender, content, timestamp) "
+           "VALUES ({}, 'Anna', '{}', 2000)")
+
+    def test_messages_of_2x_get_their_channel(self, path):
+        self.two_x(path, self.MSG.format(1, 'on 2.x'))
+        db = Database(path)
+        assert self.ids(path)['on 2.x'] == channel_id(self.KEY_A, 'one')
+        assert db.channel_summaries(channel_id(self.KEY_A, 'one'))[0]['unread_count'] == 2
+        db.close()
+
+    def test_clients_with_a_cursor_resync(self, path):
+        self.two_x(path, self.MSG.format(1, 'on 2.x'))
+        db = Database(path)
+        assert db.read_events(self.cursor).resync_required
+        cursor = db.event_cursor()
+        db.close()
+        db = Database(path)                      # nothing new: the cursor stays good
+        assert not db.read_events(cursor).resync_required
+        db.close()
+
+    def test_a_plain_reopen_keeps_cursors(self, path):
+        db = Database(path)
+        assert not db.read_events(self.cursor).resync_required
+        db.close()
+
+    def test_a_slot_2x_gave_to_another_channel(self, path):
+        """2.x leaves the old channel_id in channels; the id comes from the key."""
+        self.two_x(path, f"UPDATE channels SET name = 'two', secret = '{self.KEY_B}' WHERE idx = 1",
+                   self.MSG.format(1, 'in two'))
+        Database(path).close()
+        got = self.ids(path)
+        assert got['in two'] == channel_id(self.KEY_B, 'two')
+        assert got['on 3.0'] == channel_id(self.KEY_A, 'one')
+
+    def test_a_channel_2x_added(self, path):
+        self.two_x(path, "INSERT INTO channels (idx, name, secret) VALUES "
+                         f"(2, 'two', '{self.KEY_B}')", self.MSG.format(2, 'in two'))
+        db = Database(path)
+        assert self.ids(path)['in two'] == channel_id(self.KEY_B, 'two')
+        assert db.channel_summaries(channel_id(self.KEY_B, 'two'))
+        db.close()
+
+    def test_a_message_of_an_empty_slot_does_not_join_a_later_channel(self, path):
+        Database(path).close()
+        self.two_x(path, "INSERT INTO channels (idx, name, secret) VALUES "
+                         f"(5, 'five', '{self.KEY_B}')")
+        Database(path).close()
+        assert self.ids(path)['slot 5 is empty'] is None
+
+    def test_a_file_of_an_earlier_3_0_build(self, path):
+        """Only the once-per-file marker: everything is tried once more."""
+        self.two_x(path, "DELETE FROM sync_state WHERE key = 'channel_ids_backfilled_to'",
+                   self.MSG.format(1, 'on 2.x'))
+        Database(path).close()
+        assert self.ids(path)['on 2.x'] == channel_id(self.KEY_A, 'one')
