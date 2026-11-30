@@ -15,6 +15,7 @@ Two forms of a command come out of here:
   recalled `set pin` just prints the usage.
 """
 
+import ast
 import logging
 import re
 from typing import List, Optional, Tuple
@@ -139,6 +140,81 @@ _LIB_PATTERNS = (
 )
 
 
+# The library also logs every frame it writes to the radio, in two places:
+# Commands.send() logs "Sending raw data: <hex>" (older versions: the repr of a
+# bytearray), and the TCP and serial transports log "sending pkt : <repr>" of
+# the same frame behind a 3-byte header ('<' and the length). The lines above
+# hide a secret that these two would show again, so the frames that carry one
+# are cut after the part that is safe to show.
+_RAW_DATA_RE = re.compile(r'^(Sending raw data: )(.*)$', re.S)
+_PKT_RE = re.compile(r'^(sending pkt : )(.*)$', re.S)
+_HEX_RE = re.compile(r'^[0-9a-fA-F]*$')
+_BYTES_REPR_RE = re.compile(r"^(?:bytearray\()?(b(['\"]).*\2)\)?$", re.S)
+_PKT_HEADER = 3
+
+# Command byte -> bytes of the frame that may be shown. The rest is the secret.
+_FRAME_HEADS = {
+    0x18: 1,            # import private key: key
+    0x1a: 1 + 32,       # login: contact key, then the password
+    0x20: 1 + 1 + 32,   # set channel: index, name, then the channel key
+    0x25: 1,            # set device PIN
+    0x42: 1,            # run CLI command on the companion
+}
+# CMD_SEND_TXT_MSG with txt_type 1 (CLI_DATA) or 3 (CLI_CMD): command, type,
+# attempt, 4-byte timestamp, 6-byte key prefix, then the CLI text.
+_CLI_HEAD = 1 + 1 + 1 + 4 + 6
+_SET_CUSTOM_VAR = 0x29  # then <name>:<value>
+
+
+def _raw_frame(text: str) -> Optional[bytes]:
+    """The frame in a logged line: hex, or a bytes/bytearray repr."""
+    if _HEX_RE.match(text):
+        try:
+            return bytes.fromhex(text)
+        except ValueError:
+            return None
+    match = _BYTES_REPR_RE.match(text)
+    if not match:
+        return None
+    try:
+        value = ast.literal_eval(match.group(1))
+    except (ValueError, SyntaxError):
+        return None
+    return value if isinstance(value, bytes) else None
+
+
+def _frame_head(frame: bytes) -> Optional[int]:
+    """How many bytes of the frame may be shown, or None for all of them."""
+    if not frame:
+        return None
+    command = frame[0]
+    head = _FRAME_HEADS.get(command)
+    if command == 0x02 and frame[1:2] in (b'\x01', b'\x03'):
+        head = _CLI_HEAD
+    elif command == _SET_CUSTOM_VAR:
+        name, colon, _ = frame[1:].partition(b':')
+        if colon and _is_secret_param(name.decode('utf-8', 'replace')):
+            head = 1 + len(name) + 1
+    return head if head is not None and len(frame) > head else None
+
+
+def _clean_raw_line(message: str) -> Optional[str]:
+    """A raw-frame line with its secret masked; None when it is not such a line."""
+    for pattern, header in ((_RAW_DATA_RE, 0), (_PKT_RE, _PKT_HEADER)):
+        match = pattern.match(message)
+        if not match:
+            continue
+        frame = _raw_frame(match.group(2))
+        if frame is None:
+            # A format this code does not know: hide it rather than guess
+            return match.group(1) + MASK
+        head = _frame_head(frame[header:])
+        if head is None:
+            return message
+        return match.group(1) + frame[:header + head].hex() + MASK
+    return None
+
+
 class SecretLogFilter(logging.Filter):
     """Masks secrets in the meshcore library's own DEBUG lines."""
 
@@ -155,6 +231,9 @@ class SecretLogFilter(logging.Filter):
 
     @staticmethod
     def clean(message: str) -> str:
+        raw = _clean_raw_line(message)
+        if raw is not None:
+            return raw
         for pattern, kind in _LIB_PATTERNS:
             match = pattern.match(message)
             if not match:
