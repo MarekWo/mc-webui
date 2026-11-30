@@ -10,21 +10,31 @@ Legacy means any of:
 
 - a ``*.msgs`` file in the data directory while no database there holds a
   channel message or a DM (v1 data never imported);
-- ``.webui_settings.json`` or ``.read_status.json`` still in place (2.x
-  renames each to ``.json.bak`` once imported).
+- ``.read_status.json`` still in place (2.x renames it to ``.json.bak``
+  once imported);
+- ``.webui_settings.json`` still in place and no database there holds
+  settings. With settings in the database it is only logged: 2.x skips the
+  file for good then (and never renames it), so a healthy 2.x install may
+  carry it and running 2.x again would not help (Marek, 2026-11-30).
 
 No Flask and no meshcore here: the check runs before either is set up.
 """
 
+import logging
 import sqlite3
 from pathlib import Path
 from typing import Iterable, List, Optional
+
+logger = logging.getLogger(__name__)
 
 # The 2.x release to install first. Every 2.x release since the v2 move
 # (2026-03) imports these files; the latest one is the safe advice.
 UPGRADE_VIA = 'the latest 2.x release (2.19 or later)'
 
-LEGACY_JSON_FILES = ('.webui_settings.json', '.read_status.json')
+SETTINGS_FILE = '.webui_settings.json'
+READ_STATUS_FILE = '.read_status.json'
+# The app_settings key 2.x looks at: present = the settings file is skipped
+SETTINGS_MARKER = 'manual_add_contacts'
 
 
 class LegacyDataDirError(RuntimeError):
@@ -54,6 +64,30 @@ def _has_messages(db_file: Path) -> Optional[bool]:
         conn.close()
 
 
+def _has_settings(db_file: Path) -> Optional[bool]:
+    """True/False whether the file holds imported settings; None if unreadable."""
+    try:
+        conn = sqlite3.connect(f'file:{db_file.as_posix()}?mode=ro', uri=True, timeout=5)
+    except sqlite3.Error:
+        return None
+    try:
+        if not conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' "
+                            "AND name = 'app_settings'").fetchone():
+            return False
+        return conn.execute('SELECT 1 FROM app_settings WHERE key = ?',
+                            (SETTINGS_MARKER,)).fetchone() is not None
+    except sqlite3.Error:
+        return None
+    finally:
+        conn.close()
+
+
+def _databases(data_dir: Path, db_files: Iterable) -> set:
+    found = {p for p in data_dir.glob('*.db') if p.is_file()}
+    found.update(Path(p) for p in db_files if Path(p).is_file())
+    return found
+
+
 def find_legacy_data(data_dir, db_files: Iterable = ()) -> List[str]:
     """Reasons (one line each) why ``data_dir`` needs 2.x first; [] if none.
 
@@ -67,17 +101,22 @@ def find_legacy_data(data_dir, db_files: Iterable = ()) -> List[str]:
 
     msgs = sorted(p.name for p in data_dir.glob('*.msgs') if p.is_file())
     if msgs:
-        candidates = {p for p in data_dir.glob('*.db') if p.is_file()}
-        candidates.update(Path(p) for p in db_files if Path(p).is_file())
+        candidates = _databases(data_dir, db_files)
         # An unreadable file counts as holding messages: the database layer
         # reports that problem itself, this check only guards v1 data.
         if not any(_has_messages(p) is not False for p in candidates):
             reasons.append(f"v1 message file(s) {', '.join(msgs)} and no messages in the "
                            f"database (the v1 history was never imported)")
 
-    for name in LEGACY_JSON_FILES:
-        if (data_dir / name).is_file():
-            reasons.append(f"{name} (v2.0 settings/read state, never imported)")
+    if (data_dir / SETTINGS_FILE).is_file():
+        if any(_has_settings(p) is not False for p in _databases(data_dir, db_files)):
+            logger.warning("%s in %s is ignored: the database already has settings. "
+                           "Move the file away or rename it to .json.bak to silence this.",
+                           SETTINGS_FILE, data_dir)
+        else:
+            reasons.append(f"{SETTINGS_FILE} (v2.0 settings, never imported)")
+    if (data_dir / READ_STATUS_FILE).is_file():
+        reasons.append(f"{READ_STATUS_FILE} (v2.0 read state, never imported)")
     return reasons
 
 

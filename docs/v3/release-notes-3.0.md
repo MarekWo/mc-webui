@@ -9,7 +9,8 @@ upgrade needs manual steps.
 1. **Coming from v1 or an early 2.x? Go through the latest 2.x (2.19 or later) first** (R19).
    3.0 no longer imports v1 `.msgs` files or the v2.0 `.webui_settings.json` /
    `.read_status.json`. A data directory that still holds them (a `.msgs` file next to a
-   database without messages, or either JSON file not yet renamed to `.json.bak`) makes
+   database without messages, `.read_status.json`, or `.webui_settings.json` while the
+   database has no settings yet; with settings there it only logs a warning) makes
    3.0 refuse to start: the log says `Refusing to start: the data directory ... holds
    data that mc-webui 3.0 no longer imports` and lists the files; the container exits
    (and restarts into the same message). Install the latest 2.x release, start it once,

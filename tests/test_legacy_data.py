@@ -82,6 +82,41 @@ class TestDetection:
         reasons = find_legacy_data(tmp_path)
         assert len(reasons) == 1 and name in reasons[0]
 
+    def test_settings_file_next_to_imported_settings_only_warns(self, tmp_path, caplog):
+        """2.x skips the file for good once manual_add_contacts is in the DB, so
+        a healthy 2.x install can carry it (Marek, 2026-11-30)."""
+        db = Database(tmp_path / 'mc_9cebbd27.db')
+        db.set_setting_json('manual_add_contacts', False)      # a stored value, even False
+        db.close()
+        (tmp_path / '.webui_settings.json').write_text('{}')
+        with caplog.at_level(logging.WARNING, logger='app.storage.legacy_data'):
+            check_data_dir(tmp_path)          # no raise
+        assert '.webui_settings.json' in caplog.text and 'ignored' in caplog.text
+
+    def test_settings_in_an_explicit_db_elsewhere_count(self, tmp_path):
+        data, elsewhere = tmp_path / 'data', tmp_path / 'db'
+        data.mkdir(), elsewhere.mkdir()
+        db = Database(elsewhere / 'radio.db')
+        db.set_setting_json('manual_add_contacts', True)
+        db.close()
+        (data / '.webui_settings.json').write_text('{}')
+        assert len(find_legacy_data(data)) == 1
+        assert find_legacy_data(data, [elsewhere / 'radio.db']) == []
+
+    def test_other_settings_do_not_count_as_imported(self, tmp_path):
+        db = Database(tmp_path / 'mc_9cebbd27.db')
+        db.set_setting_json('notification_profiles', [])
+        db.close()
+        (tmp_path / '.webui_settings.json').write_text('{}')
+        assert len(find_legacy_data(tmp_path)) == 1
+
+    def test_read_status_still_refuses_with_imported_settings(self, tmp_path):
+        db = Database(tmp_path / 'mc_9cebbd27.db')
+        db.set_setting_json('manual_add_contacts', True)
+        db.close()
+        (tmp_path / '.read_status.json').write_text('{}')
+        assert len(find_legacy_data(tmp_path)) == 1
+
     def test_all_reasons_are_listed(self, tmp_path):
         for name in ('MarWoj.msgs', '.webui_settings.json', '.read_status.json'):
             (tmp_path / name).write_text('{}')

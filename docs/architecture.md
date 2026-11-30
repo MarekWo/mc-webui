@@ -320,7 +320,7 @@ Each change a client must learn about appends a row to `events` in the same tran
 
 ### Startup refusal of legacy data
 
-`app/storage/legacy_data.py` stops the start (nothing is touched) when the data directory holds `*.msgs` files and no database with messages, or `.webui_settings.json` or `.read_status.json` still in place. The log names the files and the way out: start the latest 2.x once, then upgrade.
+`app/storage/legacy_data.py` stops the start (nothing is touched) when the data directory holds `*.msgs` files and no database with messages, or `.read_status.json` still in place, or `.webui_settings.json` while no database holds settings (with settings there it is only a warning). The log names the files and the way out: start the latest 2.x once, then upgrade.
 
 ## Events and realtime
 
