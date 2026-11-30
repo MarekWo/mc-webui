@@ -144,6 +144,7 @@ class TestDetection:
         assert str(tmp_path) in msg and '.read_status.json' in msg
         assert UPGRADE_VIA in msg and '2.19' in msg
         assert '.json.bak' in msg
+        assert 'with the radio connected' in msg       # v1 messages are imported only then
 
 
 class TestCreateApp:

@@ -125,8 +125,10 @@ def legacy_data_message(data_dir, reasons: List[str]) -> str:
              f"mc-webui 3.0 no longer imports:"]
     lines += [f"  - {r}" for r in reasons]
     lines += [
-        f"Install {UPGRADE_VIA} first and start it once: it moves this data into the "
-        f"database (and renames the JSON files to .json.bak). Then upgrade to 3.0 again.",
+        f"Install {UPGRADE_VIA} first and start it once with the radio connected: it moves "
+        f"this data into the database (v1 messages only after the radio has connected, within "
+        f"about a minute; the JSON files are renamed to .json.bak). Check that the history is "
+        f"there, then upgrade to 3.0 again.",
         "Already ran 2.19 or later on this directory, or do not need that data? Move the "
         "listed file(s) out of the data directory (or rename a JSON file to .json.bak) "
         "and start again.",
