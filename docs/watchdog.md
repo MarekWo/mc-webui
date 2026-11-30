@@ -52,7 +52,7 @@ cd ~/mc-webui
 curl -fsSL https://raw.githubusercontent.com/MarekWo/mc-webui/main/scripts/watchdog/install.sh | sudo bash
 ```
 
-Add `MCWEBUI_DIR=/path/to/mc-webui` in front of `sudo` if your instance lives
+Add `MCWEBUI_DIR=/path/to/mc-webui` after `sudo` (`sudo MCWEBUI_DIR=/path/to/mc-webui bash`) if your instance lives
 somewhere the installer cannot guess.
 
 Either way the installer will:

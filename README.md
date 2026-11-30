@@ -300,6 +300,8 @@ For complete usage instructions, see the [User Guide](docs/user-guide.md).
 
 ## Updating
 
+> **From 2.x to 3.0?** Do not just update: 3.0 adds a login and changes the database. Read [Upgrading from 2.x](docs/v3/release-notes-3.0.md#upgrading-from-2x) first (copy your data, stop the watchdog).
+
 ### Docker Hub installation
 
 Pull the latest image and restart:
@@ -400,7 +402,7 @@ cd ~/mc-webui
 curl -fsSL https://raw.githubusercontent.com/MarekWo/mc-webui/main/scripts/updater/install.sh | sudo bash
 ```
 
-It downloads what it needs into `/opt/mc-webui-updater`. Add `MCWEBUI_DIR=/path/to/mc-webui` in front of `sudo` if your instance lives somewhere it cannot guess.
+It downloads what it needs into `/opt/mc-webui-updater`. Add `MCWEBUI_DIR=/path/to/mc-webui` after `sudo` (`sudo MCWEBUI_DIR=/path/to/mc-webui bash`) if your instance lives somewhere it cannot guess.
 
 **From Source installation:**
 
@@ -414,7 +416,7 @@ Either way the installer will:
 - Start a webhook server on port 5050
 - Write a shared token to `<data dir>/server/updater.token` (mode 0600), which
   the mc-webui container reads from its `/data` mount; re-running keeps it,
-  `--rotate-token` makes a new one. Set `MC_DATA_DIR=/path` in front of `sudo`
+  `--rotate-token` makes a new one. Set `MC_DATA_DIR=/path` after `sudo` (before it, sudo drops it)
   if your data folder is not `./data` and the container is not running
 - Enable automatic startup on boot
 

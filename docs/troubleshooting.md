@@ -330,7 +330,12 @@ docker compose exec mc-webui sh
 
 ## Backup and Restore
 
-**All important data is in the `data/` directory.**
+**All important data is in the data directory** (`MC_CONFIG_DIR` in `.env`, `./data` when
+unset). This prints it:
+
+```bash
+docker inspect mc-webui --format '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Source}}{{end}}{{end}}'
+```
 
 ### UI Backup (recommended)
 
@@ -341,17 +346,22 @@ You can create and download database backups directly from the web UI:
 
 ### Manual backup (CLI)
 
+`sudo` is needed: `server/instance.key` (without it saved passwords cannot be read) belongs to
+root, and an archive made without `sudo` lacks it. Stop the container, so the copy is consistent.
+
 ```bash
 cd ~/mc-webui
-tar -czf ../mc-webui-backup-$(date +%Y%m%d).tar.gz data/
+docker compose stop
+sudo tar -czf ../mc-webui-backup-$(date +%Y%m%d).tar.gz -C <data directory> .
+docker compose start
 
 # Verify backup
-ls -lh ../mc-webui-backup-*.tar.gz
+sudo tar -tzf ../mc-webui-backup-YYYYMMDD.tar.gz | grep -E "instance.key|mc_.*db$"
 ```
 
 ### Recommended backup schedule
 
-- Weekly backups of `data/` directory
+- Weekly backups of the data directory
 - Before major updates
 - After significant configuration changes
 
@@ -362,8 +372,11 @@ ls -lh ../mc-webui-backup-*.tar.gz
 cd ~/mc-webui
 docker compose down
 
-# Restore data
-tar -xzf ../mc-webui-backup-YYYYMMDD.tar.gz
+# Move the current data aside, never unpack over it: a leftover .db-wal file
+# makes the restored database unreadable ("database disk image is malformed")
+sudo mv <data directory> <data directory>-old
+sudo mkdir -p <data directory>
+sudo tar -xzf ../mc-webui-backup-YYYYMMDD.tar.gz -C <data directory>
 
 # Restart
 docker compose up -d

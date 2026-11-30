@@ -18,7 +18,7 @@ MQTT broker details, the update button or the repeater requests that go out over
 
 Until a password exists, every page shows **Set the owner password**. It asks for a
 one-time **setup code**, printed in the server log and written to `setup-code.txt` in the
-data directory:
+data directory (readable by root only: `sudo cat`):
 
 ```bash
 docker logs mc-webui 2>&1 | grep "SETUP CODE"

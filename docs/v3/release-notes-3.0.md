@@ -4,49 +4,163 @@ Kept here rather than in `docs/whatsnew.md` so the regular dev→v3 merges do no
 conflict; folded into whatsnew when 3.0 is cut. 3.0 is a **MAJOR** release: the
 upgrade needs manual steps.
 
-## Manual upgrade steps
+## Upgrading from 2.x
 
-1. **Coming from v1 or an early 2.x? Go through the latest 2.x (2.19 or later) first** (R19).
-   3.0 no longer imports v1 `.msgs` files or the v2.0 `.webui_settings.json` /
-   `.read_status.json`. A data directory that still holds them (a `.msgs` file next to a
-   database without messages, `.read_status.json`, or `.webui_settings.json` while the
-   database has no settings yet; with settings there it only logs a warning) makes
-   3.0 refuse to start: the log says `Refusing to start: the data directory ... holds
-   data that mc-webui 3.0 no longer imports` and lists the files; the container exits
-   (and restarts into the same message). Install the latest 2.x release, start it once,
-   then upgrade again. A file that 2.x left behind although it already ran there (or data
-   you do not need): move it out of the data directory, or rename the JSON file to
-   `.json.bak`. The leftover `*.contacts_cache.jsonl`, `*.adverts.jsonl` and similar files
-   are no longer deleted at startup; delete them by hand if you like.
-2. **Set the owner password** (R13). After the upgrade every page asks for it. Get the
-   one-time setup code from `docker logs mc-webui 2>&1 | grep "SETUP CODE"` (or
-   `setup-code.txt` in the data directory), or set `MC_OWNER_PASSWORD` in `.env` before
-   upgrading. Forgotten later: `docker exec -it mc-webui python -m app.auth reset-password`.
-3. **Behind your own protected proxy and want no login?** Set `MC_AUTH=off` (a warning
-   banner stays on every page). Not possible in demo mode.
-4. **Demo instances:** remove `MC_DEMO_UNLOCK_CODE` and `MC_DEMO_TRUSTED_NETS` from `.env`
-   (ignored, the log warns); sign in with the owner password instead of the unlock code.
-5. **HTTPS proxy:** set `MC_PUBLIC_URL` (e.g. `https://mc.example.org`) so the pairing QR
-   carries the address the app should use; `MC_TLS_FINGERPRINT` only for a self-signed
-   certificate.
-6. **Re-run the updater installer** on the host, or the **Update** button stays off with
-   a "reinstall" hint (updating by hand still works). Git checkout:
-   `cd ~/mc-webui && sudo ./scripts/updater/install.sh`. Docker Hub install, from the
-   folder with `docker-compose.yml`:
+Read this whole section first. Tested on a copy of a real 2.20.1 data directory
+(66 000 messages, 73 MB database): nothing was lost, and with the copy from step 3 the way
+back is complete. `<data directory>` below is what step 2 prints.
+
+### Before
+
+1. **Run the latest 2.x once, with the radio connected** (R19). Coming from v1 or an early
+   2.x, the old files (`.msgs`, `.webui_settings.json`, `.read_status.json`) are imported by
+   2.x only, and v1 messages **only after the radio has connected** (within a minute of the
+   start; the log then says `v1 migration result`). 3.0 refuses to start on a directory that
+   was never imported: see [If 3.0 does not start](#if-30-does-not-start).
+2. **Check the disk.** The data directory is:
+
+   ```bash
+   docker inspect mc-webui --format '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Source}}{{end}}{{end}}'
+   ```
+
+   The first start needs free space of about **3.5 times the size of the `mc_*.db` file**
+   (a backup that stays; the rest is used for a moment by the migration and a compaction).
+   Add the full copy from step 3 and, for a git checkout, about 2 GB for the image build.
+3. **Stop and copy everything.** This copy is the way back to 2.x. `sudo` matters: the
+   files belong to root.
+
+   ```bash
+   cd ~/mc-webui
+   sudo systemctl stop mc-webui-watchdog     # only if you installed the watchdog
+   docker tag "$(docker inspect mc-webui --format '{{.Image}}')" mc-webui-2x:rollback
+   docker compose stop
+   sudo cp -a <data directory> <data directory>-2x
+   cp .env .env-2x
+   ```
+
+   The watchdog has to be off during the first 3.0 start: it restarts an unhealthy
+   container, and on a slow disk the container is unhealthy until the database is upgraded,
+   so the upgrade would start over again and again.
+4. **Decide about the login.** From 3.0 every page asks for the owner password. Pick one:
+   - set it in the browser after the upgrade (step 6): you need a shell on the host to read
+     the setup code;
+   - or put `MC_OWNER_PASSWORD=...` in `.env` now (at least 8 characters; a shorter one is
+     ignored with an error in the log);
+   - or `MC_AUTH=off` when a protected proxy of your own is the only way to the server (a
+     warning banner stays on every page; not possible in demo mode).
+
+   If they apply, also set in `.env`: `MC_PUBLIC_URL=https://...` behind an HTTPS proxy (the
+   address in the pairing QR), `MC_TLS_FINGERPRINT` only for a self-signed certificate, and
+   `MC_DIAG_UPLOAD_HOSTS=host[:port]` for a diagnostics upload server of your own (otherwise
+   captures upload only to `share.marwoj.net`). **Demo instances:** remove
+   `MC_DEMO_UNLOCK_CODE` and `MC_DEMO_TRUSTED_NETS` (ignored, the log warns); sign in with
+   the owner password instead.
+
+### Upgrade
+
+5. Git checkout: `cd ~/mc-webui && ./scripts/update.sh` (or `mcupdate`).
+   Docker Hub: `docker compose pull && docker compose up -d`. The compose file you have
+   keeps working: the new variables reach the app through `.env`.
+
+   Watch it with `docker logs -f mc-webui`. **The page does not answer until the database is
+   upgraded**; then the log says `mc-webui v2 started` (the name is a leftover). Measured:
+   1 second for 73 MB on an SSD; 55 seconds for 73 MB and 7 minutes for 390 MB on a slow
+   disk. Do not restart it meanwhile. If it is interrupted, the next start begins again; the
+   database is never left half upgraded.
+6. **Set the owner password** (R13). Open the page; it asks for a one-time setup code:
+
+   ```bash
+   docker logs mc-webui 2>&1 | grep "SETUP CODE"
+   ```
+
+   or `sudo cat <data directory>/setup-code.txt`. Forgotten the password later:
+   `docker exec -it mc-webui python -m app.auth reset-password`.
+7. **Reload every open tab and restart the app on your phone.** A page that was open during
+   the upgrade stays on 2.x: it shows "Disconnected", cannot send (`setup_required`; the
+   typed text is lost), and raises no notifications until it is reloaded and you sign in.
+8. **Re-run the updater installer** on the host, or the **Update** button stays off with a
+   "reinstall" hint (updating by hand still works). Git checkout:
+   `cd ~/mc-webui && sudo ./scripts/updater/install.sh`. Docker Hub install, from the folder
+   with `docker-compose.yml`:
    `curl -fsSL https://raw.githubusercontent.com/MarekWo/mc-webui/main/scripts/updater/install.sh | sudo bash`
-   (`MC_DATA_DIR=/path` in front of `sudo` when the data folder is not `./data` and the
-   container is not running). It writes `<data>/server/updater.token`; nothing to restart.
-7. **Keep `server/instance.key` with your backups.** Saved repeater and MQTT passwords and
-   the diagnostics upload token are encrypted with it; a backup restored without it loses
-   them (re-enter them). Rolling back to 2.x also loses them.
-8. **Old backups still hold plaintext passwords**: backups made by 2.x (and the
-   `backups/*.pre-v0001.db` copy taken at the first 3.0 start). Delete them or keep them
-   private.
-9. **Self-hosted diagnostics upload:** add `MC_DIAG_UPLOAD_HOSTS=host[:port]` to `.env`;
-   otherwise captures upload only to `share.marwoj.net`.
-10. **The first 3.0 start can take a minute or two longer** on a large database: after
-   encrypting the saved passwords it compacts the file once (VACUUM) so no old plaintext
-   page remains (68 s for a 120 MB database on a Synology bind mount).
+   (`MC_DATA_DIR=/path` after `sudo`, as in `sudo MC_DATA_DIR=/path bash`, when the data
+   folder is not `./data` and the container is not running). It writes
+   `<data directory>/server/updater.token`; nothing to restart.
+9. `sudo systemctl start mc-webui-watchdog` if you stopped it.
+
+### After
+
+10. **Keep `server/instance.key` with your backups.** Saved repeater, room and MQTT passwords
+    and the diagnostics upload token are encrypted with it; backups made in the web UI do not
+    contain it. A database restored without it has no readable passwords (the log says
+    `saved password(s) cannot be read`); putting the key back brings them back. The file
+    belongs to root (mode 0600): an archive made without `sudo` lacks it.
+11. **Old backups still hold plaintext passwords**: the nightly ones made by 2.x (deleted
+    after `MC_BACKUP_RETENTION_DAYS`), the `backups/*.pre-v0002.db` copy taken at the first
+    3.0 start (the nightly cleanup never deletes it), the copy from step 3, and databases of
+    other radios in the data directory until those radios are connected again. Delete them,
+    or keep them private, once you no longer need the way back.
+12. The first 3.0 start compacts the database once after encrypting the passwords. If the log
+    says `Could not compact the database after encrypting` or the start was interrupted there,
+    it is not repeated by itself: run **Menu → Backup → Optimize now** once.
+
+### Going back to 2.x
+
+Everything received on 3.0 stays behind with the 3.0 data. Use the copy from step 3:
+
+```bash
+cd ~/mc-webui
+sudo systemctl stop mc-webui-watchdog        # only if you installed the watchdog
+docker compose down
+sudo mv <data directory> <data directory>-3.0
+sudo cp -a <data directory>-2x <data directory>
+cp .env-2x .env
+```
+
+Then start 2.x:
+
+- Git checkout: `git checkout v2.20.1`, `python3 -m app.version freeze`,
+  `docker compose up -d --build`. `update.sh` does not work on a tag; `git checkout main`
+  and `update.sh` take you forward again.
+- Docker Hub: in `.env`, `MC_IMAGE=mc-webui-2x:rollback` (the image kept in step 3) or the
+  published 2.20.1, `MC_IMAGE=mawoj/mc-webui:2026.11.30-2ea7b01`; then `docker compose up -d`.
+
+If you already re-ran the updater installer, run the one from 2.20.1 again
+(`sudo ./scripts/updater/install.sh` in the `v2.20.1` checkout): 2.x does not know the token.
+
+No copy? Use `backups/<name>.<date>.pre-v0002.db`: with the container stopped, move
+`<name>.db`, `<name>.db-wal` **and** `<name>.db-shm` away, then copy the backup to `<name>.db`.
+A leftover `-wal` file makes the restored database unreadable ("malformed"). If the first
+start was interrupted, a `pre-v0002` file may be incomplete: take one about as large as the
+database was.
+
+**Do not just start 2.x on the 3.0 data.** It starts without a warning and shows all messages,
+but every saved repeater and MQTT password is now the encrypted text, which 2.x uses as if it
+were the password (logins time out, brokers refuse). And after a second upgrade to 3.0 the
+messages received in between are missing in `/api/v1` (apps); the web UI shows them.
+
+### If 3.0 does not start
+
+The container restarts in a loop. The reason is at the end of a long traceback:
+
+```bash
+docker logs --tail 80 mc-webui 2>&1 | grep -A5 -E "Refusing to start|MigrationError|OperationalError|RuntimeError"
+```
+
+- `Refusing to start: the data directory ... holds data that mc-webui 3.0 no longer imports`
+  lists the files: a `.msgs` file next to a database without messages, `.read_status.json`, or
+  `.webui_settings.json` while the database has no settings yet (with settings there it only
+  logs a warning). Go back to the latest 2.x (the image or tag named above), start it **with
+  the radio connected**, check that the history is there, then upgrade again. A file that 2.x
+  left behind although it already ran there (or data you do not need): move it out of the data
+  directory, or rename the JSON file to `.json.bak`. The leftover `*.contacts_cache.jsonl`,
+  `*.adverts.jsonl` and similar files are no longer deleted at startup; delete them by hand if
+  you like.
+- `Not enough free space in ... for a backup before the database upgrade`, `database or disk
+  is full`, `cannot rollback - no transaction is active`, `No space left on device`: free
+  space and start again. The data is intact.
+- `Instance secret ... is truncated`: restore `server/instance.key` from a copy, or delete it
+  and re-enter the saved passwords.
 
 ## Release gate: not yet checked live
 
