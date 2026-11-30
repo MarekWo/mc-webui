@@ -171,10 +171,12 @@ def test_expect_continue(port):
     s = conn(port, UNFINISHED['expect'])
     assert answer(s).startswith(b'HTTP/1.1 100')
     s.sendall(b'a' * 1000)
-    got = answer(s)
-    if got.startswith(b'HTTP/1.1 100'):         # gunicorn may repeat it
-        got = answer(s)
-    assert b'200' in got
+    got = b''
+    while b'1000 /read' not in got:             # gunicorn repeats the 100 first
+        chunk = s.recv(4096)
+        assert chunk, got
+        got += chunk
+    assert b'HTTP/1.1 200 OK' in got
     s.close()
 
 
