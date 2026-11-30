@@ -26,7 +26,7 @@ from app.device_manager import (
     parse_meshcore_uri,
 )
 from app.diagnostics import DiagnosticsManager
-from app.log_handler import MemoryLogHandler
+from app.log_handler import MemoryLogHandler, VIEWERS_ROOM
 from app.observer import ObserverManager
 from app.routes.views import views_bp
 from app.routes.api import api_bp
@@ -547,6 +547,7 @@ def handle_logs_connect():
     if not demo_guard.is_unlocked(flask_request):
         logger.info("Demo mode: refused log viewer connection")
         return False
+    join_room(VIEWERS_ROOM)
     logger.debug("Log viewer WebSocket client connected")
 
 

@@ -11,6 +11,13 @@ from datetime import datetime
 from threading import Lock
 
 
+# Socket.IO room on /logs that a client joins once it has been let in. Never
+# broadcast to the whole namespace: python-socketio adds a client to it before
+# the connect handler runs, so a client about to be refused would still get
+# the lines logged in between.
+VIEWERS_ROOM = 'log_viewers'
+
+
 class MemoryLogHandler(logging.Handler):
     """Logging handler that stores records in a ring buffer and broadcasts via SocketIO."""
 
@@ -40,7 +47,7 @@ class MemoryLogHandler(logging.Handler):
 
             # Broadcast to connected clients
             if self.socketio:
-                self.socketio.emit('log_entry', entry, namespace='/logs')
+                self.socketio.emit('log_entry', entry, namespace='/logs', to=VIEWERS_ROOM)
         except Exception:
             self.handleError(record)
 
