@@ -52,7 +52,9 @@ back is complete. `<data directory>` below is what step 2 prints.
      warning banner stays on every page; not possible in demo mode).
 
    If they apply, also set in `.env`: `MC_PUBLIC_URL=https://...` behind an HTTPS proxy (the
-   address in the pairing QR), `MC_TLS_FINGERPRINT` only for a self-signed certificate, and
+   address in the pairing QR), `MC_TRUST_PROXY=true` when that proxy is the only way in (port
+   5000 bound to `127.0.0.1`): without it every client has the proxy's address and shares the
+   login limits; `MC_TLS_FINGERPRINT` only for a self-signed certificate, and
    `MC_DIAG_UPLOAD_HOSTS=host[:port]` for a diagnostics upload server of your own (otherwise
    captures upload only to `share.marwoj.net`). **Demo instances:** remove
    `MC_DEMO_UNLOCK_CODE` and `MC_DEMO_TRUSTED_NETS` (ignored, the log warns); sign in with
@@ -66,7 +68,8 @@ back is complete. `<data directory>` below is what step 2 prints.
 
    Watch it with `docker logs -f mc-webui`. **The page does not answer until the database is
    upgraded**; then the log says `mc-webui v2 started` (the name is a leftover). Measured:
-   1 second for 73 MB on an SSD; 55 seconds for 73 MB and 7 minutes for 390 MB on a slow
+   1 second for 73 MB on an SSD, 4 seconds on a small VM (2 minutes of downtime with the copy and
+   the image build); 55 seconds for 73 MB and 7 minutes for 390 MB on a slow
    disk. Do not restart it meanwhile. If it is interrupted, the next start carries on from
    the last finished step; no data is lost.
 6. **Set the owner password** (R13). Open the page; it asks for a one-time setup code:
@@ -89,6 +92,9 @@ back is complete. `<data directory>` below is what step 2 prints.
    folder is not `./data` and the container is not running). It writes
    `<data directory>/server/updater.token`; nothing to restart.
 9. `sudo systemctl start mc-webui-watchdog` if you stopped it.
+
+**Menu → Devices → Pair a device** is for the coming native app; today's Android app and the
+browser sign in with the owner password and need no pairing.
 
 ### After
 
@@ -167,16 +173,18 @@ docker logs --tail 80 mc-webui 2>&1 | grep -A5 -E "Refusing to start|MigrationEr
 
 ## Release gate: not yet checked live
 
-- **Android wrapper** (`it.wojtaszek.mc.wrapper`, WebView + background connection for
-  notifications) against a server with auth on: login works in the WebView, the session
-  cookie survives app restarts, background notifications still arrive.
-- The updater v3 on a real host (source and Docker Hub installs, `install.sh` re-run,
-  a 2.x updater refused with the reinstall hint).
+- **`/api/dm/updates` answers 400** when its `last_seen` query exceeds gunicorn's 4094-byte
+  request line (about 70 DM conversations; 2.x had no limit). Seen on the test server. Must be
+  fixed before 3.0.
+- Android wrapper: login, session after a restart and background notifications confirmed by
+  Marek on the test server behind Nginx Proxy Manager with Basic auth (2026-11-30).
+- The updater v3 on a real host: source install, `install.sh` re-run and the Update button's
+  API checked 2026-11-30; Docker Hub install and the reinstall hint not.
 - The arm/v7 image on real hardware (the Dockerfile builds and the app imports under QEMU,
   2026-11-30; the published multi-arch build has not run), and the NPM HTTPS profile.
-- The web UI's notification popups now follow the server's decision (R17): check in a
-  browser and in the Android wrapper that a profile channel alerts on a passing message
-  only, a muted one not at all, and a DM always.
+- Notification popups (R17): Marek reports browser and wrapper fine (2026-11-30); profile, muted
+  and DM cases were not itemised.
+- Pairing with a real app (none exists yet); a room's re-login after a radio reconnect.
 - Room auto re-login after a radio reconnect and the 3-hourly pass (R18), and the
   legacy-data refusal on a real 2.x data directory (R19).
 
