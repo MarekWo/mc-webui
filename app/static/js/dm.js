@@ -1516,6 +1516,16 @@ function displayMessages(messages) {
         const timeRow = document.createElement('div');
         timeRow.className = 'dm-time-row';
         timeRow.innerHTML = `<span>${formatTime(msg.timestamp)}</span>${statusIcon}`;
+        // A room post (txt_type 2): who wrote it, or the author's key prefix
+        // when no contact matches. textContent: the name comes off the air.
+        const author = !msg.is_own && msg.txt_type === 2 ? (msg.author || msg.author_prefix) : '';
+        if (author) {
+            const authorEl = document.createElement('span');
+            authorEl.className = 'dm-author';
+            authorEl.textContent = author;
+            if (msg.author_prefix) authorEl.title = msg.author_prefix;
+            timeRow.prepend(authorEl);
+        }
         wrapper.appendChild(timeRow);
 
         // A remote CLI command (txt_type 3) reaches us only when the companion

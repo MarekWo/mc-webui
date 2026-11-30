@@ -850,6 +850,15 @@ main {
     padding: 0 0.25rem;
 }
 
+/* Author of a room post, before the time */
+.dm-author {
+    font-weight: 600;
+    font-size: 0.875rem;
+    color: var(--sender-color);
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
 .dm-message-wrapper.own .dm-time-row {
     justify-content: flex-end;
 }

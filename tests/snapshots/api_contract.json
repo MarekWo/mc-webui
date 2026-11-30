@@ -1113,6 +1113,8 @@
    "display_name": "str",
    "messages": [
     {
+     "author": "null",
+     "author_prefix": "null",
      "content": "str",
      "conversation_id": "str",
      "datetime": "str",
@@ -1146,6 +1148,8 @@
    "display_name": "str",
    "messages": [
     {
+     "author": "null",
+     "author_prefix": "null",
      "content": "str",
      "conversation_id": "str",
      "datetime": "str",

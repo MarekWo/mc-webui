@@ -2635,6 +2635,19 @@ def get_dm_conversations():
         }), 500
 
 
+def _resolve_room_authors(db, rows):
+    """Attach ``author`` to a room's posts (signed DMs, txt_type 2), the way
+    /api/v1 does. Rows of other contacts are left alone."""
+    from app.services.conversations import recipient_type, resolve_authors
+    posts = [r for r in rows if r.get('txt_type') == 2 and r.get('author_prefix')]
+    manager = getattr(current_app, 'device_manager', None)
+    types = {key: recipient_type(db, manager, key)
+             for key in {r.get('contact_pubkey') for r in posts} if key}
+    for r in posts:
+        r['peer_type'] = types.get(r.get('contact_pubkey'))
+    resolve_authors(db, posts)
+
+
 @api_bp.route('/dm/messages', methods=['GET'])
 def get_dm_messages():
     """
@@ -2698,8 +2711,10 @@ def get_dm_messages():
             if hidden:
                 # Viewers: CLI commands and replies (txt_type 1-3) are owner-only.
                 db_msgs = [m for m in db_msgs if not m.get('txt_type')]
+            _resolve_room_authors(db, db_msgs)
             messages = []
             for row in db_msgs:
+                author = row.get('author') or {}
                 # Decode path_len
                 dm_path_len_raw = row.get('path_len')
                 dm_hop_count = None
@@ -2717,6 +2732,9 @@ def get_dm_messages():
                     'datetime': datetime.fromtimestamp(row['timestamp']).isoformat() if row.get('timestamp') else None,
                     'is_own': row['direction'] == 'out',
                     'txt_type': row.get('txt_type') or 0,
+                    # Room posts (R18), as in the live new_message payload
+                    'author': author.get('name'),
+                    'author_prefix': author.get('prefix'),
                     'snr': row.get('snr'),
                     'path_len': dm_path_len_raw,
                     'hop_count': dm_hop_count,

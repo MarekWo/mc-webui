@@ -90,7 +90,9 @@ upgrade needs manual steps.
   timestamps follow the radio clock, since a room drops a post dated before the login. Room posts
   notify with reason `room`; a muted room and the backlog right after a login do not
   alert. Logging out is local to the radio (the room is not told and may keep sending;
-  those posts are still stored). The 2.x web UI shows rooms as before, to owners only.
+  those posts are still stored). The web UI shows rooms
+  to owners only, in direct messages, now with each post's author (or the author's key
+  prefix when no contact matches).
 
 ## Changed
 - **`/api/v1`** (R16): versioned API for native clients, described by
