@@ -243,6 +243,9 @@ def _cleanup_legacy_jsonl(data_dir: Path):
                 logger.warning(f"Could not remove {f.name}: {e}")
 
 
+MAX_REQUEST_BYTES = 8 * 1024 * 1024
+
+
 def create_app():
     """Create and configure Flask application"""
     global db, device_manager
@@ -252,6 +255,10 @@ def create_app():
     # Load configuration
     app.config['DEBUG'] = config.FLASK_DEBUG
     app.config['SECRET_KEY'] = 'mc-webui-secret-key-change-in-production'
+    # Nothing is uploaded to this server; the largest legitimate body is a JSON
+    # document of some kB. Without a limit a body is read into memory whole,
+    # before any route (or the demo guard's unlock check) can refuse it.
+    app.config['MAX_CONTENT_LENGTH'] = MAX_REQUEST_BYTES
 
     # Behind a reverse proxy (Nginx Proxy Manager, see docs/https-setup.md) every
     # request arrives from the proxy over plain HTTP, so without this the app sees

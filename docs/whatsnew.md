@@ -16,6 +16,8 @@ For deep technical notes, see [architecture.md](architecture.md). For the full g
 
 - **Demo mode: the server log no longer leaks to visitors.** A visitor who had not unlocked the instance was refused the live log, but lines logged in the moment before the refusal were still sent to that connection. Asking over and over collected pieces of the log, including addresses and message text. The log now goes only to connections that have been let in. Installations that do not use demo mode were not affected.
 
+- **Oversized requests are refused.** A request body was read into memory whole, whatever its size, so one large request could use hundreds of megabytes. Bodies over 8 MB now get an error.
+
 ### Fixes
 
 - **A second update started right after the first is no longer cut off.** When an update brought a newer update service, the service restarted 45 seconds later even if another update had started by then. That update was killed halfway, which could leave the app without a working container or with two of them. The restart now waits until no update is running, and an update started while another one is running waits for its turn. Installations from source only; Docker Hub installations were not affected.
