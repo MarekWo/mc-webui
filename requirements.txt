@@ -12,9 +12,9 @@ flask-sock==0.7.0
 # Scheduled Tasks
 APScheduler==3.10.4
 
-# QR Code Generation
+# QR codes, drawn with pypng (pure Python, app/qr.py): no Pillow to compile on arm/v7
 qrcode==7.4.2
-Pillow==10.1.0
+pypng==0.20220715.0
 
 # HTTP client (update check, diagnostics upload)
 requests==2.31.0

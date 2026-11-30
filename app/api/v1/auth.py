@@ -7,7 +7,6 @@ Public (rate limited): ``POST pair`` (one-time code from the QR) and
 
 import base64
 import logging
-from io import BytesIO
 from urllib.parse import quote
 
 from flask import current_app, g, jsonify, request
@@ -17,6 +16,7 @@ from app.api.v1.errors import error
 from app.auth.guard import client_ip
 from app.auth.service import AuthError
 from app.config import config
+from app.qr import qr_png
 
 logger = logging.getLogger(__name__)
 
@@ -58,13 +58,8 @@ def pairing_uri(code: str) -> str:
 
 
 def _qr_data_url(text: str) -> str:
-    import qrcode
-    qr = qrcode.QRCode(box_size=8, border=3)
-    qr.add_data(text)
-    qr.make(fit=True)
-    buf = BytesIO()
-    qr.make_image(fill_color='black', back_color='white').save(buf, format='PNG')
-    return 'data:image/png;base64,' + base64.b64encode(buf.getvalue()).decode()
+    return 'data:image/png;base64,' + base64.b64encode(
+        qr_png(text, box_size=8, border=3)).decode()
 
 
 # ------------------------------------------------------------ public
