@@ -27,15 +27,17 @@ requests==2.31.0
 pycryptodome==3.21.0
 
 # WebSocket support for console (threading mode - no gevent needed)
-flask-socketio==5.3.6
+# The three Socket.IO packages move together: flask-socketio 5.7 needs
+# python-socketio >= 5.18, which needs python-engineio >= 4.15.1.
+flask-socketio==5.7.2
 
 # Observer: MQTT packet publishing (meshcore-packet-capture compatible)
 paho-mqtt==2.1.0
-python-socketio==5.10.0
+python-socketio==5.18.1
 # Pulls in simple-websocket, which is what lets the werkzeug server serve real
 # WebSockets. Clients rely on that upgrade; without it they fall back to
 # long-polling and starve the browser's per-origin connection pool.
-python-engineio==4.8.1
+python-engineio==4.15.1
 
 # v2: Direct MeshCore device communication (replaces bridge subprocess)
 meshcore>=2.3.7

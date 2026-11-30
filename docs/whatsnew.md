@@ -10,6 +10,10 @@ For deep technical notes, see [architecture.md](architecture.md). For the full g
 
 ## Unreleased
 
+### Security
+
+- **Someone who can open the interface can no longer exhaust the server through the live connection.** The library behind live updates had two faults (CVE-2026-48802 and CVE-2026-48804) that let a single connection, with no login or unlock code, make the server use more and more threads or memory until it stopped responding. Both are fixed by updating it. This matters most where strangers can reach the interface, such as an instance in demo mode.
+
 ### Fixes
 
 - **A second update started right after the first is no longer cut off.** When an update brought a newer update service, the service restarted 45 seconds later even if another update had started by then. That update was killed halfway, which could leave the app without a working container or with two of them. The restart now waits until no update is running, and an update started while another one is running waits for its turn. Installations from source only; Docker Hub installations were not affected.
