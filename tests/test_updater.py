@@ -288,9 +288,10 @@ def restart_script(tmp_path):
     bin_dir = tmp_path / 'bin'
     bin_dir.mkdir()
     calls = tmp_path / 'calls'
-    systemctl = bin_dir / 'systemctl'
-    systemctl.write_text(f'#!/bin/sh\necho "$@" >> {calls}\nexit ${{FAKE_RC:-0}}\n')
-    systemctl.chmod(0o755)
+    # A link to sh, not a script of our own: /tmp may be mounted noexec. Called
+    # as `systemctl restart <service>` it runs the file "restart" in the cwd.
+    (bin_dir / 'systemctl').symlink_to(shutil.which('sh'))
+    (tmp_path / 'restart').write_text(f'echo "restart $@" >> {calls}\nexit ${{FAKE_RC:-0}}\n')
     repo = tmp_path / 'mc-webui'
     repo.mkdir()
     env = {**os.environ, 'PATH': f"{bin_dir}:{os.environ['PATH']}"}
@@ -299,7 +300,7 @@ def restart_script(tmp_path):
     def start(**extra):
         proc = subprocess.Popen(
             ['bash', str(RESTART_SH_PATH), str(repo), 'mc-webui-updater', '0.2'],
-            env={**env, **extra})
+            env={**env, **extra}, cwd=tmp_path)
         started.append(proc)
         return proc
 
