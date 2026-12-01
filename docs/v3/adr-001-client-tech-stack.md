@@ -2,7 +2,7 @@
 
 - **Status:** stack accepted by Marek on 2026-11-27 (Flutter).
   Notification mechanism 1 and the measurement spike accepted by Marek on
-  2026-12-01. Questions 2 and 4 below remain open
+  2026-12-01; questions 2 and 4 below answered the same day
 - **Date:** 2026-11-27
 - **Stage:** 0
 
@@ -168,9 +168,15 @@ beyond that.
 1. Accept Flutter? **Answered: yes (2026-11-27).**
 2. Is a Google/Firebase dependency acceptable at all (now or for iOS later), or
    is "no Google services" a principle of the project?
+   **Answered: no Google services in the Android app; iOS is decided at the iOS
+   stage (2026-12-01).**
 3. Is a persistent "connected to server" notification acceptable in 1.0?
    **Answered: yes, on condition of the measurement (2026-12-01).** The
    notification disappears when notifications are switched off in the app; the
    measurement runs at least 5 hours off the charger.
 4. Will mc-app ever be commercial (paid, in-app purchase, sold under the
-   company)? It decides which library licences are safe.
+   company)? It decides which library licences are safe. **Answered: assume it
+   is possible; only libraries without for-profit limits (2026-12-01).** On that
+   day pub.dev listed MIT, BSD-3-Clause or Apache-2.0 for every library proposed
+   here (`flutter_map` checked in its repository), and an unknown licence for
+   `flutter_blue_plus`.

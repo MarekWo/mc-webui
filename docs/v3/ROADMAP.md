@@ -63,7 +63,7 @@ later stages:
 |---|---|---|---|---|
 | 1 | Client stack | Flutter. **Accepted 2026-11-27** | [001](adr-001-client-tech-stack.md) | stage 4 |
 | 2 | Background notifications in 1.0 | Foreground service holding a WebSocket to the user's server; UnifiedPush/ntfy opt-in later; no FCM unless iOS forces it (row 3). **Foreground service accepted 2026-12-01, on condition of the phone measurement, which is the first work of stage 4** | [001](adr-001-client-tech-stack.md) | stages 3, 4 |
-| 3 | Is a Google/Firebase dependency ever acceptable? Will mc-app ever be commercial? | (Marek's call; affects library licences and the iOS push path) | [001](adr-001-client-tech-stack.md) | stage 4 |
+| 3 | Is a Google/Firebase dependency ever acceptable? Will mc-app ever be commercial? | No Google services in the Android app; the iOS push path stays open for the iOS stage. Commercial use is assumed possible, so no library limited for for-profit use. **Accepted 2026-12-01** | [001](adr-001-client-tech-stack.md) | stage 4 |
 | 4 | Protocol core | Python stays on the server; a Dart core is added in the app for direct mode; one client-side `MeshBackend` interface and one local data model. **Accepted 2026-11-27** | [002](adr-002-protocol-core.md) | stages 1, 3 |
 | 5 | Stance on meshcore-open (MIT Flutter client): reuse code, contribute, or independent | Decide at the direct-mode spike, not before 1.0 | [002](adr-002-protocol-core.md) | 1.x |
 | 6 | Auth model | Single-owner server, per-device tokens, QR pairing, owner password for the web UI, `owner`/`viewer` roles. **Accepted 2026-11-27** | [003](adr-003-server-api-auth.md) | stages 1, 3 |
