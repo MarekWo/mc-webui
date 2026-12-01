@@ -233,7 +233,9 @@ docker logs --tail 80 mc-webui 2>&1 | grep -A5 -E "Refusing to start|MigrationEr
 ## Changed
 - **2.x routes** (web UI and console) changed where they were wrong, their answers keep their
   shape: a channel or join never takes a slot the radio could not read; a setting the radio
-  refused is not stored; DM retries stop when another radio is connected; deleting a channel
+  refused is not stored; DM retries stop when another radio is connected, and count a
+  Direct (0 hops) path as a known one (direct interval, then the flood fallback unless Keep
+  path is on; before: every 60 s, never flooded); deleting a channel
   also deletes its messages stored under other slots; repeater and room sessions end when
   another radio connects; a path change is stored at once; the raw resend waits for a running
   channel send.

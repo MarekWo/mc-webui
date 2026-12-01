@@ -262,6 +262,27 @@ class TestScenariosToExhaustion:
         assert 'reset_path' not in device.commands.names()
         assert status_attempts(device)[-1] == (4, 4)
 
+    def test_a_zero_hop_path_is_a_path(self, device, db):
+        # live 2026-12-01: taken for "no path", it was tried direct every 60 s
+        # and never flooded (2.x still does)
+        add_contact(device, db, out_path='', out_path_len=0)
+        run(device)
+        assert timeouts(device) == [30, 30, 30, 30, 60]
+        assert device.commands.names() == ['send_msg'] * 4 + ['reset_path', 'send_msg']
+
+    def test_a_zero_hop_path_without_auto_flood_stays_direct(self, device, db):
+        add_contact(device, db, out_path='', out_path_len=0, no_auto_flood=True)
+        run(device)
+        assert attempts(device) == [0, 1, 2, 3]
+        assert 'reset_path' not in device.commands.names()
+
+    def test_a_zero_hop_path_with_configured_paths(self, device, db):
+        add_contact(device, db, out_path='', out_path_len=0, configured=[('aa', 1, True)])
+        run(device)
+        # 1 + 3 direct, 1 path x 3, 3 flood
+        assert timeouts(device) == [30] * 7 + [60] * 3
+        assert path_changes(device) == [('aa', 0), ('aa', 0)]   # rotation, then restore
+
     def test_s3_flood_first_then_rotation_then_restore_primary(self, device, db):
         add_contact(device, db, configured=[('aa', 1, True), ('bbcc', 2, False)])
         dm_id, _ = run(device)

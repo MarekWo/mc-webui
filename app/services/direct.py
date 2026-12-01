@@ -743,7 +743,9 @@ class DirectMessagingService(RadioService):
                 return
 
         contact_pubkey = contact.get('public_key', '').lower()
-        has_path = contact.get('out_path_len', -1) > 0
+        # 0 hops is a path too (a direct neighbour): the radio sends direct, and
+        # only a reset makes it flood. -1: none.
+        has_path = contact.get('out_path_len', -1) >= 0
 
         # Capture original device path for dedup (contact dict may mutate)
         original_out_path = contact.get('out_path', '').lower()

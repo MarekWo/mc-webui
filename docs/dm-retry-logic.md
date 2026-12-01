@@ -45,7 +45,7 @@ DM retry task started: dm_id=2107, scenario=S4, ..., wait=38s
 
 The app picks one of four strategies depending on two factors:
 
-1. **Does the contact have a known route?** (visible as a path in Contact Info, e.g. `5E->05->58->D1`)
+1. **Does the contact have a known route?** (visible as a path in Contact Info, e.g. `5E->05->58->D1`; **Direct**, 0 hops, is one too, since 3.0)
 2. **Are there extra configured paths?** (the "Paths" list in Contact Info)
 
 | | No configured paths | Has configured paths |
