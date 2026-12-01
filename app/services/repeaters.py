@@ -16,7 +16,10 @@ The operations of /api/v1 (app/services/repeater_admin.py) pass a
 lock, a check right before each command, and the radio's replies checked.
 Without one everything is as the 2.x routes and the console know it.
 """
+import hashlib
+import hmac
 import logging
+import os
 import threading
 import time
 from concurrent.futures import TimeoutError as FuturesTimeoutError
@@ -26,11 +29,12 @@ from typing import Any, Callable, Dict, Optional
 
 from app.domain.repeater_cli import (
     _parse_region_tree, _region_descendants, _region_tree_truncated, classify_set_reply,
-    parse_default_scope, read_get_reply, region_result, set_command,
+    parse_default_scope, read_get_reply, region_outcome, region_result, set_command,
 )
 from app.geo import sanitize_latlon
 from app.radio import repeater as radio_repeater
-from app.radio.commands import RadioError, RadioRejected, RadioTimeout, _event_failed, failure_kind
+from app.radio.commands import (NotConnected, RadioError, RadioRejected, RadioTimeout, _event_failed,
+                                failure_kind)
 from app.services.base import RadioBusy, RadioService, RequestSlot
 from app.services.operations import OperationCancelled
 
@@ -144,6 +148,7 @@ class RemoteCall:
     contact: Optional[Callable[[], dict]] = None    # -> the contact; None: by name or key
     wait: float = 30.0              # for the request slot
     abortable: bool = True          # a cancel ends the wait for a CLI reply too
+    sent: bool = False              # the last command was handed to the radio
 
     def cancelled(self) -> bool:
         return self.op is not None and self.op.cancel_requested
@@ -179,6 +184,11 @@ class RepeaterService(RadioService):
         self._session_radio: Dict[str, str] = {}
         self._stale: set = set()
         self._radio_seen = ''
+        # Which password a session was opened with, and which logins went
+        # unanswered lately: as keyed digests, never the passwords
+        self._digest_key = os.urandom(16)
+        self._session_digest: Dict[str, bytes] = {}
+        self._unanswered: Dict[str, Dict[bytes, float]] = {}
 
     # -- plumbing --------------------------------------------------------
 
@@ -225,7 +235,8 @@ class RepeaterService(RadioService):
         sessions of another one end. True when it is another one."""
         swapped = bool(self._radio_seen and radio and self._radio_seen != radio)
         if swapped:
-            for d in (self.sessions, self._session_radio, self._late):
+            for d in (self.sessions, self._session_radio, self._late, self._session_digest,
+                      self._unanswered):
                 d.clear()
             self._stale = set()
         if radio:
@@ -236,7 +247,33 @@ class RepeaterService(RadioService):
         key = (public_key or '').lower()
         self.sessions.pop(key, None)
         self._session_radio.pop(key, None)
+        self._session_digest.pop(key, None)
         self._stale.discard(key)
+
+    # -- which password ---------------------------------------------------
+
+    def _digest(self, password: str) -> bytes:
+        return hmac.new(self._digest_key, (password or '').encode('utf-8', 'replace'),
+                        hashlib.sha256).digest()
+
+    def opened_with(self, public_key: str, password: str) -> bool:
+        """The session was opened with this password (known for certain)."""
+        return bool(password) and self.session(public_key) is not None and hmac.compare_digest(
+            self._session_digest.get((public_key or '').lower(), b''), self._digest(password))
+
+    def login_unsure(self, public_key: str, password: str) -> bool:
+        """A login with another password went unanswered within LATE_REPLY: an
+        answer that comes now may be the one to that (it names no request)."""
+        now, mine = time.time(), self._digest(password)
+        tried = self._unanswered.get((public_key or '').lower(), {})
+        return any(d != mine and now - at <= LATE_REPLY for d, at in list(tried.items()))
+
+    def _note_unanswered(self, key: str, password: str) -> None:
+        now = time.time()
+        tried = {d: at for d, at in self._unanswered.get(key, {}).items()
+                 if now - at <= LATE_REPLY}
+        tried[self._digest(password)] = now
+        self._unanswered[key] = tried
 
     def offer_cli_reply(self, prefix: str, text: str) -> bool:
         """A txt_type=1 DM arrived: hand it to the waiting cli() call if it is the one."""
@@ -263,6 +300,7 @@ class RepeaterService(RadioService):
         lock (its reply names no command): the event, also of a failure."""
         with self._radio._send_lock:
             mc = call.guard()
+            call.sent = True
             try:
                 return self._radio.execute(make(mc.commands), timeout=SEND_TIMEOUT)
             except FuturesTimeoutError:
@@ -281,16 +319,22 @@ class RepeaterService(RadioService):
         with self._locked(call):
             mc = self.mc if call is None else call.guard()
             radio = self._live_radio()
+            pubkey = (contact.get('public_key') or '').lower()
+            unsure = self.login_unsure(pubkey, password)
             try:
                 result = self._radio.execute(radio_repeater.login(mc, contact, password),
                                              timeout=75)
             except Exception as e:
                 logger.error(f"Repeater login failed: {e}")
+                if not isinstance(e, NotConnected):
+                    self._note_unanswered(pubkey, password)
                 if call is not None and isinstance(e, FuturesTimeoutError) \
                         and not isinstance(e, RadioError):
                     raise RadioTimeout('no answer from the radio') from None
                 raise
             if not result.get('success'):
+                if result.get('timeout') or result.get('lost'):
+                    self._note_unanswered(pubkey, password)
                 if result.get('timeout') or (call is not None and result.get('lost')):
                     raise RadioTimeout(result['error'])
                 raise RadioRejected(result['error'])
@@ -298,8 +342,11 @@ class RepeaterService(RadioService):
                 call.guard()        # the radio that is there now is the one that logged in
             elif radio and self._live_radio() not in ('', radio):
                 raise RadioRejected('The radio changed during the login')
-            pubkey = (contact.get('public_key') or '').lower()
             self._stale.discard(pubkey)
+            if unsure:
+                self._session_digest.pop(pubkey, None)
+            else:
+                self._session_digest[pubkey] = self._digest(password)
             self._session_radio[pubkey] = radio
             self.sessions[pubkey] = {
                 'is_admin': result.get('is_admin', False),
@@ -332,7 +379,6 @@ class RepeaterService(RadioService):
         """Fire-and-forget command (the reply arrives as a DM). Returns the display name."""
         contact = self._contact(name_or_key)
         with self._locked():
-            self._late.pop((contact.get('public_key') or '')[:12].lower(), None)
             self._run('Repeater cmd', lambda: self.mc.commands.send_cmd(contact, cmd), 15)
         return contact.get('adv_name', name_or_key)
 
@@ -350,14 +396,16 @@ class RepeaterService(RadioService):
             try:
                 started = time.time()
                 sent = True
+                if call is not None:
+                    call.sent = False
                 if call is None:
                     res = self._run('repeater_cmd_wait',
                                     lambda: self.mc.commands.send_cmd(contact, cmd), 15)
                 else:
                     res = self._send(call, lambda c: c.send_cmd(contact, cmd))
-                    self._expect_late(prefix)
                     if _event_failed(res):
                         if res is not None and failure_kind(res) == 'device':
+                            call.sent = False
                             raise _failure(res, 'command')
                         sent = False        # the answer was lost, the command maybe not
                 wait_s = 30.0
@@ -373,9 +421,10 @@ class RepeaterService(RadioService):
                 timed_out.sent = sent
                 raise timed_out
             finally:
-                self.cli_waiter = None
-                if call is not None:
+                # Before the waiter goes: a reply between the two is dropped too
+                if call is not None and call.sent and not waiter['event'].is_set():
                     self._expect_late(prefix)
+                self.cli_waiter = None
 
     @staticmethod
     def _wait_reply(event, seconds: float, call: Optional[RemoteCall]) -> bool:
@@ -466,7 +515,9 @@ class RepeaterService(RadioService):
         failed default read is reported next to the tree, not over it.
         """
         raw = self.cli(name_or_key, 'region', timeout=FIELD_TIMEOUT, call=call)['reply'] or ''
-        if raw.strip().lower().startswith('err'):
+        # Every tree begins with the wildcard root
+        if raw.strip().lower().startswith('err') or (
+                call is not None and not raw.lstrip().startswith('*')):
             raise RepeaterRefused(raw.strip())
         payload = {'entries': _parse_region_tree(raw), 'truncated': _region_tree_truncated(raw),
                    'raw': raw}
@@ -474,6 +525,8 @@ class RepeaterService(RadioService):
             reply = self.cli(name_or_key, 'region default', timeout=FIELD_TIMEOUT,
                              call=call)['reply']
         except Exception as e:
+            if call is not None and (not isinstance(e, RadioError) or isinstance(e, NotConnected)):
+                raise           # cancelled, revoked, another radio, no session
             payload['default_error'] = str(e) or 'Request failed'
         else:
             kind, value = parse_default_scope(reply)
@@ -501,6 +554,8 @@ class RepeaterService(RadioService):
         Raises RegionMoveRefused for a move refused up front.
         """
         tree = self.cli(name_or_key, 'region', timeout=FIELD_TIMEOUT, call=call)
+        if call is not None and not (tree['reply'] or '').lstrip().startswith('*'):
+            return {**region_result('move', 'region', tree['reply']), 'ok': False, 'dirty': False}
         entries = _parse_region_tree(tree['reply'] or '')
         by_name = {e['name']: e for e in entries}
         if name not in by_name:
@@ -517,6 +572,8 @@ class RepeaterService(RadioService):
         cmd = f'region put {name} {parent}' if parent else f'region put {name}'
         result = self.cli(name_or_key, cmd, timeout=FIELD_TIMEOUT, call=call)
         payload = region_result('move', cmd, result['reply'], result.get('elapsed_ms'))
+        if call is not None and region_outcome('move', payload['reply']) != 'applied':
+            return {**payload, 'ok': False, 'dirty': False}
         if not (payload['ok'] and was_denied):
             return payload
 
@@ -528,6 +585,8 @@ class RepeaterService(RadioService):
                                       timeout=FIELD_TIMEOUT, call=call)['reply'] or '').strip()
             restore_error = None
         except Exception as e:
+            if call is not None and not isinstance(e, RadioError):
+                raise
             restore_reply, restore_error = '', (str(e) or 'Request failed')
         if restore_error is None and restore_reply.lower().startswith('ok'):
             payload['flood_restored'] = True

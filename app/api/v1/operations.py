@@ -82,9 +82,10 @@ def start_operation():
     manager = _manager()
     if not manager.is_connected:
         raise NotConnected('the radio is not connected')
-    op = manager.capabilities.start(kind, params,
-                                    started_by=principal_key(current_principal()),
-                                    expect=expected())
+    principal, auth = current_principal(), current_app.auth
+    op = manager.capabilities.start(kind, params, started_by=principal_key(principal),
+                                    expect=expected(),
+                                    authorised=lambda: auth.still_owner(principal))
     if cap.quick:
         manager.operations.wait(op.id, QUICK_WAIT)
         if op.done.is_set():

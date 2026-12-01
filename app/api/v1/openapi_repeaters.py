@@ -11,13 +11,16 @@ from app.services.repeaters import REPEATER_ACTIONS
 _KEY = {**S, 'description': '64 hex'}
 _PASSWORD = {**NS, 'maxLength': MAX_PASSWORD, 'description': f'Write-only; at most {MAX_PASSWORD} '
              'bytes, as the firmware keeps them. Null or empty: none is saved'}
-_OUTCOME = {'type': 'string', 'enum': ['applied', 'refused'],
-            'description': 'By the reply; nothing is read back'}
+_OUTCOMES = ['applied', 'refused', 'unsupported', 'failed']
+_OUTCOME = {'type': 'string', 'enum': _OUTCOMES,
+            'description': 'By the reply; nothing is read back. unsupported: the node does not '
+            'know the command; failed: a reply that means nothing known'}
 _MESSAGE = {**NS, 'description': 'What the node said, for people'}
 _FIELD_ERROR = {**NS, 'description': 'Of a failed field: refused, empty_reply, unexpected_reply, '
                 'radio_timeout (the node did not answer: a write may have been done), '
                 'radio_rejected, radio_busy, not_connected, radio_changed, not_on_device, '
-                'login_required, admin_required, cancelled (not tried), failed'}
+                'login_required, admin_required, not_tried (an earlier field was not answered, or '
+                'all that is left would fail), cancelled (not tried), failed'}
 
 SCHEMAS.update({
     'RepeaterSession': obj({
@@ -64,6 +67,9 @@ SCHEMAS.update({
         'is_admin': B, 'permissions': NI,
         'node_time': {**NN, 'description': "The node's clock at the login, unix seconds"},
         'logged_in_at': NN, 'password_saved': B,
+        'warning': {**NS, 'description': 'not_saved: save was asked for and not done: only the guest '
+                    'role of a room, or a login with another password went unanswered in the '
+                    'last two minutes, so this answer may be its. Log in again later to save'},
     }),
     'RepeaterLogoutResult': obj({'logged_out': B}),
     'RepeaterStatusResult': obj({
@@ -124,6 +130,11 @@ SCHEMAS.update({
         'fields': {'type': 'object', 'additionalProperties': ref('RepeaterSettingWritten')},
         'saved_password': {**nullable({'type': 'string', 'enum': ['updated', 'not_stored']}),
                            'description': 'A saved password follows a changed admin password'},
+        'room_password': {**nullable({'type': 'string', 'enum': ['updated', 'not_stored']}),
+                          'description': "A room's own saved password, when it is the one in use"},
+        'warning': {**nullable({'type': 'string', 'enum': ['auto_login_off', 'auto_login_left_on']}),
+                    'description': 'room_password not_stored: auto-login was (or could not be) '
+                    'switched off'},
     }),
     'RepeaterSettingWritten': obj({
         'status': {'type': 'string', 'enum': ['applied', 'reboot_required', 'unsupported',
@@ -167,15 +178,19 @@ SCHEMAS.update({
     }, required=['public_key', 'action']),
     'RepeaterActionResult': obj({
         'action': S,
-        'outcome': {'type': 'string', 'enum': ['applied', 'refused', 'sent'],
+        'outcome': {'type': 'string', 'enum': _OUTCOMES + ['sent'],
                     'description': 'sent: reboot and poweroff are not answered'},
         'message': _MESSAGE,
     }),
     'RepeaterCliParams': obj({
+        'confirm_name': {**NS, 'description': 'The name of the node, for commands it may not come '
+                         'back from: poweroff, shutdown, erase, start ota, clkreboot, tempradio, '
+                         'set radio, set freq, set prv.key (400 without). region load is never '
+                         'sent: the node would swallow every later command'},
         'public_key': _KEY,
         'command': {**S, 'maxLength': MAX_COMMAND, 'description': f'At most {MAX_COMMAND} bytes '
-                    'in one line'},
-    }),
+                    'in one line, one less with a radio before companion firmware 1.16'},
+    }, required=['public_key', 'command']),
     'RepeaterCliResult': obj({
         'reply': {**S, 'description': 'At most 160 bytes; a changed admin password is masked'},
         'elapsed_ms': I,
@@ -216,8 +231,9 @@ of the same kind runs for the same node. All of them wait for the radio's one re
 30 s the operation fails with RadioBusy. RadioTimeout: the node did not answer, which is also what
 a wrong password looks like; a command may have been carried out. Failures of sensitive kinds
 have only an error_type (RadioTimeout, RadioRejected, RadioBusy, LoginRequired, AdminRequired,
-RadioChanged, NotOnDevice, RepeaterRefused, NotConnected). settings.*: operation.progress info is
+RadioChanged, NotOnDevice, RepeaterRefused, NotConnected, Revoked: whoever started it was
+revoked, signed out or is no owner any more; asked before every command). settings.*: operation.progress info is
 {field, status, done, total}; a cancel stops before the next field and the operation succeeds
-with the untried ones failed (cancelled). A repeater.login to a room counts for its chat too;
+with the untried ones failed (cancelled); a field that is not answered ends it too (not_tried). A repeater.login to a room counts for its chat too;
 repeater.logout ends that session but leaves its auto-login on (POST /rooms/{public_key}/logout
 switches it off).'''

@@ -261,17 +261,25 @@ def _remote_region(p):
     return {'action': action, 'name': names['name'], 'parent': parent, 'command': command}
 
 
-def _remote_action(p):
-    from app.services.repeaters import REPEATER_ACTIONS
+def _confirm_param(p):
     confirm = p.get('confirm_name')
     if confirm is not None and (not isinstance(confirm, str) or len(confirm) > 100):
         raise ValueError('confirm_name must be a string')
-    return {'action': _one_of(p, 'action', tuple(REPEATER_ACTIONS)), 'confirm_name': confirm}
+    return {'confirm_name': confirm}
+
+
+def _remote_action(p):
+    from app.services.repeaters import REPEATER_ACTIONS
+    return {'action': _one_of(p, 'action', tuple(REPEATER_ACTIONS)), **_confirm_param(p)}
 
 
 def _remote_cli(p):
-    from app.domain.repeater_cli import check_cli_text
-    return {'command': check_cli_text(p.get('command'))}
+    from app.domain.repeater_cli import check_cli_text, cli_refusal
+    command = check_cli_text(p.get('command'))
+    refusal = cli_refusal(command)
+    if refusal:
+        raise ValueError(refusal)
+    return {'command': command, **_confirm_param(p)}
 
 
 def _remote_kinds():
@@ -302,12 +310,12 @@ def _remote_kinds():
         kind('neighbour_remove', 'neighbour_remove', _remote_neighbour, rooms=False, **secret),
         kind('settings.read', 'read_settings', _remote_read, progress=True, cancellable=True,
              **secret),
-        kind('settings.write', 'write_settings', _remote_write, progress=True, cancellable=True,
-             **secret),
+        kind('settings.write', 'write_settings', _remote_write, check='check_write', progress=True,
+             cancellable=True, sensitive=True),
         kind('regions.read', 'read_regions', cancellable=True, **secret),
         kind('regions.edit', 'edit_region', _remote_region, **secret),
         kind('action', 'action', _remote_action, check='check_action', sensitive=True),
-        kind('cli', 'cli', _remote_cli, **secret),
+        kind('cli', 'cli', _remote_cli, check='check_cli', sensitive=True),
     )
 
 
@@ -378,13 +386,15 @@ class CapabilityCatalogue:
                 (CAPABILITIES[k] for k in sorted(CAPABILITIES))]
 
     def start(self, kind: str, params: Optional[dict] = None, started_by: Optional[str] = None,
-              expect=None):
+              expect=None, authorised=None):
         """Validate and submit; returns the Operation. Unknown kind ->
         LookupError; bad params -> ValueError; caps -> TooManyOperations;
         what ``check`` raises (LoginRequired...): nothing was started.
         ``expect`` (Expected): what the request saw. The operation fails with
         RadioChanged when the radio is another one by the time it runs; the
-        kinds that change the radio check it again before each command."""
+        kinds that change the radio check it again before each command.
+        ``authorised``: () -> bool, whether whoever started it still may; the
+        repeater.* kinds ask before each command."""
         cap = CAPABILITIES.get(kind)
         if cap is None:
             raise LookupError(f'Unknown operation kind {kind!r}')
@@ -403,4 +413,4 @@ class CapabilityCatalogue:
         return dm.operations.submit(kind, cap.target(p), run,
                                     cancellable=cap.cancellable, sensitive=cap.sensitive,
                                     started_by=started_by, expect=expect,
-                                    exclusive=cap.exclusive)
+                                    exclusive=cap.exclusive, authorised=authorised)

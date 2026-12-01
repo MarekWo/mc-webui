@@ -2707,6 +2707,8 @@
             "enum": [
               "applied",
               "refused",
+              "unsupported",
+              "failed",
               "sent"
             ],
             "type": "string"
@@ -2722,8 +2724,13 @@
       "RepeaterCliParams": {
         "properties": {
           "command": {
-            "description": "At most 160 bytes in one line",
+            "description": "At most 160 bytes in one line, one less with a radio before companion firmware 1.16",
             "maxLength": 160,
+            "type": "string"
+          },
+          "confirm_name": {
+            "description": "The name of the node, for commands it may not come back from: poweroff, shutdown, erase, start ota, clkreboot, tempradio, set radio, set freq, set prv.key (400 without). region load is never sent: the node would swallow every later command",
+            "nullable": true,
             "type": "string"
           },
           "public_key": {
@@ -2883,6 +2890,11 @@
               "guest"
             ],
             "type": "string"
+          },
+          "warning": {
+            "description": "not_saved: save was asked for and not done: only the guest role of a room, or a login with another password went unanswered in the last two minutes, so this answer may be its. Log in again later to save",
+            "nullable": true,
+            "type": "string"
           }
         },
         "required": [
@@ -2891,7 +2903,8 @@
           "node_time",
           "password_saved",
           "permissions",
-          "role"
+          "role",
+          "warning"
         ],
         "type": "object"
       },
@@ -2977,10 +2990,12 @@
             "type": "string"
           },
           "outcome": {
-            "description": "By the reply; nothing is read back",
+            "description": "By the reply; nothing is read back. unsupported: the node does not know the command; failed: a reply that means nothing known",
             "enum": [
               "applied",
-              "refused"
+              "refused",
+              "unsupported",
+              "failed"
             ],
             "type": "string"
           }
@@ -3108,10 +3123,12 @@
             "type": "string"
           },
           "outcome": {
-            "description": "By the reply; nothing is read back",
+            "description": "By the reply; nothing is read back. unsupported: the node does not know the command; failed: a reply that means nothing known",
             "enum": [
               "applied",
-              "refused"
+              "refused",
+              "unsupported",
+              "failed"
             ],
             "type": "string"
           },
@@ -3202,7 +3219,7 @@
       "RepeaterSettingRead": {
         "properties": {
           "error": {
-            "description": "Of a failed field: refused, empty_reply, unexpected_reply, radio_timeout (the node did not answer: a write may have been done), radio_rejected, radio_busy, not_connected, radio_changed, not_on_device, login_required, admin_required, cancelled (not tried), failed",
+            "description": "Of a failed field: refused, empty_reply, unexpected_reply, radio_timeout (the node did not answer: a write may have been done), radio_rejected, radio_busy, not_connected, radio_changed, not_on_device, login_required, admin_required, not_tried (an earlier field was not answered, or all that is left would fail), cancelled (not tried), failed",
             "nullable": true,
             "type": "string"
           },
@@ -3231,7 +3248,7 @@
       "RepeaterSettingWritten": {
         "properties": {
           "error": {
-            "description": "Of a failed field: refused, empty_reply, unexpected_reply, radio_timeout (the node did not answer: a write may have been done), radio_rejected, radio_busy, not_connected, radio_changed, not_on_device, login_required, admin_required, cancelled (not tried), failed",
+            "description": "Of a failed field: refused, empty_reply, unexpected_reply, radio_timeout (the node did not answer: a write may have been done), radio_rejected, radio_busy, not_connected, radio_changed, not_on_device, login_required, admin_required, not_tried (an earlier field was not answered, or all that is left would fail), cancelled (not tried), failed",
             "nullable": true,
             "type": "string"
           },
@@ -3347,6 +3364,16 @@
             },
             "type": "object"
           },
+          "room_password": {
+            "description": "A room's own saved password, when it is the one in use",
+            "enum": [
+              "updated",
+              "not_stored",
+              null
+            ],
+            "nullable": true,
+            "type": "string"
+          },
           "saved_password": {
             "description": "A saved password follows a changed admin password",
             "enum": [
@@ -3356,11 +3383,23 @@
             ],
             "nullable": true,
             "type": "string"
+          },
+          "warning": {
+            "description": "room_password not_stored: auto-login was (or could not be) switched off",
+            "enum": [
+              "auto_login_off",
+              "auto_login_left_on",
+              null
+            ],
+            "nullable": true,
+            "type": "string"
           }
         },
         "required": [
           "fields",
-          "saved_password"
+          "room_password",
+          "saved_password",
+          "warning"
         ],
         "type": "object"
       },
@@ -7793,7 +7832,7 @@
         "x-mc-role": "owner"
       },
       "post": {
-        "description": "Validates first (400 starts nothing). 202 with the running operation; a quick kind finished within 5 s is answered 200 with its outcome, succeeded or failed. Follow operation.* events or poll GET. device.configure: radio {freq, bw, sf, cr, repeat?}; with client repeat on the firmware takes only its repeat frequencies. repeat absent: kept; false: turned off.\n\nrepeater.* (GET /repeaters; also for room servers, by their key): params and results are the\ncomponent schemas Repeater<Kind>Params (RepeaterTarget where there is none) and\nRepeater<Kind>Result: login, logout, status, telemetry, neighbours, neighbour_remove, clock,\nsettings.read, settings.write, regions.read, regions.edit, action, cli.\n409 before anything starts: login_required, admin_required, password_required,\npassword_unreadable, not_on_device (the node is not a contact on the radio). 400 for what a room\nserver does not have (neighbours, neighbour_remove, clock). 429 too_many_operations also while one\nof the same kind runs for the same node. All of them wait for the radio's one request slot: after\n30 s the operation fails with RadioBusy. RadioTimeout: the node did not answer, which is also what\na wrong password looks like; a command may have been carried out. Failures of sensitive kinds\nhave only an error_type (RadioTimeout, RadioRejected, RadioBusy, LoginRequired, AdminRequired,\nRadioChanged, NotOnDevice, RepeaterRefused, NotConnected). settings.*: operation.progress info is\n{field, status, done, total}; a cancel stops before the next field and the operation succeeds\nwith the untried ones failed (cancelled). A repeater.login to a room counts for its chat too;\nrepeater.logout ends that session but leaves its auto-login on (POST /rooms/{public_key}/logout\nswitches it off).",
+        "description": "Validates first (400 starts nothing). 202 with the running operation; a quick kind finished within 5 s is answered 200 with its outcome, succeeded or failed. Follow operation.* events or poll GET. device.configure: radio {freq, bw, sf, cr, repeat?}; with client repeat on the firmware takes only its repeat frequencies. repeat absent: kept; false: turned off.\n\nrepeater.* (GET /repeaters; also for room servers, by their key): params and results are the\ncomponent schemas Repeater<Kind>Params (RepeaterTarget where there is none) and\nRepeater<Kind>Result: login, logout, status, telemetry, neighbours, neighbour_remove, clock,\nsettings.read, settings.write, regions.read, regions.edit, action, cli.\n409 before anything starts: login_required, admin_required, password_required,\npassword_unreadable, not_on_device (the node is not a contact on the radio). 400 for what a room\nserver does not have (neighbours, neighbour_remove, clock). 429 too_many_operations also while one\nof the same kind runs for the same node. All of them wait for the radio's one request slot: after\n30 s the operation fails with RadioBusy. RadioTimeout: the node did not answer, which is also what\na wrong password looks like; a command may have been carried out. Failures of sensitive kinds\nhave only an error_type (RadioTimeout, RadioRejected, RadioBusy, LoginRequired, AdminRequired,\nRadioChanged, NotOnDevice, RepeaterRefused, NotConnected, Revoked: whoever started it was\nrevoked, signed out or is no owner any more; asked before every command). settings.*: operation.progress info is\n{field, status, done, total}; a cancel stops before the next field and the operation succeeds\nwith the untried ones failed (cancelled); a field that is not answered ends it too (not_tried). A repeater.login to a room counts for its chat too;\nrepeater.logout ends that session but leaves its auto-login on (POST /rooms/{public_key}/logout\nswitches it off).",
         "operationId": "startOperation",
         "parameters": [
           {

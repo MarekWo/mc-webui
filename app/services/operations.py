@@ -87,6 +87,7 @@ class Operation:
     journal: bool = False
     started_by: Optional[str] = None
     expect: Any = None              # app/services/sends.py Expected: what the request saw
+    authorised: Any = None          # () -> bool: may whoever started it still do so
     cancel_requested: bool = False
     done: threading.Event = field(default_factory=threading.Event, repr=False)
     _cancel_hooks: List[Callable[[], Any]] = field(default_factory=list, repr=False)
@@ -139,11 +140,12 @@ class OperationRegistry:
     # -- lifecycle -------------------------------------------------------
 
     def _start(self, kind, target, *, cancellable=False, sensitive=False, journal=False,
-               started_by=None, limit=False, expect=None, exclusive=False) -> Operation:
+               started_by=None, limit=False, expect=None, exclusive=False,
+               authorised=None) -> Operation:
         op = Operation(id=f'{next(self._seq)}-{uuid.uuid4().hex[:12]}', kind=kind,
                        target=target, created_at=self._now(), cancellable=cancellable,
                        sensitive=sensitive, journal=journal, started_by=started_by,
-                       expect=expect)
+                       expect=expect, authorised=authorised)
         with self._lock:
             if limit:
                 running = [o for o in self._ops.values() if o.state == RUNNING]
@@ -226,13 +228,14 @@ class OperationRegistry:
     def submit(self, kind: str, target: Optional[str], fn: Callable[[Operation], Any], *,
                cancellable: bool = False, sensitive: bool = False, journal: bool = True,
                started_by: Optional[str] = None, expect=None,
-               exclusive: bool = False) -> Operation:
+               exclusive: bool = False,
+               authorised: Optional[Callable[[], bool]] = None) -> Operation:
         """Start ``fn(op)`` on its own daemon thread; return the operation at
         once. Refuses with TooManyOperations past the caps; ``exclusive``: also
         while one of this kind runs for the same target."""
         op = self._start(kind, target, cancellable=cancellable, sensitive=sensitive,
                          journal=journal, started_by=started_by, limit=True, expect=expect,
-                         exclusive=exclusive)
+                         exclusive=exclusive, authorised=authorised)
 
         def body():
             try:

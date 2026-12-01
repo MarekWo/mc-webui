@@ -284,6 +284,29 @@ def region_result(action, cmd, reply, elapsed_ms=None):
             'dirty': ok and action in _REGION_DIRTYING, 'elapsed_ms': elapsed_ms}
 
 
+def reply_outcome(reply):
+    """applied | refused | unsupported | failed (a reply nobody knows)."""
+    low = (reply or '').strip().lower()
+    if low.startswith('ok'):
+        return 'applied'
+    if low.startswith('unknown command') or _reply_is_unsupported(reply):
+        return 'unsupported'
+    return 'refused' if low.lstrip('(').startswith(('err', 'error')) else 'failed'
+
+
+def region_outcome(action, reply):
+    """As reply_outcome, with what the firmware answers to each edit."""
+    low = (reply or '').strip().lower()
+    said = {'set_home': 'home is now ', 'set_default': 'default scope is now ',
+            'clear_default': 'default scope is now <null>'}.get(action)
+    if said is None:
+        return reply_outcome(reply)
+    if low.startswith(said.strip()) and (action != 'set_default' or '<null>' not in low):
+        return 'applied'
+    outcome = reply_outcome(reply)
+    return 'failed' if outcome == 'applied' else outcome
+
+
 def neighbour_prefix_error(prefix):
     """Why ``prefix`` is no neighbour prefix, or None.
 
@@ -308,7 +331,8 @@ def repeater_clock(data):
 # Limits of firmware 1.18 (NodePrefs, sendLogin, MAX_TEXT_LEN), in bytes
 
 MAX_PASSWORD = 15
-MAX_COMMAND = 160
+MAX_COMMAND = 160               # companion firmware code 13 and newer (frames of 176 bytes)
+MAX_COMMAND_OLD = 159           # before: frames of 172 bytes, 13 of them not text
 MAX_NODE_NAME = 31
 SECRET_FIELDS = frozenset({'password', 'guest.password'})
 SETTING_FIELDS = tuple(f for fields in REPEATER_SETTINGS_FIELDS.values() for f in fields)
@@ -335,6 +359,55 @@ def check_password(value, name='password'):
     return value
 
 
+def max_command(firmware_code):
+    """Bytes of CLI text one frame to the radio holds. A longer frame is cut
+    off without a word, so an unknown radio counts as an old one."""
+    new = isinstance(firmware_code, int) and firmware_code >= 13
+    return MAX_COMMAND if new else MAX_COMMAND_OLD
+
+
+def check_command_length(command, firmware_code):
+    limit = max_command(firmware_code)
+    if len(command.encode('utf-8')) > limit:
+        raise ValueError(f'this radio sends at most {limit} bytes per command')
+
+
+# What a remote node may not come back from: off for good, unreachable, or with
+# another key. As the firmware matches: prefixes, case-sensitive (here not).
+_LOCK_OUT = ('poweroff', 'shutdown', 'erase', 'start ota', 'clkreboot', 'tempradio', 'set radio ',
+             'set freq ', 'set prv.key')
+
+
+def _firmware_text(command):
+    """A command as the node's firmware reads it: without leading blanks and
+    the optional two-byte prefix (`XX|`)."""
+    raw = command.encode('utf-8').lstrip(b' ')
+    while raw[2:3] == b'|':
+        raw = raw[3:].lstrip(b' ')
+    return b' '.join(raw.split()).decode('utf-8', 'replace').lower()
+
+
+def cli_refusal(command):
+    """Why a command is never sent, or None."""
+    words = _firmware_text(command).split(' ')
+    if len(words) > 1 and words[0].startswith('region') and words[1] == 'load':
+        # Every later command would be read as a line of the list
+        return 'region load swallows every command that follows it: use regions.edit'
+    return None
+
+
+def cli_needs_name(command):
+    return (_firmware_text(command) + ' ').startswith(_LOCK_OUT)
+
+
+_NOT_NUMBERS = ('name', 'owner.info', 'password', 'guest.password')
+
+
+def _not_finite(text):
+    parts = text.lower().replace(',', ' ').split()
+    return any(p.lstrip('+-').startswith(('nan', 'inf')) for p in parts)
+
+
 def check_cli_text(value, name='command'):
     """One command as the radio takes it; ValueError, without the text in it."""
     text = value.strip() if isinstance(value, str) else ''
@@ -348,6 +421,9 @@ def check_setting(field, value):
     if isinstance(value, bool) or not isinstance(value, (str, int, float)):
         raise ValueError(f'{field} must be a string or a number')
     text = str(value)
+    if (isinstance(value, float) and value - value != 0) or (
+            field not in _NOT_NUMBERS and _not_finite(text)):
+        raise ValueError(f'{field} must be finite')
     if _has_control(text):
         raise ValueError(f'{field} must not hold control characters')
     if field in SECRET_FIELDS:

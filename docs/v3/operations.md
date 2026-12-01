@@ -43,7 +43,7 @@ repeater query, a CLI command. It gets an id at once; its state changes are even
 | `device.sync_clock` | – | as above, `outcome`: `set`, `in_sync`, `ahead` | no | forward only: `ahead` (> 30 s) sends nothing and needs a reboot |
 | `device.cli` | `command` | `{reply}` (redacted) | no | sensitive: never pushed over the WebSocket |
 | `repeater.mma`, `repeater.acl`, `repeater.owner` | `contact` | library data | no | request slot; no login checked (`mma`: the last hour) |
-| `repeater.login` | `public_key`, `password?` (absent: the saved one; empty: blank), `save?` | `{role, is_admin, permissions, node_time, logged_in_at, password_saved}` | no | sensitive |
+| `repeater.login` | `public_key`, `password?` (absent: the saved one; empty: blank), `save?` | `{role, is_admin, permissions, node_time, logged_in_at, password_saved, warning}` | no | sensitive |
 | `repeater.logout` | `public_key` | `{logged_out}` | no | quick; local: the node keeps the ACL entry |
 | `repeater.status` | `public_key` | battery, radio and packet counters (`RepeaterStatusResult`) | yes | login |
 | `repeater.telemetry` | `public_key` | `{lpp}` | yes | login |
@@ -51,11 +51,11 @@ repeater query, a CLI command. It gets an id at once; its state changes are even
 | `repeater.clock` | `public_key` | `{repeater_time, server_time, offset}` | yes | login; not rooms |
 | `repeater.neighbour_remove` | `public_key`, `prefix` or `all: true` | `{all, outcome, message}` | no | admin, sensitive; not rooms |
 | `repeater.settings.read` | `public_key`, `fields` | `{fields: {name: {status, value, error}}}` | between fields | admin, sensitive (`guest.password`) |
-| `repeater.settings.write` | `public_key`, `values` | `{fields: {name: {status, error, message}}, saved_password}` | between fields | admin, sensitive |
+| `repeater.settings.write` | `public_key`, `values` | `{fields: {name: {status, error, message}}, saved_password, room_password, warning}` | between fields | admin, sensitive |
 | `repeater.regions.read` | `public_key` | `{entries, truncated, default_known, default_scope}` | yes | admin, sensitive |
 | `repeater.regions.edit` | `public_key`, `action`, `name?`, `parent?` | `{action, name, parent, outcome, message, unsaved, flood_restored}` | no | admin, sensitive |
 | `repeater.action` | `public_key`, `action`, `confirm_name?` | `{action, outcome, message}` | no | admin, sensitive |
-| `repeater.cli` | `public_key`, `command` | `{reply, elapsed_ms}` | no | admin, sensitive |
+| `repeater.cli` | `public_key`, `command`, `confirm_name?` | `{reply, elapsed_ms}` | no | admin, sensitive |
 | `room.login` | `public_key`, `password`, `save` | role; a warning when a guest-only login was not saved | no | sensitive; password never recorded |
 | `contacts.approve` | `public_keys` (1 to 100) | `{outcomes: [{public_key, outcome}]}` | yes | progress per contact; `POST /contacts/pending/approve` |
 | `dm.cancel_retry` | `dm_id` | `{dm_id, cancelled}` | no | 404 when no retry runs |
@@ -104,7 +104,9 @@ are contacts on the radio.
   request saw are checked again right before every command (also between two fields).
   Failure types: `RadioTimeout`, `RadioRejected`, `RadioBusy` (the slot, after 30 s),
   `LoginRequired`, `AdminRequired`, `RadioChanged`, `NotOnDevice`, `NotConnected`,
-  `RepeaterRefused` (the region tree). One operation of a kind per node at a time (429), a
+  `RepeaterRefused` (the region tree), `Revoked`. Right before every command it is also
+  asked whether whoever started the operation still is an owner (device revoked, role
+  changed, session ended): `Revoked`, nothing more is sent. One operation of a kind per node at a time (429), a
   2.x request of that kind counts.
 - **Sessions** are in memory, shared by 2.x, rooms and v1. They are `stale` after a
   reconnect of the radio, and gone when another radio is connected (2.x too).
@@ -114,21 +116,41 @@ are contacts on the radio.
   may be another command's. It can also be taken for the answer of the next command to
   the same node (as in 2.x): only the reply to `password` can be checked (it repeats the
   password, which must be ours), and a reply that comes when nothing waits any more is
-  dropped for 120 s instead of being stored as a message.
+  dropped for 120 s after a command that was sent and not answered, instead of being
+  stored as a message. That holds for the reply to a console `cmd` to the same node too.
+  Possible improvement: the firmware repeats an `XX|` in front of a command in its reply,
+  which would tell replies apart. Not used: it could not be tried on a radio, and a full
+  region tree behind it may not fit the reply buffer of the node.
+- **Saving a password at login**: an answer to a login names no request. While a login with
+  another password to that node has gone unanswered in the last 120 s, `save` is not
+  honoured (`warning: not_saved`): log in again later. In memory; a restart forgets it.
 - **Limits** (firmware 1.18): passwords 15 bytes (longer ones are cut without a word),
-  names 31, a whole command 160, no control characters. `neighbour_remove` without a
-  prefix needs `all`.
+  names 31, a whole command 160 (159 with a companion before firmware code 13, or one that
+  has not said: its frames would cut the last byte off), no control characters, finite
+  numbers. `neighbour_remove` without a prefix needs `all`.
+- **`cli`** never sends `region load` (the node reads every later command as a line of the
+  list, until a blank one). Commands a node may not come back from need `confirm_name`:
+  `poweroff`, `shutdown`, `erase`, `start ota`, `clkreboot`, `tempradio`, `set radio`,
+  `set freq`, `set prv.key`, also behind blanks and an `XX|` prefix. The 2.x console and
+  routes send anything.
 - **`settings.*`**: one round trip per field; the first one waits 30 s for the slot, the
-  others up to 180 s. One failed field stops no other one; with the radio, the session or
-  the slot gone the rest is not tried. A cancel ends before the next field and the
+  others up to 180 s. One failed field stops no other one, but the first one that is not
+  answered (`radio_timeout`) ends it, because its late reply would be taken for the next
+  field's; so does losing the radio, the session or the slot. The rest is `not_tried`
+  (status `failed`; with `Revoked` the operation fails and only the progress says so). A cancel ends before the next field and the
   operation *succeeds* with the rest failed as `cancelled`, so what was done is not lost.
   Field errors: `refused`, `empty_reply`, `unexpected_reply`, `radio_timeout`,
   `radio_rejected`, `radio_busy`, `not_connected`, `radio_changed`, `not_on_device`,
-  `login_required`, `admin_required`, `cancelled`, `failed`. `password` (the admin
-  password) goes last; a saved password follows it (`saved_password`).
+  `login_required`, `admin_required`, `not_tried`, `cancelled`, `failed`. `password` (the
+  admin password) goes last; the saved passwords follow it: the list's (`saved_password`),
+  and a room's own when it is the one in use (`room_password`: the same as the list's, or
+  what the session was opened with). When a room's cannot be stored its auto-login is
+  switched off (`warning`: `auto_login_off`, or `auto_login_left_on` when that failed too).
 - **`regions.edit`** actions: `add`, `remove`, `allow_flood`, `deny_flood`, `set_home`,
   `move`, `set_default`, `clear_default`, `save`. Edits are in the node's memory
-  (`unsaved`) until `save`; the default scope is saved at once. The firmware takes the
+  (`unsaved`) until `save`; the default scope is saved at once. `outcome` is `applied` only
+  for a reply the firmware gives to that edit; `Unknown command` is `unsupported`, a reply
+  nobody knows `failed`, and a `move` sends nothing more after either. The firmware takes the
   beginning of a name for the name.
 - **`action`**: `zerohop_advert`, `flood_advert`, `discover_neighbours`, `clock_sync`,
   `reboot`, `poweroff` (`confirm_name`: the name of the contact on the radio). The last

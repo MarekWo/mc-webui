@@ -18,13 +18,15 @@ import logging
 import time
 from typing import Callable, Dict, List, Optional
 
-from app.domain.repeater_cli import (SECRET_FIELDS, applied_status, read_get_reply,
-                                     region_result, repeater_clock, set_command, status_view)
+from app.domain.repeater_cli import (SECRET_FIELDS, applied_status, check_command_length,
+                                     check_setting, cli_needs_name, read_get_reply,
+                                     region_outcome, region_result, repeater_clock,
+                                     reply_outcome, set_command, status_view)
 from app.domain.rooms import role_from_login
 from app.radio.commands import NotConnected, RadioError, RadioRejected, RadioTimeout
 from app.redact import redact_reply
 from app.services.base import RadioBusy
-from app.services.contact_admin import NotOnDevice, check_key
+from app.services.contact_admin import NotOnDevice
 from app.services.operations import OperationCancelled
 from app.services.repeaters import (FIELD_TIMEOUT, REPEATER_ACTIONS, RegionMoveRefused,
                                     RemoteCall, action_command, name_confirmed, neighbours_view)
@@ -45,6 +47,10 @@ class AdminRequired(Exception):
 
 class PasswordRequired(Exception):
     """No password given and none saved."""
+
+
+class Revoked(Exception):
+    """Whoever started the operation may not do so any more."""
 
 
 class RepeaterExists(Exception):
@@ -154,6 +160,20 @@ class RepeaterAdmin:
         if params['password'] is None:
             self._saved_password(params['public_key'])
 
+    def check_write(self, params: Dict) -> None:
+        self.check(params, ADMIN)
+        for field, value in params['values'].items():
+            self._fits(check_setting(field, value))
+
+    def check_cli(self, params: Dict) -> None:
+        self.check(params, ADMIN)
+        self._fits(params['command'])
+        if cli_needs_name(params['command']):
+            self._confirm(self.contact(params['public_key']), params)
+
+    def _fits(self, command: str) -> None:
+        check_command_length(command, self._radio.device.fw_ver_code)
+
     def check_action(self, params: Dict) -> None:
         self.check(params, ADMIN)
         if REPEATER_ACTIONS[params['action']].get('confirm_name'):
@@ -185,6 +205,9 @@ class RepeaterAdmin:
                 if refused['error_kind'] == 'not_connected':
                     raise NotConnected('the radio is not connected')
                 raise RadioChanged('the radio changed meanwhile: nothing was sent')
+            authorised = getattr(op, 'authorised', None)
+            if authorised is not None and not authorised():
+                raise Revoked('whoever started this may not do so any more')
             if key is not None:
                 self.require(key, need)
             return mc
@@ -220,6 +243,7 @@ class RepeaterAdmin:
         expect = self._expect(getattr(op, 'expect', None))
         room = self.contact(key).get('type') == ROOM_TYPE
         password = self._saved_password(key) if given is None else given
+        unsure = self._repeaters.login_unsure(key, password)
         result = self._repeaters.login(key, password, call=self.call(op, key))
         role = 'admin' if result.get('is_admin') else 'guest'
         chat = None
@@ -228,7 +252,9 @@ class RepeaterAdmin:
             role = role_from_login(result)
         db = self._db()
         # A room that allows read-only access takes any password for a guest's
-        save = bool(params['save'] and given) and not (room and role == 'guest')
+        wanted = bool(params['save'] and given)
+        # An unanswered login with another password: this answer may be its
+        save = wanted and not (room and role == 'guest') and not unsure
 
         def write():
             if save:
@@ -243,7 +269,8 @@ class RepeaterAdmin:
                 'permissions': result.get('acl_permissions'),
                 'node_time': result.get('server_timestamp'),
                 'logged_in_at': (self._repeaters.session(key) or {}).get('logged_in_at'),
-                'password_saved': save}
+                'password_saved': save,
+                'warning': 'not_saved' if wanted and not save else None}
 
     def logout(self, params: Dict, op=None) -> Dict:
         key = params['public_key']
@@ -303,14 +330,15 @@ class RepeaterAdmin:
         return {'outcome': outcome, 'message': redact_reply(reply) or None}
 
     def cli(self, params: Dict, op=None) -> Dict:
+        if cli_needs_name(params['command']):
+            self._confirm(self.contact(params['public_key']), params)
         got = self._cli(params, op, params['command'])
         return {'reply': redact_reply(got['reply']), 'elapsed_ms': got['elapsed_ms']}
 
     def neighbour_remove(self, params: Dict, op=None) -> Dict:
         # The trailing space is part of the command; '' after it removes all
         reply = self._cli(params, op, f"neighbor.remove {params['prefix']}")['reply'].strip()
-        return {'all': params['all'],
-                **self._answer(reply, 'applied' if reply.lower().startswith('ok') else 'refused')}
+        return {'all': params['all'], **self._answer(reply, reply_outcome(reply))}
 
     def action(self, params: Dict, op=None) -> Dict:
         """``outcome`` sent: the command went out and the node does not answer
@@ -326,16 +354,20 @@ class RepeaterAdmin:
             if not (spec.get('no_reply') and getattr(e, 'sent', False)):
                 raise
             return {'action': name, 'outcome': 'sent', 'message': None}
-        return {'action': name,
-                **self._answer(reply, 'applied' if reply.lower().startswith('ok') else 'refused')}
+        return {'action': name, **self._answer(reply, reply_outcome(reply))}
 
     # -- settings -------------------------------------------------------------------------------
 
     def _batch(self, names: List[str], op, progress: Optional[Callable], step: Callable) -> Dict:
         """``step(name)`` -> the outcome of one field. One that fails stops no
-        other one, unless those would fail too. Nothing at all tried raises. A
-        cancel keeps what was done."""
+        other one, unless those would fail too, or the node did not answer: its
+        reply may still come and would be taken for the next field's. Nothing
+        at all tried raises. A cancel keeps what was done."""
         out, gone = {}, None
+
+        def report(n, name, status):
+            if progress is not None:
+                progress(field=name, status=status, done=n + 1, total=len(names))
         for n, name in enumerate(names):
             if gone is None and op is not None and op.cancel_requested:
                 gone = OperationCancelled('cancelled')
@@ -344,11 +376,16 @@ class RepeaterAdmin:
             if gone is None:
                 try:
                     out[name] = step(name)
+                except Revoked:
+                    for i in range(n, len(names)):
+                        report(i, names[i], 'not_tried')
+                    raise
                 except (RadioError, RadioChanged, LoginRequired, AdminRequired, NotOnDevice,
                         OperationCancelled) as e:
                     if isinstance(e, FATAL):
                         if not out:
                             raise
+                    if isinstance(e, FATAL + (RadioTimeout,)):
                         gone = e
                     out[name] = {'status': 'failed', 'error': _code(e)}
                 except Exception as e:
@@ -356,9 +393,9 @@ class RepeaterAdmin:
                                  f"{type(e).__name__}")
                     out[name] = {'status': 'failed', 'error': 'failed'}
             else:
-                out[name] = {'status': 'failed', 'error': _code(gone)}
-            if progress is not None:
-                progress(field=name, status=out[name]['status'], done=n + 1, total=len(names))
+                out[name] = {'status': 'failed', 'error':
+                             'cancelled' if isinstance(gone, OperationCancelled) else 'not_tried'}
+            report(n, name, out[name]['status'])
         return out
 
     def read_settings(self, params: Dict, op=None, progress: Optional[Callable] = None) -> Dict:
@@ -396,23 +433,44 @@ class RepeaterAdmin:
         fields = self._batch(names, op, progress, write)
         return {'fields': {n: {'status': f['status'], 'error': f.get('error'),
                                'message': f.get('message')} for n, f in fields.items()},
-                'saved_password': self._follow_password(key, values, fields, op)}
+                **self._follow_password(key, values, fields, op)}
 
-    def _follow_password(self, key: str, values: Dict, fields: Dict, op) -> Optional[str]:
-        """The saved password follows a changed admin password, as the 2.x
-        page has it: updated, or not_stored; None: there was nothing to do."""
+    def _follow_password(self, key: str, values: Dict, fields: Dict, op) -> Dict:
+        """The saved passwords follow a changed admin password: the list's, as
+        the 2.x page has it, and a room's own when it is the one in use (the
+        same as the list's, or what the session was opened with). updated or
+        not_stored; None: there was nothing to do. A room whose password could
+        not be stored is not logged in with the old one again and again."""
+        out = {'saved_password': None, 'room_password': None, 'warning': None}
         if (fields.get('password') or {}).get('status') != 'applied':
-            return None
+            return out
+        new, expect = str(values['password']).strip(), getattr(op, 'expect', None)
+
+        def store(fn, *args):
+            try:
+                self._store(expect, fn, *args)
+                return 'updated'
+            except Exception as e:
+                logger.error(f"Saved password of {key[:12]} not updated: {type(e).__name__}")
+                return 'not_stored'
+        db = self._db()
+        room_wanted = False
         try:
-            rows = self._db().repeater_summaries(key)
-            if not rows or not rows[0]['has_password']:
-                return None
-            self._store(getattr(op, 'expect', None), self._db().set_repeater_password, key,
-                        str(values['password']).strip())
-            return 'updated'
+            rows = db.repeater_summaries(key)
+            listed = (db.get_repeater(key) or {}).get('password') if rows else None
+            own = db.get_room_password(key)
+            room_wanted = bool(own) and (own == listed or self._repeaters.opened_with(key, own))
+            if rows and rows[0]['has_password']:
+                out['saved_password'] = store(db.set_repeater_password, key, new)
         except Exception as e:
-            logger.error(f"Saved password of {key[:12]} not updated: {type(e).__name__}")
-            return 'not_stored'
+            logger.error(f"Saved password of {key[:12]} not read: {type(e).__name__}")
+            out['saved_password'] = 'not_stored'
+        if room_wanted:
+            out['room_password'] = store(db.set_room_password, key, new)
+            if out['room_password'] == 'not_stored':
+                off = store(lambda: db.save_room_settings(key, auto_login=False))
+                out['warning'] = 'auto_login_off' if off == 'updated' else 'auto_login_left_on'
+        return out
 
     # -- regions --------------------------------------------------------------------------------
 
@@ -440,9 +498,8 @@ class RepeaterAdmin:
         else:
             got = self._repeaters.cli(key, params['command'], FIELD_TIMEOUT, call=call)
             done = region_result(action, params['command'], got['reply'])
-        return {**out, **self._answer(done['reply'], 'applied' if done['ok'] else 'refused'),
-                'unsaved': done['dirty']}
-
-
-def key_param(params: Dict) -> str:
-    return check_key(params.get('public_key'))
+        outcome = region_outcome(action, done['reply'])
+        if not done['ok'] and outcome == 'applied':     # a move whose tree was something else
+            outcome = 'failed'
+        return {**out, **self._answer(done['reply'], outcome),
+                'unsaved': done['dirty'] and outcome == 'applied'}

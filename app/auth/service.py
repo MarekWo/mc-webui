@@ -388,6 +388,19 @@ class AuthService:
 
     # ------------------------------------------------------------ device tokens
 
+    def still_owner(self, principal: Optional[Principal]) -> bool:
+        """Whether what a request was authenticated with still makes an owner
+        (asked again by operations that outlive their request)."""
+        if principal is None or principal.role != 'owner':
+            return False
+        if principal.kind == 'token':
+            row = self.repo.get_device(principal.device_id)
+            return bool(row) and row['role'] == 'owner'
+        if principal.kind == 'session':
+            row = self.repo.get_session(principal.session_hash)
+            return bool(row) and row['expires_at'] > self.now()
+        return principal.kind == 'auth_off'
+
     def resolve_token(self, token, ip: Optional[str] = None) -> Optional[Principal]:
         if not isinstance(token, str) or not token or len(token) > 128:
             return None

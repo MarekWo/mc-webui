@@ -500,6 +500,8 @@ def test_settings_read(api, node, device, quick_silence):
     assert {n: (f['status'], f['value'], f['error']) for n, f in got.items()} == {
         'name': ('value', 'Hilltop', None), 'cad': ('unsupported', None, None),
         'tx': ('failed', None, 'unexpected_reply'), 'lat': ('failed', None, 'radio_timeout')}
+    got = run(api, 'settings.read', fields=['lat', 'name'])['fields']
+    assert got['name']['error'] == 'not_tried' and node.sent[-1] == 'get lat'
 
 
 def test_settings_write(api, node, db, device, quick_silence):
@@ -511,16 +513,16 @@ def test_settings_write(api, node, db, device, quick_silence):
     progress = []
     device.bus.subscribe(lambda t, p: progress.append(p['info']), topics=['operation.progress'])
     got = run(api, 'settings.write', values={
-        'password': 'n3w', 'tx': 5, 'cad': '1', 'radio.rxgain': 'on', 'lat': 'x', 'lon': '2'})
+        'password': 'n3w', 'tx': 5, 'cad': '1', 'radio.rxgain': 'on', 'lat': 'x'})
     assert {n: f['error'] or f['status'] for n, f in got['fields'].items()} == {
         'tx': 'applied', 'cad': 'reboot_required', 'radio.rxgain': 'unsupported', 'lat': 'refused',
-        'lon': 'radio_timeout', 'password': 'applied'}
+        'password': 'applied'}
     assert got['fields']['lat']['message'] == 'Error, min is -90'
     assert node.sent[-1] == 'password n3w'                  # last
     assert got['saved_password'] == 'updated' and db.get_repeater(RPT)['password'] == 'n3w'
     assert 'n3w' not in str(got)
     assert progress[0] == {'field': 'cad', 'status': 'reboot_required', 'done': 1,
-                           'total': 6}
+                           'total': 5}
     assert all(set(p) == {'field', 'status', 'done', 'total'} for p in progress)
 
 
@@ -731,24 +733,34 @@ def test_results_are_lost_to_a_revoked_device(make_app, device, db, node):
     node.session()
     hub = app.ws_hub
     hub.attach(device.bus)
-    device.dm.repeaters.lock.acquire()
-    op = start(phone, 'status')
-    cli = start(phone, 'cli', command='ver')
-    node.answers['ver'] = '1.18'
     principal = Principal('owner', 'token', device_id=paired['device_id'])
     socket = WsClient(principal, principal_key(principal), 'owner')
     hub.register(socket)
     # As app/api/v1/ws.py registers a live socket for the guard's revocations
     app.auth_guard.register_ws(
         'ws-1', principal, None, lambda: socket.request_close(4001, 'revoked'))
+    under_way, gate = threading.Event(), threading.Event()
+    node.answers['ver'] = '1.18'
+
+    def slow(call):
+        under_way.set()
+        assert gate.wait(5)
+        return node.send_cmd(call)
+    device.commands.default('send_cmd', slow)
+    cli = start(phone, 'cli', command='ver')
+    assert under_way.wait(5)
+    waiting = start(phone, 'status')
     app.auth.revoke_device(paired['device_id'])
     assert socket.closing and socket.closing[0] == 4001
-    device.dm.repeaters.lock.release()
-    for o in (op, cli):
+    gate.set()
+    for o in (cli, waiting):
         device.dm.operations.wait(o['id'], 10)
         assert phone.get(f"{V1}/operations/{o['id']}").status_code == 401
-        done = other.get(f"{V1}/operations/{o['id']}").get_json()['operation']
-        assert done['state'] == 'succeeded' and done['result']      # it went on
+    done = other.get(f"{V1}/operations/{cli['id']}").get_json()['operation']
+    assert done['state'] == 'succeeded' and done['result']          # it was on its way
+    done = other.get(f"{V1}/operations/{waiting['id']}").get_json()['operation']
+    assert done['error_type'] == 'Revoked'                          # and nothing after it
+    assert device.commands.called('req_status_sync') == []
     assert 'operation.result' not in str(socket.get(0)[0])
     _, again = token_client(app)
     assert again['device_id'] != paired['device_id']                # ids are never reused
@@ -765,6 +777,279 @@ def test_the_older_kinds_still_work(api, node, device):
         done = finish(api, r.get_json()['operation'])
         assert done['state'] == 'succeeded' and done['result'] == result
     assert device.commands.called('req_mma_sync')[0].args[1:3] == (3600, 0)
+
+
+# -- the security review ---------------------------------------------------------------------------------
+
+@pytest.mark.parametrize('command', ['region load', ' region load x', 'ab|region load',
+                                     'ż|region load', 'regions load', 'ab|cd| region load'])
+def test_region_load_is_never_sent(api, node, device, command):
+    node.session()
+    error = start(api, 'cli', 400, command=command, confirm_name='Hilltop')
+    assert 'swallows' in error['message'] and device.commands.calls == []
+
+
+@pytest.mark.parametrize('command', [
+    'poweroff', 'shutdown now', 'ab|poweroff', '  ab|shutdown', 'ż|poweroff', 'PowerOff', 'erase',
+    'start ota', 'clkreboot', 'tempradio 869,62,8,8,5', 'set radio 869.5,62.5,8,8', 'set freq 1',
+    'set prv.key ab'])
+def test_commands_a_node_may_not_come_back_from_need_its_name(api, node, device, quick_silence,
+                                                             command):
+    node.session()
+    start(api, 'cli', 400, command=command)
+    start(api, 'cli', 400, command=command, confirm_name='Hill')
+    assert device.commands.calls == []
+    assert failure(api, 'cli', command=command, confirm_name='hilltop') == 'RadioTimeout'
+    assert node.sent == [command.strip()]
+
+
+@pytest.mark.parametrize('command', ['power', 'reboot', 'region', 'region save', 'set radio.rxgain on',
+                                     'region put load', 'get radio'])
+def test_other_commands_need_no_name(api, node, command):
+    node.session()
+    node.answers[command] = 'OK'
+    assert run(api, 'cli', command=command)['reply'] == 'OK'
+
+
+def room_with(device, db, own='old', listed=None):
+    room = Node(device, ROOM, 3, 'Room')
+    room.takes_login()
+    room.answers['password n3w'] = 'password now: n3w'
+    db.set_room_password(ROOM, own)
+    db.save_room_settings(ROOM, auto_login=True)
+    if listed:
+        db.add_repeater(ROOM)
+        db.set_repeater_password(ROOM, listed)
+    return room
+
+
+@pytest.mark.parametrize('listed, login, saved, own', [
+    (None, None, None, 'updated'), ('old', None, 'updated', 'updated'),
+    ('other', 'old', 'updated', 'updated'), ('other', None, 'updated', None),
+    (None, 'other', None, None)])
+def test_the_password_of_a_room_follows_when_it_is_the_one_in_use(api, node, device, db, listed,
+                                                                 login, saved, own):
+    room_with(device, db, listed=listed)
+    run(api, 'login', key=ROOM, **({'password': login} if login else {}))
+    got = run(api, 'settings.write', key=ROOM, values={'password': 'n3w'})
+    assert (got['saved_password'], got['room_password'], got['warning']) == (saved, own, None)
+    assert db.get_room_password(ROOM) == ('n3w' if own else 'old')
+    assert db.get_room(ROOM)['auto_login'] is True
+
+
+def test_a_room_password_that_cannot_be_stored_ends_auto_login(api, node, device, db, monkeypatch):
+    room_with(device, db)
+    run(api, 'login', key=ROOM)
+
+    def broken(*a):
+        raise RuntimeError('disk full')
+    monkeypatch.setattr(db, 'set_room_password', broken)
+    got = run(api, 'settings.write', key=ROOM, values={'password': 'n3w'})
+    assert (got['room_password'], got['warning']) == ('not_stored', 'auto_login_off')
+    assert db.get_room(ROOM)['auto_login'] is False
+
+
+def test_an_unanswered_field_ends_the_batch(api, node, db, quick_silence):
+    """Its reply may still come: it must not be taken for the next one's."""
+    node.session()
+    node.answers['set tx 5'] = 'OK'
+    got = run(api, 'settings.write', values={'lat': 1, 'tx': 5, 'password': 'n3w'})['fields']
+    assert {n: f['error'] for n, f in got.items()} == {
+        'lat': 'radio_timeout', 'tx': 'not_tried', 'password': 'not_tried'}
+    assert node.sent == ['set lat 1']
+
+
+LATE = {'type': 'PRIV', 'pubkey_prefix': RPT[:12], 'txt_type': 1, 'text': '> hunter2',
+        'sender_timestamp': 1764000000, 'path_len': 1}
+
+
+def test_a_late_reply_is_dropped_after_a_console_command_too(api, node, device, db, quick_silence):
+    node.session()
+    assert failure(api, 'cli', command='get guest.password') == 'RadioTimeout'
+    assert device.dm.repeater_cmd('Hilltop', 'ver')['success']
+    device.receive(Event(EventType.CONTACT_MSG_RECV, dict(LATE)))
+    assert db.get_dm_messages(RPT) == []
+
+
+def test_nothing_is_dropped_when_nothing_was_sent(api, node, device, quick_silence):
+    """Refused, not allowed, or answered: later texts are the console's."""
+    node.session()
+    late = device.dm.repeaters
+    device.commands.reply('send_cmd', REFUSED)
+    assert failure(api, 'cli', command='ver') == 'RadioRejected'
+    assert not late.offer_cli_reply(RPT[:12], 'x')
+    node.answers['ver'] = '1.18'
+    run(api, 'cli', command='ver')
+    assert not late.offer_cli_reply(RPT[:12], 'x')
+    late.lock.acquire()
+    op = start(api, 'cli', command='ver')
+    late.drop_session(RPT)
+    late.lock.release()
+    assert finish(api, op)['error_type'] == 'LoginRequired'
+    assert not late.offer_cli_reply(RPT[:12], 'x')
+    node.session()
+    assert failure(api, 'cli', command='nothing') == 'RadioTimeout'
+    assert late.offer_cli_reply(RPT[:12], 'x')
+
+
+@pytest.mark.parametrize('reply, outcome', [
+    ('Unknown command', 'unsupported'), ('1.18', 'failed'), ('', 'failed'),
+    ('password now: x', 'failed'), ('home is now pl', 'failed'), ('Err - not found', 'refused')])
+def test_only_known_replies_count_as_applied(api, node, reply, outcome):
+    node.session()
+    node.answers.update({'region save': reply, 'region put kra de': reply})
+    got = run(api, 'regions.edit', action='save')
+    assert (got['outcome'], got['unsaved']) == (outcome, False)
+    got = run(api, 'regions.edit', action='move', name='kra', parent='de')
+    assert (got['outcome'], got['unsaved']) == (outcome, False)
+    assert node.sent[-1] == 'region put kra de'             # nothing after it
+
+
+@pytest.mark.parametrize('action, name, command, reply, outcome', [
+    ('set_home', 'pl', 'region home pl', ' home is now pl', 'applied'),
+    ('set_home', 'pl', 'region home pl', 'OK', 'failed'),
+    ('set_default', 'pl', 'region default pl', ' default scope is now pl', 'applied'),
+    ('set_default', 'pl', 'region default pl', ' default scope is now <null>', 'failed'),
+    ('clear_default', None, 'region default <null>', ' default scope is now pl', 'failed'),
+])
+def test_replies_of_home_and_default(api, node, action, name, command, reply, outcome):
+    node.session()
+    node.answers[command] = reply
+    assert run(api, 'regions.edit', action=action, name=name)['outcome'] == outcome
+
+
+@pytest.mark.parametrize('tree, outcome', [('Unknown command', 'unsupported'), ('OK', 'failed')])
+def test_a_move_without_a_tree_sends_nothing(api, node, tree, outcome):
+    node.session()
+    node.answers['region'] = tree
+    assert run(api, 'regions.edit', action='move', name='kra', parent='de')['outcome'] == outcome
+    assert node.sent == ['region']
+    assert failure(api, 'regions.read') == 'RepeaterRefused'
+
+
+@pytest.mark.parametrize('change, error', [('radio', 'RadioChanged'), ('session', 'LoginRequired')])
+def test_regions_read_tells_what_happened_in_between(api, node, device, change, error):
+    node.session()
+    real = node.send_cmd
+
+    def send(call):
+        reply = real(call)
+        if change == 'radio':
+            device.dm.device.radio_key = OTHER_RADIO
+        else:
+            device.dm.repeaters.drop_session(RPT)
+        return reply
+    device.commands.default('send_cmd', send)
+    assert failure(api, 'regions.read') == error
+    assert node.sent == ['region']
+
+
+def test_regions_read_can_be_cancelled_in_between(api, node, device):
+    node.session()
+    del node.answers['region default']
+    op = start(api, 'regions.read')
+    deadline = time.monotonic() + 5
+    while 'region default' not in node.sent and time.monotonic() < deadline:
+        time.sleep(0.01)
+    api.post(f"{V1}/operations/{op['id']}/cancel")
+    assert finish(api, op)['state'] == 'cancelled'
+
+
+def test_an_answer_that_may_be_to_an_earlier_login_saves_nothing(api, node, device, db):
+    answer = node.takes_login() or device.dispatcher.on_wait
+    device.dispatcher.on_wait = None
+    assert failure(api, 'login', password='first') == 'RadioTimeout'
+    device.dispatcher.on_wait = answer
+    got = run(api, 'login', password='second', save=True)
+    assert (got['password_saved'], got['warning']) == (False, 'not_saved')
+    assert db.get_repeater(RPT)['password'] == ''
+    assert device.dm.repeaters.opened_with(RPT, 'second') is False
+    device.clock.advance(service.LATE_REPLY + 1)
+    got = run(api, 'login', password='second', save=True)
+    assert (got['password_saved'], got['warning']) == (True, None)
+    assert device.dm.repeaters.opened_with(RPT, 'second')
+
+
+def test_the_same_password_can_be_told(api, node, device, db):
+    answer = node.takes_login() or device.dispatcher.on_wait
+    device.dispatcher.on_wait = None
+    assert failure(api, 'login', password='pw') == 'RadioTimeout'
+    device.dispatcher.on_wait = answer
+    assert run(api, 'login', password='pw', save=True)['password_saved'] is True
+
+
+@pytest.mark.parametrize('how', ['revoked', 'role', 'session'])
+def test_a_revoked_starter_sends_nothing_more(make_app, device, db, node, how):
+    app = make_app(manager=device.dm, auth='on')
+    other, paired = token_client(app)
+    other.mc_app = app
+    if how == 'session':
+        starter = app.test_client()
+        sid = app.auth.create_session('127.0.0.1', 'pytest')
+        starter.set_cookie(app.auth_guard.cookie_name, sid)
+        starter.environ_base['HTTP_X_CSRF_TOKEN'] = app.auth.csrf_token(sid)
+    else:
+        starter, paired = token_client(app)
+    node.session()
+    node.answers.update({'set lat 1': 'OK', 'set tx 5': 'OK'})
+    gate, sent, real, progress = threading.Event(), threading.Event(), node.send_cmd, []
+    device.bus.subscribe(lambda t, p: progress.append((p['info']['field'], p['info']['status'])),
+                         topics=['operation.progress'])
+
+    def send(call):
+        sent.set()
+        assert gate.wait(5)
+        return real(call)
+    device.commands.default('send_cmd', send)
+    op = start(starter, 'settings.write', values={'lat': 1, 'tx': 5})
+    assert sent.wait(5)
+    if how == 'session':
+        app.auth.logout(sid)
+    elif how == 'role':
+        app.auth.repo.update_device(paired['device_id'], role='viewer')
+    else:
+        app.auth.revoke_device(paired['device_id'])
+    gate.set()
+    done = finish(other, op)
+    assert (done['state'], done['error_type']) == ('failed', 'Revoked')
+    assert node.sent == ['set lat 1']
+    assert progress == [('lat', 'applied'), ('tx', 'not_tried')]
+
+
+def test_an_owner_who_still_is_one_goes_on(make_app, device, node):
+    app = make_app(manager=device.dm, auth='on')
+    owner, _ = token_client(app)
+    owner.mc_app = app
+    node.session()
+    node.answers.update({'set lat 1': 'OK', 'set tx 5': 'OK'})
+    assert {f['status'] for f in run(owner, 'settings.write', values={'lat': 1, 'tx': 5})[
+        'fields'].values()} == {'applied'}
+
+
+@pytest.mark.parametrize('code, limit', [(None, 159), (11, 159), (13, 160), (14, 160)])
+def test_a_command_fits_the_frames_of_the_radio(api, node, device, quick_silence, code, limit):
+    node.session()
+    device.dm._fw_ver_code = code
+    assert failure(api, 'cli', command='x' * limit) == 'RadioTimeout'
+    start(api, 'cli', 400, command='x' * (limit + 1))
+    text = 'x' * (limit - len('set owner.info '))
+    run(api, 'settings.write', values={'owner.info': text})
+    start(api, 'settings.write', 400, values={'owner.info': text + 'x'})
+
+
+@pytest.mark.parametrize('field, value', [
+    ('tx', float('nan')), ('tx', float('inf')), ('lat', 'NaN'), ('lon', '-inf'),
+    ('radio', '869.5,nan,8,8'), ('name', float('nan'))])
+def test_numbers_are_finite(api, node, device, field, value):
+    node.session()
+    start(api, 'settings.write', 400, values={field: value})
+    assert device.commands.calls == []
+
+
+def test_names_may_look_like_no_number():
+    assert rules.check_setting('name', 'Nancy') == 'set name Nancy'
+    assert rules.check_setting('owner.info', 'info') == 'set owner.info info'
+    assert rules.check_setting('loop.detect', 'minimal') == 'set loop.detect minimal'
 
 
 def test_rules():
