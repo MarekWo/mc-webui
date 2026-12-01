@@ -1,7 +1,8 @@
 # ADR-001: Technology stack for mc-app
 
-- **Status:** stack accepted by Marek on 2026-11-27 (Flutter). The notification
-  mechanism, the measurement spike and questions 2 to 4 below remain proposed
+- **Status:** stack accepted by Marek on 2026-11-27 (Flutter).
+  Notification mechanism 1 and the measurement spike accepted by Marek on
+  2026-12-01. Questions 2 and 4 below remain open
 - **Date:** 2026-11-27
 - **Stage:** 0
 
@@ -168,5 +169,8 @@ beyond that.
 2. Is a Google/Firebase dependency acceptable at all (now or for iOS later), or
    is "no Google services" a principle of the project?
 3. Is a persistent "connected to server" notification acceptable in 1.0?
+   **Answered: yes, on condition of the measurement (2026-12-01).** The
+   notification disappears when notifications are switched off in the app; the
+   measurement runs at least 5 hours off the charger.
 4. Will mc-app ever be commercial (paid, in-app purchase, sold under the
    company)? It decides which library licences are safe.

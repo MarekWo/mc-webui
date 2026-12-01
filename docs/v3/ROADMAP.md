@@ -27,7 +27,9 @@ mc-webui apart from every other MeshCore client and they stay the core of v3.
 
 ## Release sequencing (proposed)
 
-1. **mc-app 1.0** — client of the server: native notifications, background
+1. **mc-app 1.0** (the first release is numbered 1.0 although the Play listing
+   it updates shows 2.x; decided by Marek 2026-12-01; only `versionCode` must
+   keep rising) — client of the server: native notifications, background
    operation, fast and friendly UI, using the existing backend.
 2. **mc-app 1.x** — direct mode on a protocol core designed for it from day one.
 3. **Later** — sync pocket-radio history to the home server; iOS.
@@ -60,7 +62,7 @@ later stages:
 | # | Decision | Proposal | ADR | Blocks |
 |---|---|---|---|---|
 | 1 | Client stack | Flutter. **Accepted 2026-11-27** | [001](adr-001-client-tech-stack.md) | stage 4 |
-| 2 | Background notifications in 1.0 | Foreground service holding a WebSocket to the user's server; UnifiedPush/ntfy opt-in later; no FCM unless iOS forces it | [001](adr-001-client-tech-stack.md) | stages 3, 4 |
+| 2 | Background notifications in 1.0 | Foreground service holding a WebSocket to the user's server; UnifiedPush/ntfy opt-in later; no FCM unless iOS forces it (row 3). **Foreground service accepted 2026-12-01, on condition of the phone measurement, which is the first work of stage 4** | [001](adr-001-client-tech-stack.md) | stages 3, 4 |
 | 3 | Is a Google/Firebase dependency ever acceptable? Will mc-app ever be commercial? | (Marek's call; affects library licences and the iOS push path) | [001](adr-001-client-tech-stack.md) | stage 4 |
 | 4 | Protocol core | Python stays on the server; a Dart core is added in the app for direct mode; one client-side `MeshBackend` interface and one local data model. **Accepted 2026-11-27** | [002](adr-002-protocol-core.md) | stages 1, 3 |
 | 5 | Stance on meshcore-open (MIT Flutter client): reuse code, contribute, or independent | Decide at the direct-mode spike, not before 1.0 | [002](adr-002-protocol-core.md) | 1.x |
