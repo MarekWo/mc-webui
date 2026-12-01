@@ -17,7 +17,7 @@ from typing import Callable, Optional
 from app.domain.ids import conversation_for_channel, conversation_for_dm
 
 # settings a client never shows (internal markers)
-INTERNAL_SETTINGS = {'analyzer_letsmesh_seeded'}
+INTERNAL_SETTINGS = {'analyzer_letsmesh_seeded', 'manual_add_unknown'}
 
 # settings of GET /api/v1/settings: the id of their event is the group
 SETTING_GROUPS = {

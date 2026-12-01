@@ -95,9 +95,9 @@ def test_no_q_at_all_and_bad_paging(api):
     assert api.get(f'{V1}/search').status_code == 400
     for bad in ({'limit': '0'}, {'limit': '101'}, {'limit': 'x'}, {'before': 'cm:1'},
                 {'before': f'{2 ** 63}.1'}, {'before': '1'}, {'before': '-1.1'},
-                {'before': '1.1\n'}, {'before': '9' * 19 + '.1'}):
+                {'before': '1.1\n'}, {'before': '9' * 19 + '.1'},
+                {'before': f'{2 ** 63 - 1}.{2 ** 63 - 1}'}):
         ask(api, 'a', status=400, **bad)
-    ask(api, 'a', before=f'{2 ** 63 - 1}.{2 ** 63 - 1}')
 
 
 def test_only_words_never_operators(api, db):

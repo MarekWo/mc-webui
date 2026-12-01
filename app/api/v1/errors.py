@@ -35,6 +35,7 @@ from app.services.operations import NotCancellable, OperationCancelled, TooManyO
 from app.services.paths import NoAdvertPath
 from app.services.regions import RegionExists, RegionNotFound
 from app.services.repeaters import ContactNotFound, RegionMoveRefused, RepeaterBusy
+from app.services.search import SearchBusy
 from app.services.sends import (ClientIdReused, MessageGone, RadioChanged, RadioStarting,
                                 ScopeTimeout, SendInProgress)
 from app.services.rooms import LoginRequired, NotARoom, ReadOnly, RoomPasswordUnreadable
@@ -89,6 +90,7 @@ EXCEPTIONS = {
     RepeaterBusy: (429, 'radio_busy', None, BUSY_RETRY_AFTER),
     RadioBusy: (429, 'radio_busy', None, BUSY_RETRY_AFTER),
     TooManyOperations: (429, 'too_many_operations', None, BUSY_RETRY_AFTER),
+    SearchBusy: (429, 'busy', None, BUSY_RETRY_AFTER),
     NotConnected: (503, 'not_connected', 'the radio is not connected', 0),
     RadioStarting: (503, 'starting', None, 2),
     ScopeTimeout: (504, 'scope_timeout',

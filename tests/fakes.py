@@ -282,6 +282,13 @@ class Call:
     kwargs: dict = field(default_factory=dict)
 
 
+#: setters of the library that send APP_START before their own command
+APPSTART_SETTERS = {
+    'set_telemetry_mode_base': 'telemetry_mode_base', 'set_telemetry_mode_loc': 'telemetry_mode_loc',
+    'set_telemetry_mode_env': 'telemetry_mode_env', 'set_advert_loc_policy': 'adv_loc_policy',
+    'set_manual_add_contacts': 'manual_add_contacts', 'set_multi_acks': 'multi_acks'}
+
+
 class FakeCommands:
     """``mc.commands``: async commands with scripted replies.
 
@@ -329,6 +336,9 @@ class FakeCommands:
         async def command(*args, **kwargs):
             call = Call(name, args, kwargs)
             self.calls.append(call)
+            if name in APPSTART_SETTERS:
+                # As the library does; the reply of it plays no part here
+                self.calls.append(Call('send_appstart', ()))
             queued = self._queued.get(name)
             if queued:
                 reply = queued.pop(0)

@@ -61,7 +61,7 @@ def cases(Case):
         Case('GET', search, 200, 'viewer', setup=_messages, url=f'{search}?q=HELL',
              check=lambda ctx, b: [r['snippet'] for r in b['results']] == [
                  {'text': 'Hello you', 'ranges': [[0, 5]]},
-                 {'text': 'hello world', 'ranges': [[0, 5]]}] and b['next'] is None),
+                 {'text': 'hello world', 'ranges': [[0, 5]]}] and b['next'] is None and b['truncated'] is False),
         Case('GET', search, 200, 'viewer', setup=_messages, name='page',
              url=f'{search}?q=hello&limit=1&conversation={{conv}}',
              check=lambda ctx, b: [r['message']['id'] for r in b['results']] == [ctx.vars['cm']]),

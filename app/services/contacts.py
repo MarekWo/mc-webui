@@ -6,18 +6,25 @@ upsert contacts (adverts, NEW_CONTACT, the connect sync) stay on the facade
 until the event translation is split (R12)."""
 import logging
 import time
+from concurrent.futures import TimeoutError as FuturesTimeoutError
 from typing import Dict, List, Optional
 
 from app.domain.contacts import (
     CONTACT_FLAG_REMOTE_CLI, _device_contact_record, parse_meshcore_uri,
 )
-from app.radio.commands import _event_error_text, _event_failed
+from app.radio.commands import (NotConnected, RadioRejected, RadioTimeout, _event_error_text,
+                                _event_failed, check)
 from app.radio.raw import wait_for
 from app.services.base import RadioService
+from app.services.device import ContactsOnTheirWay
 
 logger = logging.getLogger(__name__)
 
 MAX_PENDING_EVENTS = 200
+
+MANUAL_ADD = 'manual_add_contacts'
+# Set while nobody knows whether the radio took the last change of it
+MANUAL_ADD_UNKNOWN = 'manual_add_unknown'
 
 
 class ContactsService(RadioService):
@@ -185,25 +192,32 @@ class ContactsService(RadioService):
     def set_manual_add_contacts(self, enabled: bool) -> Dict:
         """Enable/disable manual contact approval mode."""
         if not self._radio.is_connected:
-            return {'success': False, 'error': 'Device not connected'}
+            return {'success': False, 'error': 'Device not connected',
+                    'error_kind': 'not_connected'}
 
+        def library():
+            return self.mc.commands.set_manual_add_contacts(enabled)
         try:
             device = getattr(self._radio, 'device', None)
             if device is not None:
-                device.download.over()
-            # Reads and writes all parameters of SELF_INFO: one at a time
-            with self._radio._send_lock:
-                event = self._radio.execute(self.mc.commands.set_manual_add_contacts(enabled))
-            if device is not None and not _event_failed(event):
-                device.refresh({'manual_add_contacts': enabled})
+                device.set_params({MANUAL_ADD: enabled}, library)
+                device.refresh(wait=False)
+            else:
+                check(self._radio.execute(library()))
             return {'success': True, 'message': f'Manual add contacts: {enabled}'}
         except KeyError as e:
             # Firmware may not support all fields needed by meshcore lib
             logger.warning(f"set_manual_add_contacts unsupported by firmware: {e}")
-            return {'success': False, 'error': f'Firmware does not support this setting: {e}'}
+            return {'success': False, 'error': f'Firmware does not support this setting: {e}',
+                    'error_kind': 'device'}
         except Exception as e:
             logger.error(f"Failed to set manual_add_contacts: {e}")
-            return {'success': False, 'error': str(e)}
+            kind = ('not_sent' if isinstance(e, ContactsOnTheirWay) else
+                    'timeout' if isinstance(e, (RadioTimeout, FuturesTimeoutError)) else
+                    'not_connected' if isinstance(e, NotConnected) else
+                    'device' if isinstance(e, RadioRejected) else 'failed')
+            return {'success': False, 'error': str(e) or 'no answer from the radio',
+                    'error_kind': kind}
 
     def get_pending_contacts(self) -> List[Dict]:
         """Get contacts pending manual approval."""
@@ -457,10 +471,10 @@ class ContactsService(RadioService):
         """Manual approval plus the firmware auto-add config (R15).
         ``supported`` is False on firmware without CMD_GET_AUTOADD_CONFIG."""
         from app.domain.contacts import autoadd_from_config
-        from app.radio.commands import RadioRejected, check
         self._require_connected()
+        ours = getattr(getattr(self._radio, 'device', None), 'self_info', None) or {}
         info = getattr(self.mc, 'self_info', None) or {}
-        manual = info.get('manual_add_contacts')
+        manual = ours.get(MANUAL_ADD, info.get(MANUAL_ADD))
         manual = self.manual_add_setting() if manual is None else bool(manual)
         try:
             event = check(self._run('get_autoadd_config',
@@ -476,7 +490,6 @@ class ContactsService(RadioService):
         """Change any of manual approval, the auto-added types, overwrite of
         the oldest contact when full, the hop limit (None = no limit)."""
         from app.domain.contacts import autoadd_to_config
-        from app.radio.commands import RadioRejected, check
         from app.radio.raw import send_expect_ok
         if manual is not None and not isinstance(manual, bool):
             raise ValueError('manual must be true or false')
@@ -493,7 +506,10 @@ class ContactsService(RadioService):
         if manual is not None:
             result = self.set_manual_add(manual)
             if not result.get('success'):
-                raise RadioRejected(result.get('error') or 'manual approval not changed')
+                text = result.get('error') or 'manual approval not changed'
+                kind = result.get('error_kind')
+                raise {'timeout': RadioTimeout, 'not_sent': RadioTimeout, 'not_connected': NotConnected}.get(
+                    kind, RadioRejected)(text)
         return self.auto_add_policy()
 
     def manual_add_setting(self) -> bool:
@@ -505,11 +521,58 @@ class ContactsService(RadioService):
     def set_manual_add(self, enabled: bool) -> Dict:
         """Set manual approval on the device and persist it on success."""
         result = self._radio.set_manual_add_contacts(enabled)
+        db = self._db()
         if result['success']:
-            db = self._db()
             if db:
-                db.set_setting_json('manual_add_contacts', enabled)
+                db.set_setting_json(MANUAL_ADD, enabled)
+                self._manual_add_known(db)
+        elif result.get('error_kind') == 'timeout':
+            self.manual_add_unknown(getattr(self._radio, 'radio_key', ''))
         return result
+
+    # -- a change nobody knows the outcome of ----------------------------------
+
+    @staticmethod
+    def _of_radio(db, radio, job) -> None:
+        """Run ``job()`` as a writer job when the database is that radio's;
+        never raises (the radio has changed already, or not)."""
+        def run():
+            row = db.get_device_info() or {}
+            if radio and (row.get('public_key') or '').lower() == radio:
+                job()
+        try:
+            submit = getattr(db, 'submit', None)
+            run() if submit is None else submit(run).result()
+        except Exception as e:
+            logger.warning(f"Manual approval setting not updated: {e}")
+
+    @staticmethod
+    def _manual_add_known(db) -> None:
+        if db.get_setting_json(MANUAL_ADD_UNKNOWN, False):
+            db.set_setting_json(MANUAL_ADD_UNKNOWN, False)
+
+    def manual_add_unknown(self, radio: str) -> None:
+        """A change of manual approval that the radio may have taken or not:
+        the stored setting stays, and follows the next SELF_INFO."""
+        db = self._db()
+        self._of_radio(db, radio, lambda: db.set_setting_json(MANUAL_ADD_UNKNOWN, True))
+
+    def settle_manual_add(self, radio: str, info: Dict) -> None:
+        """The radio said SELF_INFO: after a change of unknown outcome the
+        stored setting is what it has."""
+        value = info.get(MANUAL_ADD)
+        db = self._db()
+        if value is None or not hasattr(db, 'change_settings'):
+            return
+
+        def job():
+            if not db.get_setting_json(MANUAL_ADD_UNKNOWN, False):
+                return
+            values = {MANUAL_ADD_UNKNOWN: False}
+            if bool(db.get_setting_json(MANUAL_ADD, False)) != bool(value):
+                values[MANUAL_ADD] = bool(value)
+            db.change_settings(values)
+        self._of_radio(db, radio, job)
 
     def resolve_recipient(self, recipient: str) -> str:
         """Public key (or prefix) for a DM recipient given as name, key or prefix."""

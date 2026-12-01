@@ -8,6 +8,7 @@ are shared.
 
 from typing import Callable, Dict, Optional
 
+from app.services.contacts import MANUAL_ADD, MANUAL_ADD_UNKNOWN
 from app.services.sends import DatabaseSwapped, Expected, RadioChanged, in_database
 
 DM_RETRY_KEY = 'dm_retry_settings'
@@ -25,7 +26,7 @@ DM_RETRY_MAX = {
     'direct_interval': 300, 'flood_interval': 300, 'grace_period': 300,
 }
 CONTACTS = {
-    'manual_approval': 'manual_add_contacts',
+    'manual_approval': MANUAL_ADD,
     'auto_ignore_new_adverts': 'auto_ignore_new_adverts',
 }
 
@@ -96,6 +97,8 @@ class SettingsService:
         if manual is not None:
             self._radio.device_admin.set_manual_approval(manual, expect)
         values = {CONTACTS[name]: value for name, value in groups['contacts'].items()}
+        if manual is not None:
+            values[MANUAL_ADD_UNKNOWN] = False
         merge = {DM_RETRY_KEY: groups['dm_retry']} if groups['dm_retry'] else {}
         db = self._db()
         if expect is None:

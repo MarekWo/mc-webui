@@ -151,8 +151,15 @@ def set_channel_notify(channel_idx, mode, profile_id=None):
     try:
         db = _get_db()
         muted = mode == 'muted'
-        db.set_channel_notify(int(channel_idx), muted,
-                              profile_id if mode == 'profile' else None)
+
+        def job():
+            # A profile deleted meanwhile does not come back
+            if mode == 'profile' and profile_id not in [
+                    p['id'] for p in db.get_notification_profiles()]:
+                raise LookupError('the profile is gone')
+            db.set_channel_notify(int(channel_idx), muted,
+                                  profile_id if mode == 'profile' else None)
+        db.submit(job).result()
         if mode == 'profile':
             logger.info(f"Channel {channel_idx} notifications: profile {profile_id}")
         else:

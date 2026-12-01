@@ -13,7 +13,8 @@ _RETRY_TEXT = {
     'grace_period': 'Seconds to wait for a late ACK after the last retry',
 }
 _MANUAL = ('New contacts wait for approval (GET /contacts/pending). Kept by the radio as well, '
-           'so changing it needs the radio')
+           'so changing it needs the radio. After a 504 (the radio may have '
+           'taken it) the old value is shown until the radio is read again, then what it has')
 _IGNORE = 'With manual approval: adverts of unknown nodes are marked ignored, none waits'
 
 SCHEMAS.update({
@@ -21,7 +22,10 @@ SCHEMAS.update({
         'results': {**array(ref('SearchResult')), 'description': 'Newest first'},
         'next': {**NS, 'description': 'before of the next page; null: that is all. A page may '
                  'be short, or empty, and still have a next (a search takes about a second '
-                 'at most): only null is the end'},
+                 'at most): only null is the end. Opaque; good for the same q and conversation'},
+        'truncated': {**B, 'description': 'Part of the messages was not searched: finding one '
+                      'match took too long, on this page or one before. Asking again is of little use, more or longer words '
+                      'are. May come with an empty page and no next'},
     }),
     'SearchResult': obj({'message': ref('Message'), 'snippet': ref('SearchSnippet')}),
     'SearchSnippet': obj({
@@ -66,17 +70,17 @@ SCHEMAS.update({
 PROFILE_ID = {'profile_id': {'type': 'string'}}
 
 op('GET', f'{V1}/search', 'searchMessages', 'Search in messages', tag='conversations',
-   role='viewer', ok=(200, 'SearchPage'), errors=(400, 404),
+   role='viewer', ok=(200, 'SearchPage'), errors=(400, 404, 429),
    query={'q': ({'type': 'string', 'minLength': 1, 'maxLength': 200},
                 'Required. Every word of it must be in the text, the last one may be the start '
-                'of a word. Case and accents do not matter (letters that are not accented ones, '
+                'of a word (from two characters on). Case and accents do not matter (letters that are not accented ones, '
                 'like l with stroke, do); anything but letters and digits only separates words'),
           'conversation': ({'type': 'string'}, 'Only in this conversation'),
           'before': ({'type': 'string', 'maxLength': 64}, 'The next of the page before'),
           'limit': ({'type': 'integer', 'minimum': 1, 'maximum': 100, 'default': 50},
                     'Results per page')},
    description='In the messages the caller may read, as the pages of messages show them. Newest '
-               'first, by when they reached this server.')
+               'first, by when they reached this server. 429 busy: too many searches at a time.')
 op('POST', f'{V1}/notification-profiles', 'createNotificationProfile',
    'Add a notification profile', tag='notifications', role='owner',
    ok=(201, 'NotificationProfileEnvelope'), errors=(400, 409), body='NotificationProfileWrite',
@@ -100,4 +104,5 @@ op('PATCH', f'{V1}/settings', 'updateSettings', 'Change settings of this server'
    description='What is absent stays. All or nothing: an unknown field, a bad value (400) or a '
                'failure of the radio changes no setting here. Only contacts.manual_approval needs '
                'the radio: 503 not connected; 502 refused; 504 no answer, then the radio may have '
-               'taken it (send it again). One setting.changed per group.')
+               'taken it: send it again, or read contacts.manual_approval after the next connection '
+               'or read of the radio, which it follows then. One setting.changed per group.')

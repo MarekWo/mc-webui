@@ -16,7 +16,8 @@ from time import monotonic as _monotonic
 from typing import Dict, Optional
 
 from app.domain.device import kept_device_info
-from app.radio.commands import RadioError, _event_error_text, _event_failed, check
+from app.radio.commands import (RadioError, RadioTimeout, _event_error_text, _event_failed,
+                                check)
 from app.redact import redact_command
 from app.services.base import RadioService, NOT_CONNECTED
 
@@ -35,6 +36,15 @@ DEVICE_CLI_SET_VIA_PARAM = {'name': 'name', 'path.hash.mode': 'path_hash_mode'}
 # contact was asked for)
 DOWNLOAD_QUIET = 2.0
 DOWNLOAD_WAIT = 3.0             # how long a setting waits for a contact list on its way
+
+# set_param's parameters that are one block on the radio: one command sets them
+# all. The library's setters of one read SELF_INFO (APP_START) first.
+BLOCK_PARAMS = ('telemetry_mode_base', 'telemetry_mode_loc', 'telemetry_mode_env',
+                'advert_loc_policy', 'manual_add_contacts', 'multi_acks')
+
+
+class ContactsOnTheirWay(RadioTimeout):
+    """Nothing was sent: the radio sends its contacts and must not be asked."""
 
 
 class ContactDownload:
@@ -91,7 +101,7 @@ def stored_self_info(db) -> Dict:
 class DeviceService(RadioService):
     """Identity, settings and statistics of the connected companion."""
 
-    def __init__(self, radio, *, send_lock, on_name_adopted, store=None):
+    def __init__(self, radio, *, send_lock, on_name_adopted, store=None, on_read=None):
         super().__init__(radio, logger)
         # A rename waits for a channel send in flight (it reads the name
         # under the same lock), see rename().
@@ -101,6 +111,8 @@ class DeviceService(RadioService):
         # callable(public_key, self_info, device_info): merge into the stored
         # row of that radio (device.changed). Never called on the radio loop.
         self._store = store or (lambda *a: None)
+        # callable(public_key, self_info): the radio just said this. As _store.
+        self._on_read = on_read or (lambda *a: None)
         self.download = ContactDownload()
         self._stats: Optional[dict] = None      # last known, see keep_stats()
 
@@ -108,6 +120,11 @@ class DeviceService(RadioService):
         # with every SELF_INFO, forgotten when the connection goes. The cache
         # below may be dropped at any time; that makes it no other radio.
         self.radio_key = ''
+        # An answer that was on its way while a setting was written may be
+        # older than that setting: counted, see read_self_info()
+        self._info_lock = threading.RLock()
+        self._remembered = 0
+        self._block_known = True        # False: the radio's own CLI changed something
         self._self_info: Optional[dict] = None
         self.max_channels = 8          # updated from DEVICE_INFO at connect
         self.fw_ver_code = None        # FIRMWARE_VER_CODE; gates feature support
@@ -127,6 +144,7 @@ class DeviceService(RadioService):
         key = value.get('public_key') if isinstance(value, dict) else None
         if key:
             self.radio_key = str(key).lower()
+            self._block_known = True
 
     def info(self) -> Dict:
         """SELF_INFO, from the cache or asked for. {} when there is none."""
@@ -134,10 +152,13 @@ class DeviceService(RadioService):
             return dict(self.self_info)
         if not self._radio.is_connected:
             return {}
+        if self.download.running:
+            return self.known_info(self.radio_key)
         return self.read_self_info()
 
     def read_self_info(self, timeout: float = 30) -> Dict:
         """Ask the device for SELF_INFO and cache it. Returns {} without an answer."""
+        remembered = self._remembered
         try:
             event = self._radio.execute(self.mc.commands.send_appstart(), timeout=timeout)
         except Exception as e:
@@ -149,13 +170,17 @@ class DeviceService(RadioService):
         # Settings until the next set_param.
         if not isinstance(payload, dict) or not payload.get('public_key'):
             return {}
-        self.adopt(payload)
+        with self._info_lock:
+            if remembered == self._remembered:
+                self.adopt(payload)
         return dict(payload)
 
     def adopt(self, info: Dict) -> None:
         """A SELF_INFO the radio just sent: cached, and stored when it is news (J5)."""
-        self.self_info = info
-        self._store(self.radio_key, dict(info), None)
+        with self._info_lock:
+            self.self_info = info
+            self._store(self.radio_key, dict(info), None)
+            self._on_read(self.radio_key, dict(info))
 
     def adopt_device_info(self, info: Dict) -> None:
         """A DEVICE_INFO the radio just sent (allowed fields only)."""
@@ -167,31 +192,66 @@ class DeviceService(RadioService):
     def name_adopted(self, name: str, info: Dict, radio: str) -> bool:
         return self._on_name_adopted(name, info, radio)
 
-    def remember(self, changes: Dict, radio: Optional[str] = None, read: bool = False) -> None:
+    def known_info(self, radio: str) -> Dict:
+        """SELF_INFO of that radio without asking it: what it last said and
+        what it took since. {} when that is not known."""
+        if not self._block_known:
+            return {}
+        info = dict(self._self_info or stored_self_info(getattr(self._radio, 'db', None)))
+        same = radio and str(info.get('public_key') or '').lower() == radio
+        return info if same and 'telemetry_mode_base' in info else {}
+
+    def write_block(self, commands, changes: Dict, radio: str, execute, read) -> None:
+        """Change some of the parameters the radio takes as one block (in
+        SELF_INFO's names), the others as they are: for /api/v1 and 2.x. While
+        the radio sends its contacts they are what it last said, else
+        ``read()``. Call under the send lock: what it took is remembered
+        before another write looks at the block."""
+        info = (self.known_info(radio) if self.download.running else {}) or read()
+        execute(commands.set_other_params_from_infos({**info, **changes}))
+        self.remember(changes, radio)
+
+    def set_params(self, changes: Dict, library, timeout: float = 30) -> None:
+        """The 2.x form: the library's own setter (``library()``), or while the
+        radio sends its contacts the block alone. Waits for their end first,
+        once and not under the lock."""
+        def execute(command):
+            return check(self._radio.execute(command, timeout=timeout))
+
+        def cannot_read():
+            raise ContactsOnTheirWay('the radio is sending its contacts: try again')
+        self.download.over()
+        with self._send_lock:
+            if self.download.running:
+                self.write_block(self.mc.commands, changes, self.radio_key, execute, cannot_read)
+            else:
+                execute(library())
+                self.remember(changes)
+
+    def remember(self, changes: Dict, radio: Optional[str] = None) -> None:
         """Settings the radio took, in SELF_INFO's names: the stored row
-        follows. ``read``: SELF_INFO was read since, so that has them."""
+        follows. Under the send lock of the write, so the block of the next
+        one has them."""
         changes = dict(changes)
         mode = changes.pop('path_hash_mode', None)
         radio = radio or self.radio_key
-        if mode is not None:
-            if radio == self.radio_key:
-                self.path_hash_mode = mode
-            self._store(radio, None, {'path_hash_mode': mode})
-        if changes and not read:
-            if radio == self.radio_key and self._self_info:
-                self._self_info = {**self._self_info, **changes}
-            self._store(radio, changes, None)
-
-    def refresh(self, changes: Optional[Dict] = None) -> None:
-        """After a setting was changed: read what the radio has now, or with no
-        answer go by ``changes``. Request threads only; never raises. While the
-        radio sends its contacts it is not asked."""
-        if not self.download.over():
+        with self._info_lock:
+            self._remembered += 1
+            if mode is not None:
+                if radio == self.radio_key:
+                    self.path_hash_mode = mode
+                self._store(radio, None, {'path_hash_mode': mode})
             if changes:
-                self.remember(changes)
-            return
-        if not self.read_self_info(timeout=5) and changes:
-            self.remember(changes)
+                if radio == self.radio_key and self._self_info:
+                    self._self_info = {**self._self_info, **changes}
+                self._store(radio, changes, None)
+
+    def refresh(self, wait: bool = True) -> None:
+        """After a setting was changed (and remembered): read what the radio
+        has now. Request threads only; never raises. While the radio sends its
+        contacts it is not asked."""
+        if self.download.over() if wait else not self.download.running:
+            self.read_self_info(timeout=5)
 
     def query(self) -> Dict:
         """DEVICE_INFO (firmware version, hardware)."""
@@ -223,6 +283,7 @@ class DeviceService(RadioService):
 
         error = None
         key = self.radio_key
+        self.download.over()
         # A message in flight finishes under the name it went out with:
         # send_channel_message reads the name under the same lock
         with self._send_lock:
@@ -232,7 +293,7 @@ class DeviceService(RadioService):
                     error = _event_error_text(event)
             except FuturesTimeoutError:
                 error = 'no response from device'
-            info = self.read_self_info(timeout=5) if self.download.over() else {}
+            info = {} if self.download.running else self.read_self_info(timeout=5)
 
         answered = str(info.get('public_key') or '').lower()
         if key and (answered or self.radio_key) != key:
@@ -374,15 +435,8 @@ class DeviceService(RadioService):
     def set_param(self, param: str, value: str) -> Dict:
         """Set a device parameter; the stored row follows (J5)."""
         result = self._set_param(param, value)
-        if result.get('success') and param not in ('name', 'pin', 'help'):
-            try:
-                changes = self._changes(param, value)
-            except (TypeError, ValueError):
-                changes = {}                    # the radio took it: read back below
-            if 'path_hash_mode' in changes:
-                self.remember(changes)          # not in SELF_INFO
-            else:
-                self.refresh(changes)
+        if result.get('success') and param not in ('name', 'pin', 'help', 'path_hash_mode'):
+            self.refresh(wait=param not in (*BLOCK_PARAMS, 'lat', 'lon'))   # those waited
         return result
 
     @staticmethod
@@ -414,12 +468,36 @@ class DeviceService(RadioService):
             # An ERROR reply is a failure, not a success (R7)
             return check(self._radio.execute(command, timeout=timeout))
 
-        def execute_params(make, timeout):
-            # The library reads SELF_INFO, changes one of its parameters and
-            # writes them all: never while another one does (device_admin.py)
+        def write(make, timeout):
+            # Remembered under the lock of the write: write_block()
+            try:
+                changes = self._changes(param, value)
+            except (TypeError, ValueError):
+                changes = {}                    # the radio may take it: read back then
+            with self._send_lock:
+                execute(make(), timeout)
+                self.remember(changes)
+
+        def params(new, setter):
+            self.set_params(self._changes(param, value), lambda: setter(new), timeout=5)
+
+        def move(axis, other, name):
+            # The firmware takes both coordinates at once, so the other one is
+            # read back first. Without it there is nothing safe to send: 0
+            # would move the node, not keep it where it is.
+            place = {axis: float(value)}
             self.download.over()
             with self._send_lock:
-                return execute(make(), timeout)
+                info = self.known_info(self.radio_key) if self.download.running \
+                    else self.read_self_info(timeout=10)
+                if info.get(other) is None:
+                    return {'success': False,
+                            'error': f'Could not read the current {name} from the device'}
+                place[other] = info[other]
+                execute(commands.set_coords(place['adv_lat'], place['adv_lon']), timeout=5)
+                self.remember({axis: place[axis]})
+            return {'success': True, 'message': f'{param.capitalize()} set to: {value}'}
+
         # Invalidate cached self_info so next get_param reads fresh data (kept
         # while the radio cannot be asked: refresh())
         if not self.download.running:
@@ -428,71 +506,56 @@ class DeviceService(RadioService):
             if param == 'name':
                 return self.rename_result(value)
             elif param == 'tx':
-                execute(commands.set_tx_power(value), timeout=5)
+                write(lambda: commands.set_tx_power(value), timeout=5)
                 return {'success': True, 'message': f'TX power set to: {value}'}
             elif param == 'coords':
                 parts = value.split(',')
                 if len(parts) != 2:
                     return {'success': False, 'error': 'Format: set coords <lat>,<lon>'}
                 lat, lon = float(parts[0].strip()), float(parts[1].strip())
-                execute(commands.set_coords(lat, lon), timeout=5)
+                write(lambda: commands.set_coords(lat, lon), timeout=5)
                 return {'success': True, 'message': f'Coords set to: {lat}, {lon}'}
             elif param == 'lat':
-                # The firmware takes both coordinates at once, so the other
-                # one is read back first. Without it there is nothing safe to
-                # send: 0 would move the node, not keep it where it is.
-                info = self.info()
-                if info.get('adv_lon') is None:
-                    return {'success': False,
-                            'error': 'Could not read the current longitude from the device'}
-                lon = info['adv_lon']
-                execute(commands.set_coords(float(value), lon), timeout=5)
-                return {'success': True, 'message': f'Lat set to: {value}'}
+                return move('adv_lat', 'adv_lon', 'longitude')
             elif param == 'lon':
-                info = self.info()
-                if info.get('adv_lat') is None:
-                    return {'success': False,
-                            'error': 'Could not read the current latitude from the device'}
-                lat = info['adv_lat']
-                execute(commands.set_coords(lat, float(value)), timeout=5)
-                return {'success': True, 'message': f'Lon set to: {value}'}
+                return move('adv_lon', 'adv_lat', 'latitude')
             elif param == 'radio':
                 parts = value.split(',')
                 if len(parts) != 4:
                     return {'success': False, 'error': 'Format: set radio <freq>,<bw>,<sf>,<cr>'}
                 freq, bw = float(parts[0].strip()), float(parts[1].strip())
                 sf, cr = int(parts[2].strip()), int(parts[3].strip())
-                execute(commands.set_radio(freq, bw, sf, cr), timeout=5)
+                write(lambda: commands.set_radio(freq, bw, sf, cr), timeout=5)
                 return {'success': True, 'message': f'Radio set to: freq={freq}, bw={bw}, sf={sf}, cr={cr}'}
             elif param == 'pin':
                 execute(commands.set_devicepin(value), timeout=5)
                 return {'success': True, 'message': 'PIN set'}
             elif param == 'telemetry_mode_base':
-                execute_params(lambda: commands.set_telemetry_mode_base(int(value)), timeout=5)
+                params(int(value), commands.set_telemetry_mode_base)
                 return {'success': True, 'message': f'Telemetry mode base set to: {value}'}
             elif param == 'telemetry_mode_loc':
-                execute_params(lambda: commands.set_telemetry_mode_loc(int(value)), timeout=5)
+                params(int(value), commands.set_telemetry_mode_loc)
                 return {'success': True, 'message': f'Telemetry mode loc set to: {value}'}
             elif param == 'telemetry_mode_env':
-                execute_params(lambda: commands.set_telemetry_mode_env(int(value)), timeout=5)
+                params(int(value), commands.set_telemetry_mode_env)
                 return {'success': True, 'message': f'Telemetry mode env set to: {value}'}
             elif param == 'advert_loc_policy':
-                execute_params(lambda: commands.set_advert_loc_policy(int(value)), timeout=5)
+                params(int(value), commands.set_advert_loc_policy)
                 return {'success': True, 'message': f'Advert loc policy set to: {value}'}
             elif param == 'manual_add_contacts':
                 enabled = value.lower() in ('true', '1', 'yes', 'on')
-                execute_params(lambda: commands.set_manual_add_contacts(enabled), timeout=5)
+                params(enabled, commands.set_manual_add_contacts)
                 return {'success': True, 'message': f'Manual add contacts: {enabled}'}
             elif param == 'multi_acks':
                 enabled = value.lower() in ('true', '1', 'yes', 'on')
-                execute_params(lambda: commands.set_multi_acks(enabled), timeout=5)
+                params(enabled, commands.set_multi_acks)
                 return {'success': True, 'message': f'Multi acks: {enabled}'}
             elif param == 'path_hash_mode':
                 # Lib's internal default_timeout is 15s; give the outer wrapper
                 # enough headroom so we don't surface a bare TimeoutError when
                 # the device just needs a moment to acknowledge.
                 phm = int(value)
-                execute(commands.set_path_hash_mode(phm), timeout=20)
+                write(lambda: commands.set_path_hash_mode(phm), timeout=20)
                 # Keep cache in sync so subsequent raw_packet snapshots use
                 # the new hash size without needing a reconnect.
                 self.path_hash_mode = phm
@@ -550,5 +613,6 @@ class DeviceService(RadioService):
             return {'success': False, 'error': _event_error_text(event)}
         if verb == 'set':
             self.self_info = None  # cached device settings may have changed
+            self._block_known = False
             self.refresh()
         return {'success': True, 'reply': (event.payload or {}).get('text', '')}

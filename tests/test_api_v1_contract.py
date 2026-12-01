@@ -723,6 +723,7 @@ NOT_COVERED = {
     ('changePassword', '429'): 'rate limit, tests/test_auth.py',
     ('startOperation', '429'): 'operation caps, tests/test_operations.py',
     ('approvePendingContacts', '429'): 'operation caps, tests/test_operations.py',
+    ('searchMessages', '429'): 'searches at a time, tests/test_review_g3.py',
     ('loginRoom', '429'): 'operation caps, tests/test_operations.py',
     ('openEventStream', '101'): 'a WebSocket, tests/test_ws_live.py',
 }

@@ -2,7 +2,7 @@
 
 from meshcore.events import Event, EventType
 
-from tests.fakes import OK, SELF_PUBKEY
+from tests.fakes import APPSTART_SETTERS, OK, SELF_PUBKEY
 
 V1 = '/api/v1'
 SELF = {'public_key': SELF_PUBKEY, 'name': 'MarWoj', 'adv_type': 1, 'tx_power': 20,
@@ -39,6 +39,9 @@ class Settings:
         for name in ('set_name', 'set_coords', 'set_tx_power', 'set_radio', 'set_path_hash_mode',
                      'set_other_params_from_infos', 'set_time'):
             commands.default(name, getattr(self, f'_{name}'))
+
+        for name, key in APPSTART_SETTERS.items():
+            commands.default(name, lambda c, key=key: self.info.update({key: c.args[0]}) or OK)
 
     def _set_name(self, call):
         self.info['name'] = call.args[0]

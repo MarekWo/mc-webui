@@ -10,7 +10,7 @@ import secrets
 from typing import Callable, Dict, List, Optional
 
 from app.domain.notify_rules import validate_profile
-from app.services.sends import DatabaseSwapped, Expected, RadioChanged, in_database
+from app.services.sends import DatabaseSwapped, Expected, RadioChanged, db_path, in_database
 
 logger = logging.getLogger(__name__)
 
@@ -103,3 +103,36 @@ class ProfilesService:
             return kept
         slots, channels = self._edit(change, expect)
         return {'slots': slots, 'channels': channels}
+
+    def change_channel(self, channel_id: str, changes: Dict,
+                       expect: Optional[Expected] = None) -> None:
+        """Any of ``muted``, ``favorite``, ``notify_profile`` (None: none) and
+        ``region`` of a channel. Read, checked and written in one writer job: a
+        profile deleted meanwhile does not come back, and any bad value changes
+        nothing. LookupError, ValueError, RadioChanged."""
+        db = self._db()
+
+        def job():
+            rows = db.channel_summaries(channel_id)
+            if not rows:
+                raise LookupError(f'No channel {channel_id[:80]}')
+            row, slot = rows[0], int(rows[0]['idx'])
+            known = [p['id'] for p in db.get_notification_profiles()]
+            profile = changes.get('notify_profile')
+            if profile is not None and profile not in known:
+                raise ValueError('notify_profile must be the id of an existing profile, or null')
+            if 'region' in changes:
+                db.set_channel_region(channel_id, changes['region'])    # an unknown one raises
+            if 'muted' in changes or 'notify_profile' in changes:
+                if 'notify_profile' not in changes and row.get('notify_profile') in known:
+                    profile = row['notify_profile']
+                # Choosing a profile unmutes, as in the web UI
+                chosen = changes.get('notify_profile') is not None
+                muted = changes.get('muted', False if chosen else bool(row.get('muted')))
+                db.set_channel_notify(slot, muted, None if muted else profile)
+            if 'favorite' in changes:
+                db.set_channel_favorite(slot, changes['favorite'])
+        try:
+            in_database(db, db_path(db) if expect is None else expect.db_path, job)
+        except DatabaseSwapped:
+            raise RadioChanged('the radio changed meanwhile: nothing was changed') from None

@@ -27,7 +27,7 @@ FEATURES = ['auth', 'pairing', 'openapi', 'sync', 'conversations', 'contacts', '
             'message.details', 'message.echoes', 'message.resend', 'analyzers',
             'channels.write', 'regions', 'contacts.write', 'contacts.pending', 'contacts.paths',
             'blocklist', 'device.details', 'device.stats', 'device.configure', 'device.actions',
-            'search', 'messages.at', 'notification_profiles.write', 'settings']
+            'search', 'search.truncated', 'messages.at', 'notification_profiles.write', 'settings']
 
 
 @api_v1_bp.route('/server', methods=['GET'])

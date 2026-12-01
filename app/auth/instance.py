@@ -7,6 +7,7 @@ server needs is derived from it with a domain label:
 
 - the Flask ``SECRET_KEY``;
 - the CSRF key;
+- the key of the page tokens of a search;
 - a short public instance id (cookie names, so two servers on one host do not
   overwrite each other's session cookie: cookies ignore ports);
 - the key that encrypts stored repeater and MQTT passwords (R14).
@@ -82,6 +83,11 @@ class InstanceKeys:
     def at_rest_key(self) -> bytes:
         """AES-256 key for stored passwords (R14)."""
         return self._derive('at-rest-v1')
+
+    @property
+    def search_key(self) -> bytes:
+        """AES-256 key for the ``next`` of a search (app/services/search.py)."""
+        return self._derive('search-page-v1')
 
     @property
     def instance_id(self) -> str:

@@ -118,7 +118,8 @@ class DeviceManager:
         # so tests that swap dm.mc or dm.execute reach them too.
         self.device = DeviceService(self, send_lock=self._send_lock,
                                     on_name_adopted=self._adopt_renamed,
-                                    store=self._store_device)
+                                    store=self._store_device,
+                                    on_read=lambda *a: self.contacts.settle_manual_add(*a))
         self.device_admin = DeviceAdmin(self, lambda: self.db)        # /api/v1 (G5)
         self.clock = ClockService(self)
         self.regions = RegionsService(self, lambda: self.db)
@@ -501,6 +502,7 @@ class DeviceManager:
             name=self._device_name,
             self_info=json.dumps(self._self_info, default=str)
         )
+        self.contacts.settle_manual_add(public_key.lower(), self._self_info)
 
     async def _connect(self):
         """Connect to device via BLE, TCP, or serial and subscribe to events."""

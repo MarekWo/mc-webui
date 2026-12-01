@@ -70,7 +70,11 @@ before each command.
 - `advert_location`, `telemetry` and `multi_acks` are one command of the radio, which also
   sets manual approval: what is not given is read first and kept. While the radio sends its contacts
   it is not asked (that would stop it): what it last said is used, and a change is not
-  read back.
+  read back. Right after a `set` through `device.cli` that is not known: the field fails
+  (`radio_timeout`) until the list is over.
+- Manual approval (also `device.autoadd.set` and PATCH /settings) is stored on the server
+  only when the radio took it. When both the answer and the read-back are lost, the stored
+  value stays, and the next SELF_INFO (a connection, any setting read back) decides it.
 - `radio` also sets client repeat. `repeat` absent keeps it as it is: that is read first,
   and when the radio does not say, `radio` fails and nothing is sent. `repeat: false` turns
   it off. With client repeat on the firmware takes only its repeat frequencies (1.18: 433,

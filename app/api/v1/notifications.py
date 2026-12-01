@@ -179,7 +179,6 @@ def update_channel(channel_id):
     rows = db.channel_summaries(channel_id) if is_channel_id(channel_id) else []
     if not rows:
         raise LookupError(f'No channel {channel_id[:80]}')
-    row = rows[0]
     body = _body()
     has_m, muted = _bool_field(body, 'muted')
     has_f, favorite = _bool_field(body, 'favorite')
@@ -189,9 +188,7 @@ def update_channel(channel_id):
     if profile == '':
         profile = None
     if has_p and profile is not None:
-        notifications = getattr(current_app, 'notifications', None)
-        known = {p['id'] for p in (notifications.profiles() if notifications else [])}
-        if not isinstance(profile, str) or profile not in known:
+        if not isinstance(profile, str):
             raise ValueError('notify_profile must be the id of an existing profile, or null')
     has_r = 'region' in body
     region = body.get('region')
@@ -201,17 +198,10 @@ def update_channel(channel_id):
         raise ValueError('region must be the name of an existing region, or null')
     if not (has_m or has_f or has_p or has_r):
         raise ValueError('nothing to change: send muted, favorite, notify_profile and/or region')
-    if has_r:
-        db.set_channel_region(channel_id, region)     # first: an unknown one changes nothing
-    idx = int(row['idx'])
-    if has_m or has_p:
-        new_muted = muted if has_m else bool(row.get('muted'))
-        new_profile = profile if has_p else row.get('notify_profile')
-        if has_p and profile is not None and not has_m:
-            new_muted = False          # choosing a profile unmutes, as in the web UI
-        db.set_channel_notify(idx, new_muted, None if new_muted else new_profile)
-    if has_f:
-        db.set_channel_favorite(idx, favorite)
+    changes = {name: value for name, given, value in (
+        ('muted', has_m, muted), ('favorite', has_f, favorite),
+        ('notify_profile', has_p, profile), ('region', has_r, region)) if given}
+    _profiles().change_channel(channel_id, changes, expect=expected())
     from app.api.v1 import dto
     from app.services.conversations import ConversationService
     notifications = getattr(current_app, 'notifications', None)
