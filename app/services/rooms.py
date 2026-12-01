@@ -53,6 +53,7 @@ import time
 from typing import Callable, Dict, Optional
 
 from app.domain.rooms import can_post, role_from_login
+from app.radio.commands import RadioError, RadioTimeout
 from app.storage.radio_db.rooms import room_key
 
 logger = logging.getLogger(__name__)
@@ -194,6 +195,10 @@ class RoomService:
                     self._repeaters.logout(key)
                 except LookupError:
                     pass
+                except RadioError:
+                    raise
+                except TimeoutError:        # the wait for the radio loop, no reply at all
+                    raise RadioTimeout('no answer from the radio') from None
         finally:
             # Even when the radio refused or timed out: logout means no
             # session and no auto re-login here. Auto-login first, then the

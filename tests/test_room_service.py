@@ -147,6 +147,14 @@ class TestLogout:
         assert room.dm.repeaters.session(ROOM) is None
         assert db.get_room(ROOM)['auto_login'] is False
 
+    def test_a_logout_the_radio_never_answered_is_a_radio_timeout(self, room, db):
+        """Live, 2026-12-01: a bare TimeoutError of the gateway became a 500."""
+        room.dm.repeaters.sessions[ROOM] = {'acl_permissions': 2}
+        room.commands.reply('send_logout', TimeoutError())
+        with pytest.raises(RadioTimeout):
+            room.dm.rooms.logout(ROOM)
+        assert room.dm.repeaters.session(ROOM) is None
+
     def test_offline_logout_still_forgets(self, room, db):
         room.dm.repeaters.sessions[ROOM] = {'acl_permissions': 2}
         room.dm._connected = False
