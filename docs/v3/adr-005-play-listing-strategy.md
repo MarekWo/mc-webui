@@ -1,7 +1,7 @@
 # ADR-005: Google Play listing strategy
 
 - **Status:** option A accepted by Marek on 2026-11-27 (update the existing
-  listing). Questions 2 to 4 stay open; publishing wrapper 2.1 is in progress
+  listing). Question 2 answered 2026-12-01, 3 and 4 stay open; publishing wrapper 2.1 is in progress
 - **Date:** 2026-11-27
 - **Stage:** 0
 - **Depends on:** ADR-001, ADR-003
@@ -129,6 +129,8 @@ officially supported product for 2.x servers indefinitely.
 1. Update the existing listing (A) or open a new one (B)?
 2. If A: is an embedded-WebView fallback for 2.x servers worth building, or is
    "please update your server" enough given the one-click updater?
+   **Answered: yes, the "Full web UI" view of 1.0 serves as the fallback
+   (2026-12-01).**
 3. Publish wrapper 2.1 to Play now, as a probe of the foreground-service
    review?
 4. Dropping Android 5 and 6: acceptable?

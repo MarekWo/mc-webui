@@ -65,6 +65,23 @@ In remote mode "the device" is the home radio owned by the server, so a device
 feature counts as 1.0 only where it makes sense to drive the home radio from a
 phone.
 
+### Scope of 1.0 (Marek, 2026-12-01)
+
+The priorities in the tables below stand, except:
+
+- **Section 8 (remote management):** native in 1.0 are only login, status and
+  telemetry. Settings forms, regions, neighbours, command line, passwords and
+  room server administration follow right after 1.0; their API exists.
+  The lost-reply behaviour of settings batches is to be fixed on the server first.
+- **Console (local command line, section 7)** stays in the web UI for now.
+- **"Full web UI" view:** mc-app replaces the wrapper on Play, so it opens the
+  server's web UI for everything not native yet (Path Analyzer, console, logs,
+  observer, backups, updates, diagnostics, repeater settings). The view must
+  allow logging in to the web UI. It is also the fallback for 2.x servers.
+
+Room chat and the offline cache stay in 1.0. The first test release comes after
+pairing, sync, conversations and notifications.
+
 ## 1. Connection and platforms
 
 | Feature | Official app | mc-webui today | Gap / advantage | Priority |
