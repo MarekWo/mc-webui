@@ -21,7 +21,7 @@ from app.services.capabilities import CAPABILITIES  # noqa: E402
 from app.web.ws_hub import WsClient  # noqa: E402
 from tests.conftest import signed_in_client  # noqa: E402
 from tests.fakes import LOST, REFUSED, SELF_PUBKEY, contact  # noqa: E402
-from tests.test_api_v1_contract import to_json_schema  # noqa: E402
+from tests.test_api_v1_contract import matches_schema, to_json_schema  # noqa: E402
 from tests.test_auth_web import token_client  # noqa: E402
 from tests.v1_cases_repeaters import CHAT, ROOM, RPT, Node  # noqa: E402
 
@@ -512,8 +512,9 @@ def test_settings_write(api, node, db, device, quick_silence):
     node.answers.update({
         'set tx 5': 'OK', 'set cad 1': 'OK - reboot to apply', 'set radio.rxgain on':
         'Error: unsupported', 'set lat x': 'Error, min is -90', 'password n3w': 'password now: n3w'})
-    progress = []
-    device.bus.subscribe(lambda t, p: progress.append(p['info']), topics=['operation.progress'])
+    progress, whole = [], []
+    device.bus.subscribe(lambda t, p: (progress.append(p['info']), whole.append(p)),
+                         topics=['operation.progress'])
     got = run(api, 'settings.write', values={
         'password': 'n3w', 'tx': 5, 'cad': '1', 'radio.rxgain': 'on', 'lat': 'x'})
     assert {n: f['error'] or f['status'] for n, f in got['fields'].items()} == {
@@ -526,6 +527,8 @@ def test_settings_write(api, node, db, device, quick_silence):
     assert progress[0] == {'field': 'cad', 'status': 'reboot_required', 'done': 1,
                            'total': 5}
     assert all(set(p) == {'field', 'status', 'done', 'total'} for p in progress)
+    for frame in whole:
+        matches_schema('OperationProgress', frame)
 
 
 @pytest.mark.parametrize('reply', ['OK', 'password now: other', ''])

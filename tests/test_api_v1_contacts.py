@@ -12,6 +12,7 @@ from meshcore.events import Event, EventType  # noqa: E402
 from app.services import contact_admin  # noqa: E402
 from tests.conftest import signed_in_client  # noqa: E402
 from tests.fakes import LOST, OK, SELF_PUBKEY, contact  # noqa: E402
+from tests.test_api_v1_contract import matches_schema  # noqa: E402
 from tests.v1_cases_contacts import (BUSY, CACHED, GUARDED, NOT_FOUND, PENDING, PK,  # noqa: E402
                                      fill)
 
@@ -482,6 +483,8 @@ def test_approve_stops_on_another_radio_or_none(api, device, radio):
 
 
 def test_approve_reports_progress_and_can_be_cancelled(api, device, radio):
+    frames = []
+    device.bus.subscribe(lambda t, p: frames.append(p), topics=['operation.progress'])
     keys = [f'a{i}' * 32 for i in range(3)]
     for i, key in enumerate(keys):
         hear(device, key, f'n{i}')
@@ -501,6 +504,7 @@ def test_approve_reports_progress_and_can_be_cancelled(api, device, radio):
     call(api, 'POST', f'/operations/{op_id}/cancel')
     gate.set()
     assert ops.wait(op_id, 10).state == 'cancelled'
+    matches_schema('OperationProgress', frames[0])
     assert seen == [(1, 3, 'approved')] and keys[0] in radio.table and keys[1] not in radio.table
 
 

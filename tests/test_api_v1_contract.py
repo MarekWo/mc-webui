@@ -159,6 +159,11 @@ def to_json_schema(node):
 DEFS = to_json_schema(DOC['components']['schemas'])
 
 
+def matches_schema(name: str, value):
+    """``value`` is what the component schema says; unknown fields are refused."""
+    jsonschema.Draft202012Validator({'$ref': f'#/$defs/{name}', '$defs': DEFS}).validate(value)
+
+
 def response_schema(method: str, path: str, status: int) -> dict:
     responses = DOC['paths'][path][method]['responses']
     resp = responses.get(str(status))

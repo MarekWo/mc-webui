@@ -367,6 +367,18 @@ SCHEMAS = {
     }, required=[], description='One of ts or message_id. A marker never moves back'),
     # -- operations (R16) ----------------------------------------------------------
     'Operation': obj(OPERATION_FIELDS),
+    'OperationProgressInfo': obj({
+        'done': {'type': 'integer', 'description': 'Steps done; may be absent'},
+        'total': {'type': 'integer', 'description': 'Steps in all; may be absent'},
+        'field': {'type': 'string', 'description': 'repeater.settings.*: the setting'},
+        'status': {'type': 'string', 'description': 'repeater.settings.*: how it went, as in '
+                   'the result; not_tried for what was left out'},
+        'public_key': {'type': 'string', 'description': 'contacts.approve: the contact'},
+        'outcome': {'type': 'string', 'description': 'contacts.approve: as in the result'},
+    }, required=[], description='One step of an operation; the members depend on the kind'),
+    'OperationProgress': obj({**OPERATION_FIELDS, 'info': ref('OperationProgressInfo')},
+                             description='The operation of an operation.progress frame '
+                             '(GET /ws): only there it has info'),
     'OperationWithResult': obj({**OPERATION_FIELDS, 'result': {
         'nullable': True, 'description': 'Kind-specific; null unless succeeded, absent on '
         'a 202'}}, required=list(OPERATION_FIELDS)),
@@ -706,7 +718,7 @@ WS_PROTOCOL = '''A WebSocket (JSON text frames). Not callable as plain HTTP (400
 4. Live frames: event (as above; viewers do not get owner-only types, see
    /sync), and for owners {"type": "operation", "event":
    "operation.started|operation.progress|operation.finished", "operation":
-   <Operation>}; the client that started an operation also gets
+   <Operation>} (<OperationProgress> in operation.progress: with info); the client that started an operation also gets
    {"type": "operation.result", "operation": <OperationWithResult>} (never for
    sensitive kinds: read those with GET /operations/{id});
    {"type": "device_status", "status": {"connected": <bool>}};
