@@ -1,7 +1,5 @@
 """G4: the block list by name in /api/v1."""
 
-from urllib.parse import quote
-
 import pytest
 
 pytest.importorskip('meshcore', reason='app.main needs the meshcore lib')
@@ -10,6 +8,7 @@ from tests.conftest import signed_in_client  # noqa: E402
 
 V1 = '/api/v1'
 PK = 'c1' * 32
+ADD, REMOVE = f'{V1}/blocklist/names', f'{V1}/blocklist/names/remove'
 
 
 @pytest.fixture
@@ -20,8 +19,9 @@ def api(make_app, db):
     return signed_in_client(make_app())
 
 
-def names(body):
-    return [n['name'] for n in body['names']]
+def names(r):
+    assert r.status_code == 200, r.get_json()
+    return [n['name'] for n in r.get_json()['names']]
 
 
 def texts(api):
@@ -37,31 +37,45 @@ def events(db, since):
 
 def test_block_and_unblock(api, db):
     start = db.event_cursor()
-    url = f'{V1}/blocklist/names/{quote("Bot/1", safe="")}'
     for _ in range(2):
-        r = api.put(url)
-        assert r.status_code == 200 and names(r.get_json()) == ['Bot/1']
+        r = api.post(ADD, json={'name': 'Bot/1'})
+        assert names(r) == ['Bot/1']
     assert r.get_json()['names'][0]['since'] > 1_600_000_000
     assert events(db, start) == [('blocklist.changed', 'names')]
     assert texts(api) == ['hello']
     for _ in range(2):
-        r = api.delete(url)
-        assert r.status_code == 200 and names(r.get_json()) == []
+        assert names(api.post(REMOVE, json={'name': 'Bot/1'})) == []
     assert texts(api) == ['spam', 'hello']
 
 
+@pytest.mark.parametrize('name', ['/x', 'x/', '//', '/', '../x', 'remove', 'a/b'])
+def test_slashes_are_part_of_the_name(api, name):
+    assert names(api.post(ADD, json={'name': name})) == [name]
+    assert names(api.post(REMOVE, json={'name': name})) == []
+
+
 def test_blanks_do_not_count_and_the_rest_does(api):
-    assert names(api.put(f'{V1}/blocklist/names/%20Ala%20ma%20').get_json()) == ['Ala ma']
-    assert names(api.get(f'{V1}/blocklist').get_json()) == ['Ala ma']
-    assert names(api.delete(f'{V1}/blocklist/names/ala%20ma').get_json()) == ['Ala ma']
+    assert names(api.post(ADD, json={'name': ' Ala ma '})) == ['Ala ma']
+    assert names(api.get(f'{V1}/blocklist')) == ['Ala ma']
+    assert names(api.post(REMOVE, json={'name': 'ala ma'})) == ['Ala ma']
+    assert names(api.post(REMOVE, json={'name': ' Ala ma '})) == []
 
 
-@pytest.mark.parametrize('name', ['%20', 'x' * 65, 'a%00b'])
+@pytest.mark.parametrize('name', [' ', '', None, 5, 'x' * 65, 'a\x00b', '\ud800'])
 def test_bad_names(api, db, name):
     start = db.event_cursor()
-    assert api.put(f'{V1}/blocklist/names/{name}').status_code == 400
-    assert api.delete(f'{V1}/blocklist/names/{name}').status_code == 400
+    assert api.post(ADD, json={'name': name}).status_code == 400
+    if name in ('', None, 5, '\ud800'):
+        assert api.post(REMOVE, json={'name': name}).status_code == 400
+    for url in (ADD, REMOVE):
+        assert api.post(url, json={}).status_code == 400
     assert events(db, start) == []
+
+
+@pytest.mark.parametrize('name', ['x' * 200, ' spaced '])
+def test_whatever_2x_listed_can_be_removed(api, db, name):
+    db.set_name_blocked(name, True)
+    assert names(api.post(REMOVE, json={'name': name})) == []
 
 
 def test_blocked_contacts_are_listed(api, db):
@@ -74,4 +88,4 @@ def test_blocked_contacts_are_listed(api, db):
 
 def test_the_2x_route_and_this_are_one_list(api):
     api.post('/api/contacts/block-name', json={'name': 'Kosu'})
-    assert names(api.get(f'{V1}/blocklist').get_json()) == ['Kosu']
+    assert names(api.get(f'{V1}/blocklist')) == ['Kosu']

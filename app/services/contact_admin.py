@@ -47,6 +47,7 @@ MAX_URI = 1000
 MAX_PENDING = 500
 MAX_BATCH = 100
 MAX_NAME = 64                # characters of a blocked sender name
+MAX_LISTED_NAME = 1000       # 2.x had no limit
 MAX_ID = 2 ** 63 - 1
 TYPES = (1, 2, 3, 4)
 SCOPES = ('device', 'cache', 'all')
@@ -58,6 +59,14 @@ class ContactExists(Exception):
 
 class ContactsFull(Exception):
     """The radio holds as many contacts as it can."""
+
+
+class OwnKey(Exception):
+    """The key is the radio's own."""
+
+
+class ContactHidden(Exception):
+    """An ignored or blocked contact is not put on the radio."""
 
 
 class ProtectedContact(ProtectedChannel):
@@ -116,6 +125,14 @@ def check_blocked_name(value) -> str:
     return name
 
 
+def check_listed_name(value) -> str:
+    """A name to take off the block list: as it is listed, whatever it is."""
+    if not isinstance(value, str) or not value or len(value) > MAX_LISTED_NAME:
+        raise ValueError(f'name must be 1 to {MAX_LISTED_NAME} characters')
+    value.encode('utf-8')
+    return value
+
+
 def _label(value) -> str:
     label = '' if value is None else value.strip() if isinstance(value, str) else None
     if label is None or len(label) > MAX_LABEL:
@@ -143,8 +160,8 @@ def contact_from(fields: dict) -> Dict:
         uri = uri.strip()
         parsed = parse_meshcore_uri(uri)
         if parsed is not None:
-            return {'public_key': parsed['public_key'], 'adv_name': check_name(parsed['name']),
-                    'type': parsed['type']}
+            return {'public_key': check_key(parsed['public_key']),
+                    'adv_name': check_name(parsed['name']), 'type': parsed['type']}
         return parse_advert_blob(uri)
     record = {'public_key': check_key(fields.get('public_key')),
               'adv_name': check_name(fields.get('name')),
@@ -197,6 +214,48 @@ class ContactAdmin:
     def _on_device(self, key: str, row: Optional[Dict]) -> bool:
         return self.is_on_device(row or {'public_key': key}, self.live_keys(), self.pending_keys())
 
+    def _on_radio(self, key: str, row: Optional[Dict], expect: Expected,
+                  unsure: Optional[Dict] = None) -> Optional[Dict]:
+        """The contact as the radio itself holds it, None when it has none
+        (said twice: one error may be another command's). The list in memory
+        is only as new as the last look at the radio; it decides ({} for a
+        contact on it) without a radio or when that cannot be asked (then
+        ``unsure`` when given). Call under write_lock."""
+        known = {} if self._on_device(key, row) else None
+        if not getattr(self._radio, 'is_connected', False):
+            return known
+        mc = self._connection()
+        self._same(expect, mc, self._db())
+        try:
+            found = self._read(mc, key) or self._read(mc, key)
+        except RadioTimeout as e:
+            logger.debug('Contact %s: %s', key[:12], e)
+            return known if unsure is None else unsure
+        if found is not None and key not in (self.live_keys() or ()):
+            self._learn(mc, key, found, expect)
+        return found
+
+    def _learn(self, mc, key: str, found: Dict, expect: Expected) -> None:
+        """Another app put it on the radio."""
+        record = _device_contact_record({**found, 'public_key': key})
+        db = self._db()
+        self._store(db, expect, db.upsert_contact, key, record['adv_name'], type=record['type'],
+                    flags=record['flags'], out_path=record['out_path'],
+                    out_path_len=record['out_path_len'], adv_lat=record['adv_lat'],
+                    adv_lon=record['adv_lon'], last_advert=_stamp(record), source='device')
+
+        def merge():
+            if mc.contacts is not None:
+                mc.contacts[key] = record
+        self._remember(merge)
+        self._drop_pending(key)
+        self._radio_contacts_changed()
+
+    def _refuse_own(self, key: str) -> None:
+        stored = (self._db().get_device_info() or {}).get('public_key') or ''
+        if key in (live_radio(self._radio), stored.lower()):
+            raise OwnKey('this is the public key of the radio itself')
+
     def _row(self, key: str) -> Dict:
         row = self._db().get_contact(key)
         if row is None:
@@ -224,10 +283,14 @@ class ContactAdmin:
         db = self._db()
         self._store(db, expect, db.set_contact_state, key, **state)
         self._radio_contacts_changed()
-        if not hide or not self._on_device(key, row):
+        if not hide:
             return
         try:
-            self.remove_from_device(key, expect)
+            # After a push or an approval under way: those look at the
+            # switches under the same lock
+            with write_lock:
+                if self._on_radio(key, row, expect) is not None or self._on_device(key, row):
+                    self.remove_from_device(key, expect)
         except (RadioError, RadioChanged) as e:
             raise FlagsStored(e) from e
 
@@ -239,6 +302,7 @@ class ContactAdmin:
             raise ValueError('target must be device or cache')
         record = contact_from(fields)
         key = record['public_key']
+        self._refuse_own(key)
         expect = self._expect(expect)
         with write_lock:
             db = self._db()
@@ -254,16 +318,21 @@ class ContactAdmin:
                             source='manual')
                 self._radio_contacts_changed()
                 return key
-            if self._on_device(key, row):
+            if self._on_radio(key, row, expect) is not None:
                 raise ContactExists('the contact is on the radio already')
             self._add_to_device(record, expect)
         return key
 
     def push(self, key: str, expect: Optional[Expected] = None) -> None:
         """Put a cached contact on the radio; nothing to do when it is there."""
+        self._refuse_own(key)
+        expect = self._expect(expect)
         with write_lock:
             row = self._row(key)
-            if self._on_device(key, row):
+            db = self._db()
+            if db.is_contact_blocked(key) or db.is_contact_ignored(key):
+                raise ContactHidden('the contact is blocked or ignored')
+            if self._on_radio(key, row, expect) is not None:
                 return
             name = short_name(row.get('name') or '')
             if not name:
@@ -272,7 +341,7 @@ class ContactAdmin:
             record = {'public_key': key, 'adv_name': name, 'type': row.get('type') or 1,
                       'adv_lat': row.get('adv_lat'), 'adv_lon': row.get('adv_lon'),
                       'last_advert': row.get('last_advert')}
-            self._add_to_device(record, self._expect(expect))
+            self._add_to_device(record, expect)
 
     def move_to_cache(self, key: str, expect: Optional[Expected] = None) -> None:
         self.delete(key, 'device', expect)
@@ -280,7 +349,8 @@ class ContactAdmin:
     def delete(self, key: str, scope: str, expect: Optional[Expected] = None) -> None:
         """device: off the radio, kept in the cache; cache: forget a contact
         that is not on the radio; all: both. The radio first: after an error
-        nothing is forgotten here."""
+        nothing is forgotten here. all needs the radio (another app may have
+        put the contact on it); without one cache goes by what is known."""
         if scope not in SCOPES:
             raise ValueError(f"scope must be one of {', '.join(SCOPES)}")
         expect = self._expect(expect)
@@ -288,10 +358,12 @@ class ContactAdmin:
             row = self._row(key)
             if row.get('is_protected'):
                 raise ProtectedContact('the contact is protected')
-            on_device = self._on_device(key, row)
-            if on_device and scope == 'cache':
+            if scope == 'all':
+                self._connection()
+            there = self._on_radio(key, row, expect, {} if scope == 'all' else None) is not None
+            if there and scope == 'cache':
                 raise OnDevice('the contact is on the radio')
-            if on_device:
+            if there or self._on_device(key, row):
                 self.remove_from_device(key, expect)
             if scope != 'device':
                 db = self._db()
@@ -377,7 +449,7 @@ class ContactAdmin:
         """Add pending contacts to the radio one by one; never raises for one
         of them: {'outcomes': [{'public_key', 'outcome'}]}. After the radio is
         full, gone or another one, the rest is not tried."""
-        expect = self._expect(None)
+        expect = self._expect(getattr(op, 'expect', None))
         outcomes, stop = [], None
         for n, key in enumerate(keys):
             if stop is None and op is not None:
@@ -533,6 +605,11 @@ class ContactAdmin:
     def block_name(self, name: str, blocked: bool, expect: Optional[Expected] = None) -> None:
         db = self._db()
         self._store(db, expect, db.set_name_blocked, name, blocked)
+
+    def unblock_name(self, name: str, expect: Optional[Expected] = None) -> None:
+        """As listed, else without the blanks around it."""
+        listed = {n['name'] for n in self._db().get_blocked_names_list()}
+        self.block_name(name if name in listed else name.strip(), False, expect)
 
     # -- the path on the radio --------------------------------------------------------------
 

@@ -50,12 +50,17 @@ op('POST', f'{V1}/channels', 'createChannel', 'Create or join a channel', tag='c
                'the name) is on the radio already; error.channel names it. 409 no_free_slot. '
                '409 radio_changed, also without the header: the radio changed meanwhile. 504: '
                'no answer from the radio; the channel may be there: repeating the request '
-               'answers 201 or channel_exists and never adds it twice.')
+               'answers 201 or channel_exists and never adds it twice. 503 not_connected also '
+               'while the radio is starting: its channels are being read.')
 op('DELETE', f'{V1}/channels/{{channel_id}}', 'deleteChannel',
    'Remove a channel and its messages', tag='channels', role='owner',
    ok=(200, 'ChannelDeleted'), errors=(404, 409, 502, 503, 504), params=CHANNEL_ID,
    description='The radio first: after an error nothing is deleted here. 409 protected: the '
-               'Public channel. Channels keep their slots.')
+               'Public channel in slot 0. 409 channel_changed: the radio has another channel in '
+               'that slot (read the channels again; the history stays). Of a channel that is in '
+               'two slots this empties the highest one: the channel and its messages stay '
+               '(channel.changed, not channel.removed). 503 also while the radio is starting. '
+               'Channels keep their slots.')
 op('GET', f'{V1}/channels/{{channel_id}}/share', 'shareChannel',
    'What it takes to join a channel, its key included', tag='channels', role='owner',
    ok=(200, 'ChannelShare'), errors=(404, 409), params=CHANNEL_ID,
@@ -68,9 +73,12 @@ op('POST', f'{V1}/regions', 'createRegion', 'Add a region', tag='regions', role=
    description='Its key comes from the name. 409 conflict: it is there.')
 op('DELETE', f'{V1}/regions/{{region_id}}', 'deleteRegion', 'Delete a region', tag='regions',
    role='owner', ok=(200, 'RegionResult'), errors=(404,), params=REGION_ID,
-   description='Channels scoped to it have no region then (a channel.prefs_changed each).')
+   description='Channels scoped to it have no region then (a channel.prefs_changed each). A '
+               'deleted default is cleared on the radio too; after a warning DELETE '
+               '/regions/default does that again.')
 op('PUT', f'{V1}/regions/default', 'setDefaultRegion', 'Choose the default region',
    tag='regions', role='owner', ok=(200, 'RegionResult'), errors=(400, 404),
    body='DefaultRegion')
 op('DELETE', f'{V1}/regions/default', 'clearDefaultRegion', 'No default region', tag='regions',
-   role='owner', ok=(200, 'RegionResult'))
+   role='owner', ok=(200, 'RegionResult'),
+   description='Always told to the radio, also when no region is the default here.')

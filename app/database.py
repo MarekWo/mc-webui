@@ -200,6 +200,9 @@ class Database:
     def set_device_info(self, *args, **kwargs):
         return self._evwrite('set_device_info', self.device_repo.set_device_info, args, kwargs)
 
+    def update_device_info(self, *args, **kwargs):
+        return self._evwrite('update_device_info', self.device_repo.update_device_info, args, kwargs)
+
     def get_device_info(self, *args, **kwargs):
         return self.device_repo.get_device_info(*args, **kwargs)
 

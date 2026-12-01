@@ -63,11 +63,39 @@ class ChannelMessagingService(RadioService):
         self._run_db = run_db        # async (fn, *a, **k): the facade's writer helper
         self._send_lock = send_lock  # shared with DeviceService.rename
         self._channel_secrets = {}   # {channel_idx: secret_hex} for pkt_payload
+        # True from a connect until its channel scan ended (DeviceManager._connect)
+        self.scanning = False
+        self._writes = {}            # {channel_idx: how many writes were announced}
+        self._writes_lock = threading.Lock()
         # [{'timestamp','channel_idx','msg_id','pkt_payload','expected_payloads','guess_pkt_payload'}]
         self._pending_echoes = []
         self._echo_lock = threading.Lock()
 
+    def note_write(self, idx: int) -> None:
+        """A channel write other than the scan's: call it before the radio
+        command and again before the database write. What the scan read of the
+        slot before either is not stored."""
+        with self._writes_lock:
+            self._writes[idx] = self._writes.get(idx, 0) + 1
+
+    async def _scan_write(self, idx: int, seen: int, fn) -> bool:
+        """Run ``fn`` as a database job unless slot ``idx`` was written since
+        ``seen``. Checked on the writer thread: the second note_write() comes
+        before its own database write, so that one is then still to come."""
+        def job():
+            if self._writes.get(idx, 0) != seen:
+                return False
+            fn()
+            return True
+        return await self._run_db(job)
+
     async def _load_channel_secrets(self):
+        try:
+            await self._scan_channels()
+        finally:
+            self.scanning = False
+
+    async def _scan_channels(self):
         """Load channel secrets from device for pkt_payload computation and persist to DB."""
         # A slot is empty iff firmware returns no name for it. The returned
         # "secret" on an empty slot is not reliable — some firmwares send all
@@ -78,9 +106,10 @@ class ChannelMessagingService(RadioService):
         # run of failed reads (lost replies, a dead link) ends the scan early.
         consecutive_errors = 0
         valid_channel_indices = set()
-        empty_indices = set()   # slots the device itself reported as empty
+        empty_indices = {}      # slots the device itself reported as empty -> writes then
         try:
             for idx in range(self._radio._max_channels):
+                seen = self._writes.get(idx, 0)
                 try:
                     event = await self.mc.commands.get_channel(idx)
                 except Exception:
@@ -106,17 +135,19 @@ class ChannelMessagingService(RadioService):
                     and len(secret) == 32
                     and secret != EMPTY_SECRET
                 )
-                if name and secret_valid:
-                    self._channel_secrets[idx] = secret
-                    # Persist to DB so API endpoints can read without device calls
-                    (await self._run_db(self._database().upsert_channel, idx, name, secret))
-                    valid_channel_indices.add(idx)
-                elif name:
-                    # Channel exists but has no secret (e.g. Public)
-                    (await self._run_db(self._database().upsert_channel, idx, name, None))
+                if name:
+                    # A channel may have no secret (e.g. Public). Persisted so
+                    # API endpoints can read without device calls.
+                    key = secret if secret_valid else None
+
+                    def store(idx=idx, name=name, key=key):
+                        self._database().upsert_channel(idx, name, key)
+                        if key:
+                            self._channel_secrets[idx] = key
+                    await self._scan_write(idx, seen, store)
                     valid_channel_indices.add(idx)
                 else:
-                    empty_indices.add(idx)
+                    empty_indices[idx] = seen
 
             # Remove stale channels from DB that no longer exist on the device.
             # Only slots the device answered as empty: a slot that was not
@@ -124,9 +155,11 @@ class ChannelMessagingService(RadioService):
             if valid_channel_indices:
                 db_channels = (await self._run_db(self._database().get_channels))
                 for ch in db_channels:
-                    if ch['idx'] in empty_indices:
-                        (await self._run_db(self._database().delete_channel, ch['idx']))
-                        logger.debug(f"Removed stale channel {ch['idx']} ({ch['name']}) from DB")
+                    idx = ch['idx']
+                    if idx in empty_indices and await self._scan_write(
+                            idx, empty_indices[idx],
+                            lambda idx=idx: self._database().delete_channel(idx)):
+                        logger.debug(f"Removed stale channel {idx} ({ch['name']}) from DB")
 
             logger.info(f"Cached {len(self._channel_secrets)} channel secrets")
         except Exception as e:
@@ -566,36 +599,39 @@ class ChannelMessagingService(RadioService):
                 # waits for this lock, so it cannot change before it is read.
                 sender = self._radio.device_name
 
-            # An ERROR reply means the firmware did not take the message (or
-            # never answered). Storing it would show a send that did not happen.
-            try:
-                check(event)
-            except RadioError as e:
-                reason = str(e)
-                logger.error(f"send_chan_msg on channel {channel_idx} failed: {reason}")
-                kind = 'timeout' if isinstance(e, RadioTimeout) else 'device'
-                if expect is not None:
-                    kind = failure_kind(event)
-                return {'success': False, 'error_kind': kind,
-                        'error': f'Device did not accept the message: {reason}'}
+                # An ERROR reply means the firmware did not take the message (or
+                # never answered). Storing it would show a send that did not happen.
+                try:
+                    check(event)
+                except RadioError as e:
+                    reason = str(e)
+                    logger.error(f"send_chan_msg on channel {channel_idx} failed: {reason}")
+                    kind = 'timeout' if isinstance(e, RadioTimeout) else 'device'
+                    if expect is not None:
+                        kind = failure_kind(event)
+                    return {'success': False, 'error_kind': kind,
+                            'error': f'Device did not accept the message: {reason}'}
 
-            # Store the sent message in database
-            try:
-                msg_id = in_database(
-                    database, path, database.insert_channel_message,
-                    channel_idx=channel_idx,
-                    sender=sender,
-                    content=text,
-                    timestamp=ts,
-                    is_own=True,
-                    pkt_payload=getattr(event, 'payload', {}).get('pkt_payload') if event else None,
-                )
-            except DatabaseSwapped as e:
-                # On air, but its database is not open any more
-                logger.error(f"Message on channel {channel_idx} not stored: {e}")
-                return {'success': False, 'timed_out': True, 'error_kind': 'timeout',
-                        'error': 'The radio was swapped while it was sending; '
-                                 'the message may have gone out'}
+                # Stored while the lock is held: whatever empties or refills
+                # the slot (it takes the lock too) comes before the packet or
+                # after its row. The writer thread never takes the lock.
+                try:
+                    msg_id = in_database(
+                        database, path, database.insert_channel_message,
+                        channel_idx=channel_idx,
+                        sender=sender,
+                        content=text,
+                        timestamp=ts,
+                        is_own=True,
+                        pkt_payload=getattr(event, 'payload', {}).get('pkt_payload')
+                        if event else None,
+                    )
+                except DatabaseSwapped as e:
+                    # On air, but its database is not open any more
+                    logger.error(f"Message on channel {channel_idx} not stored: {e}")
+                    return {'success': False, 'timed_out': True, 'error_kind': 'timeout',
+                            'error': 'The radio was swapped while it was sending; '
+                                     'the message may have gone out'}
 
             # Pre-compute expected pkt_payloads for echo correlation.
             # ts is the packet's own timestamp; ±3 s stays as a margin.

@@ -735,6 +735,7 @@ PATHS[f'{V1}/ws'] = {'get': {
 from app.api.v1 import openapi_messages  # noqa: E402,F401  (adds its schemas and operations)
 from app.api.v1 import openapi_channels  # noqa: E402,F401
 from app.api.v1 import openapi_contacts  # noqa: E402,F401
+from app.api.v1 import openapi_device  # noqa: E402,F401
 
 
 def build() -> dict:

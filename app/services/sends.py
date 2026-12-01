@@ -31,7 +31,7 @@ from collections import OrderedDict
 from dataclasses import dataclass
 from typing import Callable, Optional
 
-from app.radio.commands import RadioRejected, RadioTimeout
+from app.radio.commands import NotConnected, RadioRejected, RadioTimeout
 
 logger = logging.getLogger(__name__)
 
@@ -66,6 +66,10 @@ class RadioChanged(Exception):
     """The radio, its database or the channel is not the one the request saw."""
 
 
+class RadioStarting(NotConnected):
+    """Connected, but what the radio holds is still being read."""
+
+
 class DatabaseSwapped(Exception):
     """The database behind the facade is another radio's file meanwhile."""
 
@@ -86,8 +90,12 @@ class NotSent(Exception):
 # -- the right radio (J3) ------------------------------------------------------------
 
 def live_radio(manager) -> str:
-    """Public key of the radio on the line, '' when it is not known."""
-    info = getattr(manager, 'self_info', None)
+    """Public key of the radio on the line, '' when it is not known (which
+    makes it no other radio)."""
+    key = getattr(manager, 'radio_key', None)
+    if isinstance(key, str):
+        return key
+    info = getattr(manager, 'self_info', None)      # a stand-in without one
     return str(info.get('public_key') or '').lower() if isinstance(info, dict) else ''
 
 
@@ -122,7 +130,11 @@ class Expected:
         if mc is None or not manager.is_connected:
             return {'success': False, 'error_kind': 'not_connected',
                     'error': 'Device not connected'}
-        same = live_radio(manager) == self.radio and db_path(db) == self.db_path
+        live = live_radio(manager)
+        if self.radio and not live and db_path(db) == self.db_path:
+            return {'success': False, 'error_kind': 'not_connected',
+                    'error': 'The radio has not said yet which one it is'}
+        same = live == self.radio and db_path(db) == self.db_path
         if same and self.channel_id is not None:
             same = any(c['idx'] == slot and c.get('channel_id') == self.channel_id
                        for c in db.get_channels())

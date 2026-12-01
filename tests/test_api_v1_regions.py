@@ -125,7 +125,7 @@ def test_a_swap_after_the_choice_is_stored_stays_off_the_other_radio(api, db, de
 
     def swap(region_id):
         store(region_id)
-        device.dm._self_info['public_key'] = 'dd' * 32
+        device.dm._self_info = {'public_key': 'dd' * 32}
     with monkeypatch.context() as m:
         m.setattr(db, 'set_default_region', swap)
         _, warning = service.set_default(pl, expect=Expected(SELF_PUBKEY, str(db.db_path)))
@@ -146,3 +146,40 @@ def test_viewers_read_only(make_app, device, db):
               viewer.put(f'{V1}/regions/default', json={'id': rid}),
               viewer.delete(f'{V1}/regions/default')):
         assert r.status_code == 403
+
+
+# -- security review of 4ea738f ------------------------------------------------------------
+
+def test_a_failed_clear_can_be_repeated(api, db, device):
+    pl = add(api, 'pl')['region']['id']
+    api.put(f'{V1}/regions/default', json={'id': pl})
+    device.commands.reply('send', REFUSED)
+    assert api.delete(f'{V1}/regions/default').get_json()['warning']
+    sent = len(device.commands.called('send'))
+    assert api.delete(f'{V1}/regions/default').get_json()['warning'] is None
+    assert device.commands.called('send')[sent:][0].args[0] == bytes([63])
+
+
+def test_a_deleted_default_that_stayed_on_the_radio_can_be_cleared(api, db, device):
+    pl = add(api, 'pl')['region']['id']
+    api.put(f'{V1}/regions/default', json={'id': pl})
+    device.commands.reply('send', REFUSED)
+    assert api.delete(f'{V1}/regions/{pl}').get_json()['warning']
+    sent = len(device.commands.called('send'))
+    assert api.delete(f'{V1}/regions/default').get_json()['warning'] is None
+    assert len(device.commands.called('send')) == sent + 1
+
+
+def test_without_the_radio_the_answer_warns(api, db, device):
+    pl = add(api, 'pl')['region']['id']
+    api.put(f'{V1}/regions/default', json={'id': pl})
+    device.dm._connected = False
+    assert api.delete(f'{V1}/regions/{pl}').get_json()['warning']
+    assert api.delete(f'{V1}/regions/default').get_json()['warning']
+
+
+def test_a_refused_clear_with_no_reason_is_a_warning_too(api, db, device):
+    """A refusal comes with an error code, not a reason."""
+    from tests.fakes import LOST
+    device.commands.reply('send', LOST)
+    assert api.delete(f'{V1}/regions/default').get_json()['warning']

@@ -10,8 +10,10 @@ Moved from app/device_manager.py. The state the rest of the facade reads
 They keep the 2.x result dicts; /api/v1 gets typed setters (R16).
 """
 import logging
+import time
 from typing import Dict, Optional
 
+from app.domain.device import kept_device_info
 from app.radio.commands import RadioError, _event_error_text, _event_failed, check
 from app.redact import redact_command
 from app.services.base import RadioService, NOT_CONNECTED
@@ -27,18 +29,36 @@ MIN_FW_VER_DEVICE_CLI = 14
 DEVICE_CLI_SET_VIA_PARAM = {'name': 'name', 'path.hash.mode': 'path_hash_mode'}
 
 
+def stored_self_info(db) -> Dict:
+    """What is stored of the radio's SELF_INFO, {} when there is none."""
+    import json
+    try:
+        info = json.loads((db.get_device_info() or {}).get('self_info') or '{}')
+    except (TypeError, ValueError, AttributeError):
+        return {}
+    return info if isinstance(info, dict) else {}
+
+
 class DeviceService(RadioService):
     """Identity, settings and statistics of the connected companion."""
 
-    def __init__(self, radio, *, send_lock, on_name_adopted):
+    def __init__(self, radio, *, send_lock, on_name_adopted, store=None):
         super().__init__(radio, logger)
         # A rename waits for a channel send in flight (it reads the name
         # under the same lock), see rename().
         self._send_lock = send_lock
         # callable(name, self_info): adopt the name the device reports
         self._on_name_adopted = on_name_adopted
+        # callable(public_key, self_info, device_info): merge into the stored
+        # row of that radio (device.changed). Never called on the radio loop.
+        self._store = store or (lambda *a: None)
+        self._stats: Optional[dict] = None      # last known, see keep_stats()
 
-        self.self_info: Optional[dict] = None
+        # Public key of the radio on the line, '' when it is not known: set
+        # with every SELF_INFO, forgotten when the connection goes. The cache
+        # below may be dropped at any time; that makes it no other radio.
+        self.radio_key = ''
+        self._self_info: Optional[dict] = None
         self.max_channels = 8          # updated from DEVICE_INFO at connect
         self.fw_ver_code = None        # FIRMWARE_VER_CODE; gates feature support
         self.path_hash_mode = 0        # 0=1B, 1=2B, 2=3B per hop hash
@@ -46,6 +66,17 @@ class DeviceService(RadioService):
         self.consecutive_stats_failures = 0
 
     # -- identity --------------------------------------------------------
+
+    @property
+    def self_info(self) -> Optional[dict]:
+        return self._self_info
+
+    @self_info.setter
+    def self_info(self, value: Optional[dict]) -> None:
+        self._self_info = value
+        key = value.get('public_key') if isinstance(value, dict) else None
+        if key:
+            self.radio_key = str(key).lower()
 
     def info(self) -> Dict:
         """SELF_INFO, from the cache or asked for. {} when there is none."""
@@ -68,14 +99,51 @@ class DeviceService(RadioService):
         # Settings until the next set_param.
         if not isinstance(payload, dict) or not payload.get('public_key'):
             return {}
-        self.self_info = payload
+        self.adopt(payload)
         return dict(payload)
+
+    def adopt(self, info: Dict) -> None:
+        """A SELF_INFO the radio just sent: cached, and stored when it is news (J5)."""
+        self.self_info = info
+        self._store(self.radio_key, dict(info), None)
+
+    def adopt_device_info(self, info: Dict) -> None:
+        """A DEVICE_INFO the radio just sent (allowed fields only)."""
+        mode = info.get('path_hash_mode')
+        if isinstance(mode, int) and mode >= 0:
+            self.path_hash_mode = mode
+        self._store(self.radio_key, None, dict(info))
+
+    def name_adopted(self, name: str, info: Dict) -> None:
+        self._on_name_adopted(name, info)
+
+    def remember(self, changes: Dict, radio: Optional[str] = None, read: bool = False) -> None:
+        """Settings the radio took, in SELF_INFO's names: the stored row
+        follows. ``read``: SELF_INFO was read since, so that has them."""
+        changes = dict(changes)
+        mode = changes.pop('path_hash_mode', None)
+        radio = radio or self.radio_key
+        if mode is not None:
+            if radio == self.radio_key:
+                self.path_hash_mode = mode
+            self._store(radio, None, {'path_hash_mode': mode})
+        if changes and not read:
+            self._store(radio, changes, None)
+
+    def refresh(self, changes: Optional[Dict] = None) -> None:
+        """After a setting was changed: read what the radio has now, or with no
+        answer go by ``changes``. Request threads only; never raises."""
+        if not self.read_self_info(timeout=5) and changes:
+            self.remember(changes)
 
     def query(self) -> Dict:
         """DEVICE_INFO (firmware version, hardware)."""
         self._require_connected()
         event = check(self._run('query_device', lambda: self.mc.commands.send_device_query(), 5))
         if event and hasattr(event, 'payload'):
+            kept = kept_device_info(event.payload)
+            if kept:
+                self.adopt_device_info(kept)
             return event.payload
         raise RadioError('No device query response')
 
@@ -112,6 +180,8 @@ class DeviceService(RadioService):
         adopted = info.get('name') or (name if error is None else None)
         if adopted:
             self._on_name_adopted(adopted, info)
+            if not info:
+                self.remember({'name': adopted})
 
         if error:
             logger.warning(f"set name {name!r} failed: {error}")
@@ -135,6 +205,8 @@ class DeviceService(RadioService):
             payload = getattr(event, 'payload', None)
             if not _event_failed(event) and payload:
                 self.consecutive_stats_failures = 0
+                if self._stats is not None and self._stats['key'] == self.radio_key:
+                    self._stats = {**self._stats, 'battery': dict(payload)}
                 return payload
         except Exception as e:
             self.consecutive_stats_failures += 1
@@ -146,7 +218,7 @@ class DeviceService(RadioService):
         if not self._radio.is_connected:
             return {}
 
-        stats = {}
+        stats, read = {}, {}
         any_success = False
         for key, command in (('core', 'get_stats_core'), ('radio', 'get_stats_radio'),
                              ('packets', 'get_stats_packets')):
@@ -155,6 +227,8 @@ class DeviceService(RadioService):
                 if event and hasattr(event, 'payload'):
                     stats[key] = event.payload
                     any_success = True
+                    if not _event_failed(event) and isinstance(event.payload, dict):
+                        read[key] = dict(event.payload)
             except Exception as e:
                 logger.debug(f"{command} failed: {e}")
 
@@ -162,8 +236,19 @@ class DeviceService(RadioService):
             self.consecutive_stats_failures = 0
         else:
             self.consecutive_stats_failures += 1
+        if any(read.values()):
+            self.keep_stats(read)
 
         return stats
+
+    def keep_stats(self, parts: Dict) -> None:
+        """What GET /api/v1/device/stats shows until the next read: in memory,
+        of this radio only."""
+        self._stats = {'key': self.radio_key, 'read_at': time.time(), **parts}
+
+    def last_stats(self, radio: Optional[str]) -> Optional[Dict]:
+        stats = self._stats
+        return stats if stats is not None and stats['key'] == (radio or '').lower() else None
 
     # -- 2.x command interpreters (console get / set / cli, settings routes) --
 
@@ -226,7 +311,40 @@ class DeviceService(RadioService):
             return {'success': False, 'error': str(e)}
 
     def set_param(self, param: str, value: str) -> Dict:
-        """Set a device parameter."""
+        """Set a device parameter; the stored row follows (J5)."""
+        result = self._set_param(param, value)
+        if result.get('success') and param not in ('name', 'pin', 'help'):
+            try:
+                changes = self._changes(param, value)
+            except (TypeError, ValueError):
+                changes = {}                    # the radio took it: read back below
+            if 'path_hash_mode' in changes:
+                self.remember(changes)          # not in SELF_INFO
+            else:
+                self.refresh(changes)
+        return result
+
+    @staticmethod
+    def _changes(param: str, value: str) -> Dict:
+        """What a successful set_param changed, in SELF_INFO's names."""
+        on = str(value).lower() in ('true', '1', 'yes', 'on')
+        if param in ('coords', 'radio'):
+            names = ('adv_lat', 'adv_lon') if param == 'coords' else \
+                ('radio_freq', 'radio_bw', 'radio_sf', 'radio_cr')
+            return {n: int(v) if n[-2:] in ('sf', 'cr') else float(v)
+                    for n, v in zip(names, value.split(','))}
+        return {'tx': lambda: {'tx_power': int(value)},
+                'lat': lambda: {'adv_lat': float(value)},
+                'lon': lambda: {'adv_lon': float(value)},
+                'advert_loc_policy': lambda: {'adv_loc_policy': int(value)},
+                'telemetry_mode_base': lambda: {param: int(value)},
+                'telemetry_mode_loc': lambda: {param: int(value)},
+                'telemetry_mode_env': lambda: {param: int(value)},
+                'manual_add_contacts': lambda: {param: on},
+                'multi_acks': lambda: {param: int(on)},
+                'path_hash_mode': lambda: {param: int(value)}}.get(param, dict)()
+
+    def _set_param(self, param: str, value: str) -> Dict:
         if not self._radio.is_connected:
             return {'success': False, 'error': NOT_CONNECTED}
         commands = self.mc.commands
@@ -362,4 +480,5 @@ class DeviceService(RadioService):
             return {'success': False, 'error': _event_error_text(event)}
         if verb == 'set':
             self.self_info = None  # cached device settings may have changed
+            self.refresh()
         return {'success': True, 'reply': (event.payload or {}).get('text', '')}

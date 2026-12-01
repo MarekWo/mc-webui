@@ -2016,12 +2016,10 @@ def join_channel():
                 # Find first free slot (1-40, skip 0 which is Public)
                 # Hard limit: 40 channels (most LoRa devices support up to 40)
                 # Soft limit: 7 channels (some devices may have lower limits)
+                # The radio itself confirms that it is empty: another client
+                # may have put a channel there.
                 used_indices = {ch['index'] for ch in channels}
-                index = None
-                for i in range(1, 41):  # Max 40 channels (hard limit)
-                    if i not in used_indices:
-                        index = i
-                        break
+                index = _channels_service().free_slot(used_indices)
 
                 if index is None:
                     return jsonify({

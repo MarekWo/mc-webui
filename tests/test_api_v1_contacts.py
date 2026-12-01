@@ -566,3 +566,111 @@ def test_viewers_see_pending_contacts_and_their_events(make_app, device, db, rad
     page = client.get(f'{V1}/sync?since={start}').get_json()
     assert 'contact.pending_changed' in [e['type'] for e in page['events']]
     assert client.post(f'{V1}/contacts/{PK}/push').status_code == 403
+
+
+# -- security review of 42d9cb9 ---------------------------------------------------------------
+
+def test_a_settings_change_moves_no_contact_write(api, db, device):
+    """2.x forgets its cached SELF_INFO then: the radio is still the same."""
+    device.commands.reply('send_appstart', LOST)
+    assert device.dm.set_param('tx', '10')['success']
+    device.dm._self_info = None
+    call(api, 'POST', '/contacts', 201, json={'public_key': NEW, 'name': 'Anna'})
+
+
+@pytest.mark.parametrize('bad', ['ab' * 15 + gap + 'ab' * 16 for gap in ('%20%20', '++', '%0a%0a')])
+def test_a_key_in_a_link_is_checked_as_any_key(api, db, bad):
+    uri = f'meshcore://contact/add?name=x&public_key={bad}'
+    for target in ('device', 'cache'):
+        call(api, 'POST', '/contacts', 400, json={'uri': uri, 'target': target})
+
+
+def test_what_the_radio_holds_decides(api, db, device, radio):
+    """Another app changed the radio: the list in memory is old."""
+    radio.table[CACHED] = contact(CACHED, 'Cached', type=2)           # added there
+    e = call(api, 'POST', '/contacts', 409, json={'public_key': CACHED, 'name': 'C'})
+    assert e['code'] == 'contact_exists'
+    assert call(api, 'DELETE', f'/contacts/{CACHED}?scope=cache', 409)['code'] == 'on_device'
+    call(api, 'DELETE', f'/contacts/{CACHED}?scope=all')
+    assert CACHED not in radio.table and db.get_contact(CACHED) is None
+    del radio.table[PK]                                               # removed there
+    call(api, 'POST', f'/contacts/{PK}/push')
+    assert PK in radio.table
+
+
+def test_delete_all_forgets_nothing_it_cannot_check(api, db, device, radio):
+    radio.table[CACHED] = contact(CACHED, 'Cached', type=2)
+    device.dm._connected = False
+    call(api, 'DELETE', f'/contacts/{CACHED}?scope=all', 503)
+    device.dm._connected = True
+    radio.readable = False
+    device.commands.reply('remove_contact', LOST)
+    call(api, 'DELETE', f'/contacts/{CACHED}?scope=all', 504)
+    assert db.get_contact(CACHED)
+
+
+def test_a_block_during_a_push_wins(api, db, device, radio):
+    """The push is past its check when the contact is blocked."""
+    inside, go_on = threading.Event(), threading.Event()
+
+    def slow(call_):
+        inside.set()
+        go_on.wait(5)
+        return radio._add_contact(call_)
+    device.commands.reply('add_contact', slow)
+    done = {}
+
+    def push():
+        done['push'] = signed_in_client(api.mc_app).post(f'{V1}/contacts/{CACHED}/push').status_code
+
+    def block():
+        done['block'] = signed_in_client(api.mc_app).patch(
+            f'{V1}/contacts/{CACHED}', json={'blocked': True}).status_code
+    threads = [threading.Thread(target=push), threading.Thread(target=block)]
+    threads[0].start()
+    assert inside.wait(5)
+    threads[1].start()
+    for _ in range(500):
+        if db.is_contact_blocked(CACHED):
+            break
+        threading.Event().wait(0.01)
+    threading.Event().wait(0.1)
+    go_on.set()
+    for t in threads:
+        t.join(10)
+    assert done == {'push': 200, 'block': 200} and CACHED not in radio.table
+
+
+@pytest.mark.parametrize('switch', ['blocked', 'ignored'])
+def test_a_hidden_contact_is_not_pushed(api, db, radio, switch):
+    call(api, 'PATCH', f'/contacts/{CACHED}', json={switch: True})
+    assert call(api, 'POST', f'/contacts/{CACHED}/push', 409)['code'] == 'contact_hidden'
+    assert CACHED not in radio.table
+
+
+def test_approve_is_for_the_radio_of_the_request(api, db, device, radio):
+    hear(device, 'a1' * 32, 'One')
+    ops = api.mc_app.device_manager.operations
+    real = ops.submit
+
+    def later(kind, target, fn, **kw):
+        device.dm._self_info = {'public_key': OTHER_RADIO}
+        return real(kind, target, fn, **kw)
+    ops.submit = later
+    body = call(api, 'POST', '/contacts/pending/approve', 202,
+                json={'public_keys': ['a1' * 32]})
+    op = ops.wait(body['operation']['id'], 10)
+    assert op.error_type == 'RadioChanged' or op.result == {
+        'outcomes': [{'public_key': 'a1' * 32, 'outcome': 'radio_changed'}]}
+    assert device.commands.called('add_contact') == []
+
+
+def test_the_own_key_is_no_contact(api, db, device):
+    uri = f'meshcore://contact/add?name=Me&public_key={SELF_PUBKEY}'
+    for body in ({'public_key': SELF_PUBKEY.upper(), 'name': 'Me'}, {'uri': uri},
+                 {'uri': uri, 'target': 'cache'}):
+        assert call(api, 'POST', '/contacts', 409, json=body)['code'] == 'own_key'
+    device.dm._connected = False
+    assert call(api, 'POST', '/contacts', 409,
+                json={'uri': uri, 'target': 'cache'})['code'] == 'own_key'
+    assert db.get_contact(SELF_PUBKEY) is None

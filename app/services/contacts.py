@@ -188,7 +188,10 @@ class ContactsService(RadioService):
             return {'success': False, 'error': 'Device not connected'}
 
         try:
-            self._radio.execute(self.mc.commands.set_manual_add_contacts(enabled))
+            event = self._radio.execute(self.mc.commands.set_manual_add_contacts(enabled))
+            device = getattr(self._radio, 'device', None)
+            if device is not None and not _event_failed(event):
+                device.refresh({'manual_add_contacts': enabled})
             return {'success': True, 'message': f'Manual add contacts: {enabled}'}
         except KeyError as e:
             # Firmware may not support all fields needed by meshcore lib

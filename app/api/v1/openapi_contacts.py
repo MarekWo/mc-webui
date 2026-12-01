@@ -81,6 +81,9 @@ SCHEMAS.update({
         'path': {**S, 'description': f'{PATH_TEXT}; empty: direct, no repeater in between'},
         'hash_size': NULL_HASH_SIZE,
     }, required=['path']),
+    'BlockName': obj({'name': {'type': 'string', 'maxLength': 64, 'description': 'Surrounding '
+                               'blanks do not count'}}),
+    'UnblockName': obj({'name': {'type': 'string', 'maxLength': 1000, 'description': 'As listed'}}),
     'BlockedName': obj({'name': S, 'since': {**NI, 'description': 'Unix seconds'}}),
     'BlockedContact': obj({'public_key': S, 'name': S}),
     'Blocklist': obj({
@@ -93,8 +96,6 @@ SCHEMAS.update({
 
 PK = {'public_key': {'type': 'string', 'description': '64 hex'}}
 PATH_ID = {**PK, 'path_id': {'type': 'integer'}}
-NAME = {'name': {'type': 'string', 'maxLength': 64, 'description': 'URL-encoded; surrounding '
-                 'blanks do not count'}}
 ONE = f'{V1}/contacts/{{public_key}}'
 RADIO = (502, 503, 504)
 READ_BACK = ('The reply of the radio is checked against the contact read back from it. '
@@ -106,8 +107,8 @@ op('POST', f'{V1}/contacts', 'addContact', 'Add a contact to the radio or to the
    tag='contacts', role='owner', ok=(201, 'ContactEnvelope'), errors=(400, 409, *RADIO),
    body='ContactCreate',
    description=READ_BACK + '409 contact_exists: it is on the radio (or, for the cache, known) '
-               'already; 409 contacts_full: the radio has no room. A contact that is ignored or '
-               'blocked stays so. After an error nothing is stored; after a 504 it may be on '
+               'already; 409 contacts_full: the radio has no room; 409 own_key: it is the '
+               'radio itself. A contact that is ignored or blocked stays so. After an error nothing is stored; after a 504 it may be on '
                'the radio: repeating the request adds no second one.')
 op('PATCH', ONE, 'updateContact', 'Protect, ignore or block a contact, keep its path',
    tag='contacts', role='owner', ok=(200, 'ContactEnvelope'), errors=(400, 404, 409, *RADIO),
@@ -122,14 +123,15 @@ op('DELETE', ONE, 'deleteContact', 'Remove a contact', tag='contacts', role='own
    ok=(200, 'ContactDeleted'), errors=(400, 404, 409, *RADIO), params=PK,
    query={'scope': ({'type': 'string', 'enum': ['device', 'cache', 'all']}, 'Required. device: '
                     'off the radio, still known here; cache: forget a contact that is not on '
-                    'the radio (409 on_device otherwise); all: both')},
+                    'the radio (409 on_device otherwise); all: both, which needs the radio')},
    description=READ_BACK + 'Nothing to do on the radio is no error. 409 protected. The radio '
                'first: after an error nothing is forgotten here. A forgotten contact is not '
                'ignored or blocked any more; its messages stay and come back with it.')
 op('POST', f'{ONE}/push', 'pushContact', 'Put a known contact on the radio', tag='contacts',
    role='owner', ok=(200, 'ContactEnvelope'), errors=(400, 404, 409, *RADIO), params=PK,
    description=READ_BACK + 'Without its earlier flags. On the radio already: 200. 409 '
-               'contacts_full. 400: it has no name.')
+               'contacts_full. 409 contact_hidden: it is ignored or blocked. 400: it has '
+               'no name.')
 op('POST', f'{ONE}/move-to-cache', 'moveContactToCache', 'Take a contact off the radio',
    tag='contacts', role='owner', ok=(200, 'ContactEnvelope'), errors=(404, 409, *RADIO),
    params=PK, description=READ_BACK + 'Not on the radio: 200. 409 protected.')
@@ -193,9 +195,9 @@ op('DELETE', f'{ONE}/path', 'resetContactPath', 'Back to flood', tag='contacts',
 
 op('GET', f'{V1}/blocklist', 'getBlocklist', 'Blocked sender names and contacts',
    tag='contacts', role='viewer', ok=(200, 'Blocklist'), description=VISIBILITY)
-op('PUT', f'{V1}/blocklist/names/{{name}}', 'blockName', 'Block a sender name', tag='contacts',
-   role='owner', ok=(200, 'Blocklist'), errors=(400,), params=NAME,
+op('POST', f'{V1}/blocklist/names', 'blockName', 'Block a sender name', tag='contacts',
+   role='owner', ok=(200, 'Blocklist'), errors=(400,), body='BlockName',
    description='For senders whose key is not known; the name must match exactly. ' + VISIBILITY)
-op('DELETE', f'{V1}/blocklist/names/{{name}}', 'unblockName', 'Unblock a sender name',
-   tag='contacts', role='owner', ok=(200, 'Blocklist'), errors=(400,), params=NAME,
+op('POST', f'{V1}/blocklist/names/remove', 'unblockName', 'Unblock a sender name',
+   tag='contacts', role='owner', ok=(200, 'Blocklist'), errors=(400,), body='UnblockName',
    description='A name that is not blocked is no error. ' + VISIBILITY)

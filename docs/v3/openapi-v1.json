@@ -79,6 +79,19 @@
         },
         "type": "object"
       },
+      "BlockName": {
+        "properties": {
+          "name": {
+            "description": "Surrounding blanks do not count",
+            "maxLength": 64,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
       "BlockedContact": {
         "properties": {
           "name": {
@@ -786,6 +799,69 @@
         },
         "required": [
           "can_post"
+        ],
+        "type": "object"
+      },
+      "DatabaseCounts": {
+        "description": "Rows on this server, now",
+        "properties": {
+          "acks": {
+            "nullable": true,
+            "type": "integer"
+          },
+          "advertisements": {
+            "nullable": true,
+            "type": "integer"
+          },
+          "channel_messages": {
+            "nullable": true,
+            "type": "integer"
+          },
+          "channels": {
+            "nullable": true,
+            "type": "integer"
+          },
+          "contact_paths": {
+            "nullable": true,
+            "type": "integer"
+          },
+          "contacts": {
+            "nullable": true,
+            "type": "integer"
+          },
+          "db_size_bytes": {
+            "nullable": true,
+            "type": "integer"
+          },
+          "direct_messages": {
+            "nullable": true,
+            "type": "integer"
+          },
+          "echoes": {
+            "nullable": true,
+            "type": "integer"
+          },
+          "paths": {
+            "nullable": true,
+            "type": "integer"
+          },
+          "read_status": {
+            "nullable": true,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "acks",
+          "advertisements",
+          "channel_messages",
+          "channels",
+          "contact_paths",
+          "contacts",
+          "db_size_bytes",
+          "direct_messages",
+          "echoes",
+          "paths",
+          "read_status"
         ],
         "type": "object"
       },
@@ -1944,23 +2020,75 @@
         "type": "object"
       },
       "Radio": {
-        "description": "The radio this server drives",
+        "description": "The radio this server drives, as last stored: never asked for this answer. Read again after device.changed. Null: not known (yet)",
         "properties": {
+          "advert_location": {
+            "description": "Whether its adverts carry its position. Owners only (null for viewers)",
+            "enum": [
+              "none",
+              "share",
+              "prefs",
+              null
+            ],
+            "nullable": true,
+            "type": "string"
+          },
           "connected": {
             "type": "boolean"
+          },
+          "firmware": {
+            "properties": {
+              "code": {
+                "description": "FIRMWARE_VER_CODE: what the firmware can do",
+                "nullable": true,
+                "type": "integer"
+              },
+              "version": {
+                "nullable": true,
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "version"
+            ],
+            "type": "object"
+          },
+          "hash_size": {
+            "description": "Bytes per hop in the paths of its sends, 1 to 3",
+            "nullable": true,
+            "type": "integer"
           },
           "lat": {
             "description": "Own position; null for viewers",
             "nullable": true,
             "type": "number"
           },
+          "limits": {
+            "$ref": "#/components/schemas/RadioLimits"
+          },
           "lon": {
             "nullable": true,
             "type": "number"
           },
+          "manual_add": {
+            "description": "New contacts wait for approval (device.autoadd.set changes it). Owners only (null for viewers)",
+            "nullable": true,
+            "type": "boolean"
+          },
           "max_tx_power": {
             "nullable": true,
             "type": "number"
+          },
+          "model": {
+            "description": "Hardware",
+            "nullable": true,
+            "type": "string"
+          },
+          "multi_acks": {
+            "description": "Sends extra ACKs. Owners only (null for viewers)",
+            "nullable": true,
+            "type": "boolean"
           },
           "name": {
             "nullable": true,
@@ -1986,22 +2114,40 @@
             "nullable": true,
             "type": "number"
           },
+          "telemetry": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/RadioTelemetry"
+              }
+            ],
+            "description": "Owners only (null for viewers)",
+            "nullable": true,
+            "type": "object"
+          },
           "tx_power": {
             "nullable": true,
             "type": "number"
           }
         },
         "required": [
+          "advert_location",
           "connected",
+          "firmware",
+          "hash_size",
           "lat",
+          "limits",
           "lon",
+          "manual_add",
           "max_tx_power",
+          "model",
+          "multi_acks",
           "name",
           "public_key",
           "radio_bw",
           "radio_cr",
           "radio_freq",
           "radio_sf",
+          "telemetry",
           "tx_power"
         ],
         "type": "object"
@@ -2014,6 +2160,261 @@
         },
         "required": [
           "device"
+        ],
+        "type": "object"
+      },
+      "RadioLimits": {
+        "description": "Null: not known",
+        "properties": {
+          "channel_text_max": {
+            "description": "What of it reaches the others in a channel: the radio puts its name in front and cuts the rest off. A region scope does not change it. Changes with the name",
+            "nullable": true,
+            "type": "integer"
+          },
+          "channels_max": {
+            "description": "Slots, the Public one included",
+            "nullable": true,
+            "type": "integer"
+          },
+          "channels_used": {
+            "nullable": true,
+            "type": "integer"
+          },
+          "contacts_max": {
+            "nullable": true,
+            "type": "integer"
+          },
+          "contacts_used": {
+            "description": "On the radio (others are cached here)",
+            "nullable": true,
+            "type": "integer"
+          },
+          "dm_text_max": {
+            "description": "What the radio sends in a direct message, its retries included; a longer one is refused",
+            "nullable": true,
+            "type": "integer"
+          },
+          "text_max_bytes": {
+            "description": "What a send accepts (400 above), UTF-8 bytes",
+            "nullable": true,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "channel_text_max",
+          "channels_max",
+          "channels_used",
+          "contacts_max",
+          "contacts_used",
+          "dm_text_max",
+          "text_max_bytes"
+        ],
+        "type": "object"
+      },
+      "RadioStats": {
+        "properties": {
+          "battery_mv": {
+            "nullable": true,
+            "type": "number"
+          },
+          "database": {
+            "$ref": "#/components/schemas/DatabaseCounts"
+          },
+          "errors": {
+            "description": "Error flags",
+            "nullable": true,
+            "type": "number"
+          },
+          "packets": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/RadioStatsPackets"
+              }
+            ],
+            "nullable": true,
+            "type": "object"
+          },
+          "queue_len": {
+            "description": "Packets waiting to be sent",
+            "nullable": true,
+            "type": "number"
+          },
+          "radio": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/RadioStatsRadio"
+              }
+            ],
+            "nullable": true,
+            "type": "object"
+          },
+          "read_at": {
+            "description": "Unix seconds of the last read; null: none of this radio since the server started. The rest but database is null then",
+            "nullable": true,
+            "type": "number"
+          },
+          "storage": {
+            "nullable": true,
+            "properties": {
+              "total_kb": {
+                "nullable": true,
+                "type": "number"
+              },
+              "used_kb": {
+                "nullable": true,
+                "type": "number"
+              }
+            },
+            "required": [
+              "total_kb",
+              "used_kb"
+            ],
+            "type": "object"
+          },
+          "uptime_secs": {
+            "nullable": true,
+            "type": "number"
+          }
+        },
+        "required": [
+          "battery_mv",
+          "database",
+          "errors",
+          "packets",
+          "queue_len",
+          "radio",
+          "read_at",
+          "storage",
+          "uptime_secs"
+        ],
+        "type": "object"
+      },
+      "RadioStatsEnvelope": {
+        "properties": {
+          "stats": {
+            "$ref": "#/components/schemas/RadioStats"
+          }
+        },
+        "required": [
+          "stats"
+        ],
+        "type": "object"
+      },
+      "RadioStatsPackets": {
+        "properties": {
+          "direct_rx": {
+            "nullable": true,
+            "type": "number"
+          },
+          "direct_tx": {
+            "nullable": true,
+            "type": "number"
+          },
+          "flood_rx": {
+            "nullable": true,
+            "type": "number"
+          },
+          "flood_tx": {
+            "nullable": true,
+            "type": "number"
+          },
+          "recv": {
+            "nullable": true,
+            "type": "number"
+          },
+          "recv_errors": {
+            "nullable": true,
+            "type": "number"
+          },
+          "sent": {
+            "nullable": true,
+            "type": "number"
+          }
+        },
+        "required": [
+          "direct_rx",
+          "direct_tx",
+          "flood_rx",
+          "flood_tx",
+          "recv",
+          "recv_errors",
+          "sent"
+        ],
+        "type": "object"
+      },
+      "RadioStatsRadio": {
+        "properties": {
+          "last_rssi": {
+            "description": "dBm",
+            "nullable": true,
+            "type": "number"
+          },
+          "last_snr": {
+            "description": "dB",
+            "nullable": true,
+            "type": "number"
+          },
+          "noise_floor": {
+            "description": "dBm",
+            "nullable": true,
+            "type": "number"
+          },
+          "rx_air_secs": {
+            "nullable": true,
+            "type": "number"
+          },
+          "tx_air_secs": {
+            "nullable": true,
+            "type": "number"
+          }
+        },
+        "required": [
+          "last_rssi",
+          "last_snr",
+          "noise_floor",
+          "rx_air_secs",
+          "tx_air_secs"
+        ],
+        "type": "object"
+      },
+      "RadioTelemetry": {
+        "description": "Who may ask for telemetry; contacts: those with the flag (contact.flags)",
+        "properties": {
+          "base": {
+            "enum": [
+              "nobody",
+              "contacts",
+              "everyone",
+              null
+            ],
+            "nullable": true,
+            "type": "string"
+          },
+          "environment": {
+            "enum": [
+              "nobody",
+              "contacts",
+              "everyone",
+              null
+            ],
+            "nullable": true,
+            "type": "string"
+          },
+          "location": {
+            "enum": [
+              "nobody",
+              "contacts",
+              "everyone",
+              null
+            ],
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "base",
+          "environment",
+          "location"
         ],
         "type": "object"
       },
@@ -2693,6 +3094,19 @@
           "password"
         ],
         "type": "object"
+      },
+      "UnblockName": {
+        "properties": {
+          "name": {
+            "description": "As listed",
+            "maxLength": 1000,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
       }
     },
     "securitySchemes": {
@@ -3345,79 +3759,12 @@
         "x-mc-role": "viewer"
       }
     },
-    "/api/v1/blocklist/names/{name}": {
-      "delete": {
-        "description": "A name that is not blocked is no error. Messages of blocked senders are in no list: after blocklist.changed, and after contact.changed of a contact whose blocked changed, read the conversations again.",
-        "operationId": "unblockName",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "name",
-            "required": true,
-            "schema": {
-              "description": "URL-encoded; surrounding blanks do not count",
-              "maxLength": 64,
-              "type": "string"
-            }
-          },
-          {
-            "description": "Public key of the radio this write is meant for; another radio: 409 radio_changed, nothing is done",
-            "in": "header",
-            "name": "X-MC-Radio",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Blocklist"
-                }
-              }
-            },
-            "description": "OK"
-          },
-          "400": {
-            "$ref": "#/components/responses/Error"
-          },
-          "401": {
-            "$ref": "#/components/responses/Error"
-          },
-          "403": {
-            "$ref": "#/components/responses/Error"
-          },
-          "409": {
-            "$ref": "#/components/responses/Error"
-          },
-          "default": {
-            "$ref": "#/components/responses/Error"
-          }
-        },
-        "summary": "Unblock a sender name",
-        "tags": [
-          "contacts"
-        ],
-        "x-mc-role": "owner"
-      },
-      "put": {
+    "/api/v1/blocklist/names": {
+      "post": {
         "description": "For senders whose key is not known; the name must match exactly. Messages of blocked senders are in no list: after blocklist.changed, and after contact.changed of a contact whose blocked changed, read the conversations again.",
         "operationId": "blockName",
         "parameters": [
           {
-            "in": "path",
-            "name": "name",
-            "required": true,
-            "schema": {
-              "description": "URL-encoded; surrounding blanks do not count",
-              "maxLength": 64,
-              "type": "string"
-            }
-          },
-          {
             "description": "Public key of the radio this write is meant for; another radio: 409 radio_changed, nothing is done",
             "in": "header",
             "name": "X-MC-Radio",
@@ -3427,6 +3774,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BlockName"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {
@@ -3455,6 +3812,65 @@
           }
         },
         "summary": "Block a sender name",
+        "tags": [
+          "contacts"
+        ],
+        "x-mc-role": "owner"
+      }
+    },
+    "/api/v1/blocklist/names/remove": {
+      "post": {
+        "description": "A name that is not blocked is no error. Messages of blocked senders are in no list: after blocklist.changed, and after contact.changed of a contact whose blocked changed, read the conversations again.",
+        "operationId": "unblockName",
+        "parameters": [
+          {
+            "description": "Public key of the radio this write is meant for; another radio: 409 radio_changed, nothing is done",
+            "in": "header",
+            "name": "X-MC-Radio",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UnblockName"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Blocklist"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Unblock a sender name",
         "tags": [
           "contacts"
         ],
@@ -3520,7 +3936,7 @@
         "x-mc-role": "viewer"
       },
       "post": {
-        "description": "The server picks the slot. 409 channel_exists: the key (or, for a random key, the name) is on the radio already; error.channel names it. 409 no_free_slot. 409 radio_changed, also without the header: the radio changed meanwhile. 504: no answer from the radio; the channel may be there: repeating the request answers 201 or channel_exists and never adds it twice.",
+        "description": "The server picks the slot. 409 channel_exists: the key (or, for a random key, the name) is on the radio already; error.channel names it. 409 no_free_slot. 409 radio_changed, also without the header: the radio changed meanwhile. 504: no answer from the radio; the channel may be there: repeating the request answers 201 or channel_exists and never adds it twice. 503 not_connected also while the radio is starting: its channels are being read.",
         "operationId": "createChannel",
         "parameters": [
           {
@@ -3588,7 +4004,7 @@
     },
     "/api/v1/channels/{channel_id}": {
       "delete": {
-        "description": "The radio first: after an error nothing is deleted here. 409 protected: the Public channel. Channels keep their slots.",
+        "description": "The radio first: after an error nothing is deleted here. 409 protected: the Public channel in slot 0. 409 channel_changed: the radio has another channel in that slot (read the channels again; the history stays). Of a channel that is in two slots this empties the highest one: the channel and its messages stay (channel.changed, not channel.removed). 503 also while the radio is starting. Channels keep their slots.",
         "operationId": "deleteChannel",
         "parameters": [
           {
@@ -3878,7 +4294,7 @@
         "x-mc-role": "viewer"
       },
       "post": {
-        "description": "The reply of the radio is checked against the contact read back from it. 409 radio_changed, also without the header: the radio changed meanwhile. 409 contact_exists: it is on the radio (or, for the cache, known) already; 409 contacts_full: the radio has no room. A contact that is ignored or blocked stays so. After an error nothing is stored; after a 504 it may be on the radio: repeating the request adds no second one.",
+        "description": "The reply of the radio is checked against the contact read back from it. 409 radio_changed, also without the header: the radio changed meanwhile. 409 contact_exists: it is on the radio (or, for the cache, known) already; 409 contacts_full: the radio has no room; 409 own_key: it is the radio itself. A contact that is ignored or blocked stays so. After an error nothing is stored; after a 504 it may be on the radio: repeating the request adds no second one.",
         "operationId": "addContact",
         "parameters": [
           {
@@ -4124,7 +4540,7 @@
             }
           },
           {
-            "description": "Required. device: off the radio, still known here; cache: forget a contact that is not on the radio (409 on_device otherwise); all: both",
+            "description": "Required. device: off the radio, still known here; cache: forget a contact that is not on the radio (409 on_device otherwise); all: both, which needs the radio",
             "in": "query",
             "name": "scope",
             "required": false,
@@ -4971,7 +5387,7 @@
     },
     "/api/v1/contacts/{public_key}/push": {
       "post": {
-        "description": "The reply of the radio is checked against the contact read back from it. 409 radio_changed, also without the header: the radio changed meanwhile. Without its earlier flags. On the radio already: 200. 409 contacts_full. 400: it has no name.",
+        "description": "The reply of the radio is checked against the contact read back from it. 409 radio_changed, also without the header: the radio changed meanwhile. Without its earlier flags. On the radio already: 200. 409 contacts_full. 409 contact_hidden: it is ignored or blocked. 400: it has no name.",
         "operationId": "pushContact",
         "parameters": [
           {
@@ -5478,6 +5894,35 @@
           }
         },
         "summary": "The radio",
+        "tags": [
+          "device"
+        ],
+        "x-mc-role": "viewer"
+      }
+    },
+    "/api/v1/device/stats": {
+      "get": {
+        "description": "Nothing is sent. The operation device.stats (owners) reads them anew.",
+        "operationId": "getDeviceStats",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RadioStatsEnvelope"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Last known statistics of the radio",
         "tags": [
           "device"
         ],
@@ -6211,6 +6656,7 @@
     },
     "/api/v1/regions/default": {
       "delete": {
+        "description": "Always told to the radio, also when no region is the default here.",
         "operationId": "clearDefaultRegion",
         "parameters": [
           {
@@ -6315,7 +6761,7 @@
     },
     "/api/v1/regions/{region_id}": {
       "delete": {
-        "description": "Channels scoped to it have no region then (a channel.prefs_changed each).",
+        "description": "Channels scoped to it have no region then (a channel.prefs_changed each). A deleted default is cleared on the radio too; after a warning DELETE /regions/default does that again.",
         "operationId": "deleteRegion",
         "parameters": [
           {

@@ -13,6 +13,8 @@ import time
 from typing import Dict, Optional
 
 from app.domain.contacts import device_path
+from app.domain.device import (LOCATION_POLICIES, TELEMETRY_FIELDS, TELEMETRY_MODES, mode_name,
+                               signed_dbm)
 from app.domain.ids import conversation_for_channel, conversation_for_dm
 from app.geo import sanitize_latlon
 from app.services.message_meta import path_shape
@@ -226,7 +228,8 @@ def channel(item: Dict) -> Dict:
 
 
 def region(row: Dict) -> Dict:
-    """A regions row. Never its key: a private ($name) one is a secret."""
+    """A regions row. Its key stays here: a client has no use for it. (It is
+    made from the name, so whoever knows the name of a public region has it.)"""
     return {'id': int(row['id']), 'name': row['name'], 'is_default': bool(row['is_default'])}
 
 
@@ -278,12 +281,8 @@ def saved_path(row: Dict) -> Dict:
 DEVICE_RADIO = ('tx_power', 'max_tx_power', 'radio_freq', 'radio_bw', 'radio_sf', 'radio_cr')
 
 
-def device(row: Optional[Dict], connected: bool, owner: bool = False) -> Dict:
-    """The radio this server drives: the stored identity row and SELF_INFO.
-    Its position only for the owner: it is where the owner's radio stands."""
-    row = row or {}
+def stored_json(raw) -> Dict:
     info = {}
-    raw = row.get('self_info')
     if raw:
         try:
             info = json.loads(raw) if isinstance(raw, str) else dict(raw)
@@ -291,6 +290,16 @@ def device(row: Optional[Dict], connected: bool, owner: bool = False) -> Dict:
             info = {}
         if not isinstance(info, dict):
             info = {}
+    return info
+
+
+def device(row: Optional[Dict], connected: bool, owner: bool = False,
+           limits: Optional[Dict] = None) -> Dict:
+    """The radio this server drives: the stored identity row, SELF_INFO and
+    DEVICE_INFO. Its position and what it tells whom only for the owner: it is
+    where the owner's radio stands."""
+    row = row or {}
+    info, about = stored_json(row.get('self_info')), stored_json(row.get('device_info'))
     lat, lon = sanitize_latlon(info.get('adv_lat'), info.get('adv_lon')) if owner else (None, None)
     out = {
         'public_key': (row.get('public_key') or info.get('public_key') or '').lower() or None,
@@ -300,8 +309,35 @@ def device(row: Optional[Dict], connected: bool, owner: bool = False) -> Dict:
         'lon': lon,
     }
     for key in DEVICE_RADIO:
-        out[key] = _num(info.get(key))
+        out[key] = _num(signed_dbm(info.get(key)) if key.endswith('tx_power') else info.get(key))
+    mode = _int(about.get('path_hash_mode'))
+    telemetry = {name: mode_name(TELEMETRY_MODES, info.get(theirs))
+                 for name, theirs in TELEMETRY_FIELDS.items()}
+    acks, manual = info.get('multi_acks'), info.get('manual_add_contacts')
+    out.update({
+        'model': _str(about.get('model')) or None,
+        'firmware': {'version': _str(about.get('ver')) or None, 'code': _int(about.get('fw ver'))},
+        'hash_size': mode + 1 if mode is not None and 0 <= mode <= 2 else None,
+        'limits': {k: _int((limits or {}).get(k)) for k in DEVICE_LIMITS},
+        'advert_location': mode_name(LOCATION_POLICIES, info.get('adv_loc_policy'))
+        if owner else None,
+        'telemetry': telemetry if owner and any(telemetry.values()) else None,
+        'multi_acks': bool(acks) if owner and acks is not None else None,
+        'manual_add': bool(manual) if owner and manual is not None else None,
+    })
     return out
+
+
+DEVICE_LIMITS = ('contacts_max', 'contacts_used', 'channels_max', 'channels_used',
+                 'text_max_bytes', 'channel_text_max', 'dm_text_max')
+DATABASE_COUNTS = ('contacts', 'channels', 'channel_messages', 'direct_messages', 'acks',
+                   'echoes', 'paths', 'contact_paths', 'advertisements', 'read_status',
+                   'db_size_bytes')
+
+
+def device_stats(view: Dict, counts: Dict) -> Dict:
+    """app/domain/device.py stats_view and the row counts of the database."""
+    return {**view, 'database': {k: _int(counts.get(k)) for k in DATABASE_COUNTS}}
 
 
 # -- room servers (R18) ---------------------------------------------------------------

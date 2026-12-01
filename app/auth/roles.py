@@ -120,6 +120,7 @@ VIEWER_READ = frozenset({
     'GET /api/v1/channels/<channel_id>',
     'GET /api/v1/regions',             # names only, never the scope keys
     'GET /api/v1/device',
+    'GET /api/v1/device/stats',        # as 2.x: the last known, nothing is sent
     # R17: the caller's own notification switches; the shared profiles
     'GET /api/v1/notifications/settings',
     'GET /api/v1/notifications',

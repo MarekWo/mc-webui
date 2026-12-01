@@ -35,6 +35,7 @@ from app.radio.commands import (
 from app.redact import redact_command
 from app.services.clock import ClockService
 from app.services.device import DeviceService
+from app.services.device_admin import DeviceAdmin
 from app.services.regions import RegionsService
 from app.services.telemetry import TelemetryService
 from app.services.probes import ProbeService
@@ -49,6 +50,7 @@ from app.domain.contacts import (  # noqa: F401  (re-exported: app.main, tests)
     _device_contact_name, _device_contact_record, describe_contact_flags, parse_meshcore_uri,
 )
 from app.domain.contacts import is_chat_type
+from app.domain.device import kept_device_info
 from app.events.bus import OWNER_ONLY
 from app.services.contact_admin import ContactAdmin
 from app.services.contacts import ContactsService
@@ -114,7 +116,9 @@ class DeviceManager:
         # Services (stage 3, R7+). They reach the radio through this facade,
         # so tests that swap dm.mc or dm.execute reach them too.
         self.device = DeviceService(self, send_lock=self._send_lock,
-                                    on_name_adopted=self._adopt_renamed)
+                                    on_name_adopted=self._adopt_renamed,
+                                    store=self._store_device)
+        self.device_admin = DeviceAdmin(self, lambda: self.db)        # /api/v1 (G5)
         self.clock = ClockService(self)
         self.regions = RegionsService(self, lambda: self.db)
         self.telemetry = TelemetryService(self)
@@ -369,6 +373,11 @@ class DeviceManager:
     def self_info(self) -> Optional[dict]:
         return self._self_info
 
+    @property
+    def radio_key(self) -> str:
+        """Public key of the radio on the line, '' when it is not known."""
+        return self.device.radio_key
+
     def _publish(self, topic: str, payload=None) -> None:
         """The one place DeviceManager announces a change (app.events.bus)."""
         if self.events:
@@ -489,6 +498,7 @@ class DeviceManager:
         """Connect to device via BLE, TCP, or serial and subscribe to events."""
         from meshcore import MeshCore
 
+        self.device.radio_key = ''      # until this connection says whose it is
         try:
             if self.config.use_ble:
                 logger.info(f"Connecting via BLE: {self.config.MC_BLE_ADDRESS}")
@@ -538,6 +548,7 @@ class DeviceManager:
             (await self._db(self._store_device_identity))
             self.direct.drop_foreign()      # DM retries of the radio that was here before
             (await self._db(self.contacts.pending_reset))
+            self.messaging.scanning = True      # until _load_channel_secrets ends
             self._connected = True
 
             # Fetch device_info for max_channels and FIRMWARE_VER_CODE.
@@ -556,6 +567,9 @@ class DeviceManager:
                     phm = dev_info.get('path_hash_mode')
                     if isinstance(phm, int) and phm >= 0:
                         self._path_hash_mode = phm
+                    kept = kept_device_info(dev_info)
+                    if kept:
+                        await self._db(self._store_device, self.radio_key, None, kept)
                     logger.info(f"Device max_channels={self._max_channels}, "
                                 f"fw_ver_code={self._fw_ver_code}, "
                                 f"path_hash_mode={self._path_hash_mode}")
@@ -1519,6 +1533,8 @@ class DeviceManager:
 
     async def _on_disconnected(self, event):
         """DISCONNECTED handler; the reconnect policy lives in the gateway (R3)."""
+        if not self._intentional_disconnect:
+            self.device.radio_key = ''
         try:
             self.rooms.mark_stale()
         except Exception as e:      # never in the way of the reconnect
@@ -1776,8 +1792,13 @@ class DeviceManager:
             return {'success': False, 'error': 'An all-zero channel key is not allowed'}
 
         try:
-            self.execute(self.mc.commands.set_channel(idx, name, secret))
-            self.db.upsert_channel(idx, name, secret.hex() if secret else None)
+            # Under the send lock: a message on air is stored before its slot
+            # gets another channel
+            with self._send_lock:
+                self.messaging.note_write(idx)
+                self.execute(self.mc.commands.set_channel(idx, name, secret))
+                self.messaging.note_write(idx)
+                self.db.upsert_channel(idx, name, secret.hex() if secret else None)
 
             # Read back the actual secret from device (firmware may have
             # generated it for # channels) and update in-memory cache + DB.
@@ -1794,17 +1815,21 @@ class DeviceManager:
             return {'success': False, 'error': 'Device not connected'}
 
         try:
-            # Set channel with empty name removes it
-            event = self.execute(self.mc.commands.set_channel(idx, '', None))
-            if _event_failed(event):
-                reason = _event_error_text(event) if event is not None else 'no reply'
-                logger.error(f"Device did not remove channel {idx}: {reason}")
-                return {'success': False, 'error': f'Device did not remove the channel: {reason}'}
-            if history:
-                self.db.delete_channel_and_messages(idx)
-            else:
-                self.db.delete_channel(idx)
-            self._channel_secrets.pop(idx, None)
+            with self._send_lock:
+                self.messaging.note_write(idx)
+                # Set channel with empty name removes it
+                event = self.execute(self.mc.commands.set_channel(idx, '', None))
+                if _event_failed(event):
+                    reason = _event_error_text(event) if event is not None else 'no reply'
+                    logger.error(f"Device did not remove channel {idx}: {reason}")
+                    return {'success': False,
+                            'error': f'Device did not remove the channel: {reason}'}
+                self.messaging.note_write(idx)
+                if history:
+                    self.db.delete_channel_and_messages(idx)
+                else:
+                    self.db.delete_channel(idx)
+                self._channel_secrets.pop(idx, None)
             return {'success': True, 'message': f'Channel {idx} removed'}
         except Exception as e:
             logger.error(f"Failed to remove channel: {e}")
@@ -2087,6 +2112,17 @@ class DeviceManager:
     def get_param(self, param: str) -> Dict:
         """Get a device parameter (DeviceService)."""
         return self.device.get_param(param)
+
+    def _store_device(self, public_key: str, self_info: Optional[dict],
+                      device_info: Optional[dict]) -> None:
+        """DeviceService hook: the stored row of that radio follows (J5)."""
+        update = getattr(self.db, 'update_device_info', None)
+        if update is None or not public_key:
+            return
+        try:
+            update(public_key, self_info=self_info, device_info=device_info)
+        except Exception as e:
+            logger.warning(f"Could not store the device settings: {e}")
 
     def _adopt_renamed(self, adopted: str, info: Dict) -> None:
         """DeviceService.rename hook: adopt the name the device reports."""

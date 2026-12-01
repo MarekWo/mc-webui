@@ -20,6 +20,7 @@ Posting is ``POST /conversations/d:<public key>/messages`` (app/api/v1/sending.p
 from flask import current_app, jsonify, request
 
 from app.api.v1 import api_v1_bp, dto
+from app.api.v1.radio_guard import expected
 from app.auth.guard import current_principal, current_role
 from app.auth.service import principal_key
 from app.domain.rooms import VIEWER_MODES, can_post, is_viewer_mode
@@ -154,7 +155,8 @@ def login_room(public_key):
     if not getattr(manager, 'is_connected', False) or getattr(manager, 'capabilities', None) is None:
         raise NotConnected('the radio is not connected')
     op = manager.capabilities.start('room.login', params,
-                                    started_by=principal_key(current_principal()))
+                                    started_by=principal_key(current_principal()),
+                                    expect=expected())
     return jsonify({'operation': op.public()}), 202
 
 

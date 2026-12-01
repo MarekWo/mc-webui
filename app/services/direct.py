@@ -39,7 +39,9 @@ class RetryAbandoned(Exception):
 @dataclass(frozen=True, eq=False)
 class Home:
     """Where a DM went out: its retries go there too, or nowhere. A reconnect
-    to the same radio is the same home; a radio whose key is not known is
+    to the same radio is the same home. While the key of the radio is not
+    known (no connection, no answer yet) it is not another one: a connection
+    brings its key before anything can be sent on it. A home without a key is
     told by its connection."""
     mc: Any
     radio: str
@@ -51,8 +53,9 @@ class Home:
     def holds(self, manager, db) -> bool:
         if not self.same_file(db):
             return False
-        radio = live_radio(manager)
-        return radio == self.radio if radio or self.radio else manager.mc is self.mc
+        if not self.radio:
+            return manager.mc is self.mc
+        return live_radio(manager) in ('', self.radio)
 
 
 class DirectMessagingService(RadioService):
@@ -240,20 +243,24 @@ class DirectMessagingService(RadioService):
             # Register ack → dm_id mapping for _on_ack handler
             if ack:
                 self._pending_acks[ack] = dm_id
-                if self._confirm_early_ack(home, dm_id, ack, strays, contact):
-                    return {'success': True, 'message': 'DM sent', 'id': dm_id,
-                            'expected_ack': ack}
+
+            def start_retry():
+                task = asyncio.run_coroutine_threadsafe(
+                    self._radio._dm_retry_task(
+                        dm_id, contact, text, timestamp,
+                        ack, suggested_timeout
+                    ),
+                    self._radio._loop
+                )
+                self._retry_tasks[dm_id] = task
+                task.add_done_callback(lambda _: self._forget_home(dm_id, home))
+
+            if ack and self._confirm_early_ack(home, dm_id, ack, strays, contact, start_retry):
+                return {'success': True, 'message': 'DM sent', 'id': dm_id,
+                        'expected_ack': ack}
 
             # Launch background retry task
-            task = asyncio.run_coroutine_threadsafe(
-                self._radio._dm_retry_task(
-                    dm_id, contact, text, timestamp,
-                    ack, suggested_timeout
-                ),
-                self._radio._loop
-            )
-            self._retry_tasks[dm_id] = task
-            task.add_done_callback(lambda _: self._forget_home(dm_id, home))
+            start_retry()
 
             return {
                 'success': True,
@@ -278,10 +285,12 @@ class DirectMessagingService(RadioService):
         while len(self._strays) > MAX_STRAYS:
             self._strays.popitem(last=False)
 
-    def _confirm_early_ack(self, home: Home, dm_id: int, code: str, after: int, contact) -> bool:
+    def _confirm_early_ack(self, home: Home, dm_id: int, code: str, after: int, contact,
+                           start_retry) -> bool:
         """An ACK that came before the code was registered was stored as
         nobody's: give it to its DM. True when there was one: the DM is
-        delivered and needs no retries."""
+        delivered and needs no retries (they start after all when that cannot
+        be stored)."""
         db = self._database()
         # The writer runs the ACK's job before the DM's insert (then it is a
         # stray here by now) or after it (then it finds the code in the row)
@@ -300,8 +309,22 @@ class DirectMessagingService(RadioService):
             'path': self._extract_path_hex(contact.get('out_path', ''), hops, mode),
             'hash_size': mode + 1 if hops > 0 and mode >= 0 else 1}
         asyncio.run_coroutine_threadsafe(
-            self.confirm(code, early, source='ack', dm_id=dm_id, claimed=True), self._radio._loop)
+            self._confirm_or_retry(code, early, dm_id, home, start_retry), self._radio._loop)
         return True
+
+    async def _confirm_or_retry(self, code: str, early, dm_id: int, home: Home, start_retry):
+        try:
+            await self.confirm(code, early, source='ack', dm_id=dm_id, claimed=True)
+            return
+        except Exception as e:
+            logger.error(f"Early ACK of dm_id={dm_id} not stored: {e}")
+        try:
+            row = await self._persist('get_dm_retry', dm_id, home=home)
+        except RetryAbandoned:
+            row = None
+        if row and row.get('state') != 'active':
+            return                              # stored; what failed came after it
+        start_retry()
 
     async def _change_path_async(self, contact, path_hex: str, hash_size: int = 1,
                                  home: Optional[Home] = None):

@@ -70,8 +70,7 @@ class ChannelRepository:
                                     data={'slot': idx})
             elif old['channel_id'] != cid:
                 self._forget_slot(conn, idx)
-                self._events.append(conn, 'channel.removed', 'channel', old['channel_id'],
-                                    data={'slot': idx})
+                self._gone(conn, idx, old['channel_id'])
                 self._events.append(conn, 'channel.added', 'channel', cid,
                                     conversation=conversation_for_channel(cid),
                                     data={'slot': idx})
@@ -82,13 +81,23 @@ class ChannelRepository:
     def add_channel(self, idx: int, name: str, secret: str,
                     region_id: Optional[int] = None) -> None:
         """A channel just written to a slot of the radio, with its region
-        scope (none when the region was deleted meanwhile), in one job."""
+        scope (none when the region was deleted meanwhile), in one job. What
+        was set for the empty slot (mute, scope, read marker) is not its."""
         with self._connect() as conn:
+            self._forget_slot(conn, idx)
             self.upsert_channel(idx, name, secret)
             if region_id is not None:
                 conn.execute(
                     """INSERT OR REPLACE INTO channel_scopes (channel_idx, region_id)
                        SELECT ?, id FROM regions WHERE id = ?""", (idx, region_id))
+
+    def _gone(self, conn, idx: int, cid: str) -> None:
+        """The channel left slot ``idx``: removed, or only changed when it is
+        in another slot too."""
+        elsewhere = conn.execute("SELECT 1 FROM channels WHERE channel_id = ? AND idx != ?",
+                                 (cid, idx)).fetchone()
+        self._events.append(conn, 'channel.changed' if elsewhere else 'channel.removed',
+                            'channel', cid, data={'slot': idx}, coalesce=bool(elsewhere))
 
     @staticmethod
     def _forget_slot(conn, idx: int) -> None:
@@ -100,7 +109,8 @@ class ChannelRepository:
         """A slot's channel and its history, in one job whose events name the
         channel (J8). The slot's messages and, wherever they were received,
         those of its channel; but nothing of a channel that is still in
-        another slot."""
+        another slot: those messages get that slot as theirs, so the 2.x reads
+        by slot never show them in the next channel of this one."""
         with self._connect() as conn:
             row = conn.execute("SELECT channel_id FROM channels WHERE idx = ?", (idx,)).fetchone()
             where = """WHERE (channel_idx = ? OR channel_id = ?)
@@ -111,6 +121,12 @@ class ChannelRepository:
             counts = conn.execute(f"SELECT channel_id, COUNT(*) AS n FROM channel_messages {where} "
                                   "GROUP BY channel_id", args).fetchall()
             conn.execute(f"DELETE FROM channel_messages {where}", args)
+            conn.execute(
+                """UPDATE channel_messages SET channel_idx =
+                       (SELECT MIN(c.idx) FROM channels c
+                         WHERE c.channel_id = channel_messages.channel_id AND c.idx != ?)
+                   WHERE channel_idx = ? AND channel_id IN
+                       (SELECT channel_id FROM channels WHERE idx != ?)""", (idx, idx, idx))
             for r in counts:
                 if r['channel_id']:
                     self._events.append(conn, 'channel.messages_cleared', 'channel',
@@ -133,6 +149,5 @@ class ChannelRepository:
             if cursor.rowcount > 0:
                 self._forget_slot(conn, idx)
                 if old and old['channel_id']:
-                    self._events.append(conn, 'channel.removed', 'channel', old['channel_id'],
-                                        data={'slot': idx})
+                    self._gone(conn, idx, old['channel_id'])
             return cursor.rowcount > 0

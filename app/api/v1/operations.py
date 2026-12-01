@@ -13,6 +13,7 @@ live in memory for an hour and a restart forgets them (404: treat as lost).
 from flask import current_app, jsonify, request
 
 from app.api.v1 import api_v1_bp
+from app.api.v1.radio_guard import expected
 from app.auth.guard import current_principal
 from app.auth.service import principal_key
 from app.radio.commands import NotConnected
@@ -82,7 +83,8 @@ def start_operation():
     if not manager.is_connected:
         raise NotConnected('the radio is not connected')
     op = manager.capabilities.start(kind, params,
-                                    started_by=principal_key(current_principal()))
+                                    started_by=principal_key(current_principal()),
+                                    expect=expected())
     if cap.quick:
         manager.operations.wait(op.id, QUICK_WAIT)
         if op.done.is_set():

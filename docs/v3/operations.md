@@ -35,6 +35,12 @@ repeater query, a CLI command. It gets an id at once; its state changes are even
 | `contact.flags` | `contact`, any of `favourite`, `telemetry_base`, `telemetry_location`, `telemetry_environment`, `remote_cli` | `{flags, old_flags, fields}` | no | stored; `contact.changed` in the sync feed |
 | `device.autoadd` | – | `{manual, supported, types{chat,repeater,room,sensor}, overwrite_oldest, hop_limit}` | no | firmware 1.18 |
 | `device.autoadd.set` | any of `manual`, `types`, `overwrite_oldest`, `hop_limit` (null = no limit, 0 = direct only, k hops ≤ 63) | as above | no | type bits apply only with manual approval on |
+| `device.stats` | – | `{read_at, battery_mv, storage, uptime_secs, errors, queue_len, radio, packets}` | no | also kept for `GET /device/stats` |
+| `device.configure` | any of `name`, `lat`, `lon`, `advert_location`, `tx_power`, `radio` `{freq, bw, sf, cr}`, `hash_size`, `telemetry` `{base, location, environment}`, `multi_acks` | `{fields: {field: {status, error?}}, name}` | no | see below |
+| `device.advert` | `flood` (default false) | `{sent, flood}` | no | transmits |
+| `device.reboot` | – | `{rebooting}` | no | the radio does not answer: done means written |
+| `device.time` | – | `{radio_time, server_time, offset}` | no | unix seconds; offset: the radio ahead |
+| `device.sync_clock` | – | as above, `outcome`: `set`, `in_sync`, `ahead` | no | forward only: `ahead` (> 30 s) sends nothing and needs a reboot |
 | `device.cli` | `command` | `{reply}` (redacted) | no | sensitive: never pushed over the WebSocket |
 | `repeater.mma`, `repeater.acl`, `repeater.owner` | `contact` | library data | no | request slot |
 | `room.login` | `public_key`, `password`, `save` | role; a warning when a guest-only login was not saved | no | sensitive; password never recorded |
@@ -42,6 +48,28 @@ repeater query, a CLI command. It gets an id at once; its state changes are even
 | `dm.cancel_retry` | `dm_id` | `{dm_id, cancelled}` | no | 404 when no retry runs |
 
 All kinds are owner-only.
+
+An operation fails with `RadioChanged` when the radio is not the one the request saw
+(`X-MC-Radio` or not) by the time it runs. The kinds that change the radio
+(`device.configure|advert|reboot|sync_clock`, `contacts.approve`) check again right
+before each command.
+
+### `device.configure`
+
+- Validated before anything is sent (400): unknown fields, types, ranges (firmware 1.18:
+  150 to 2500 MHz, 7 to 500 kHz, SF 5 to 12, CR 5 to 8, TX power -9 to the radio's own
+  maximum, names up to 31 bytes), NaN and infinity.
+- `status` is `applied` or `failed`; `error`: `radio_rejected`, `radio_timeout`,
+  `not_stored` (the radio said OK and kept something else), `not_connected`,
+  `radio_changed`, `failed`. What the radio reports afterwards decides, not its reply.
+- One failed field stops no other one. When the radio is gone or another one, those left
+  fail untried.
+- `reboot_required` is reserved: companion firmware 1.18 applies all of these at once,
+  the radio parameters too.
+- `name` is the name the radio really has now.
+- `advert_location`, `telemetry` and `multi_acks` are one command of the radio, which also
+  sets manual approval: what is not given is read first and kept. `radio` keeps client
+  repeat on (the bare command would switch it off).
 
 ## The request slot
 
@@ -61,3 +89,5 @@ submitted operations 30 s, then `RadioBusy` (429).
   corrupting its reply; they accept a key prefix besides the name.
 - Changing contact flags updates the stored contact.
 - New console command `ping <name>`.
+- Settings changed by the 2.x routes or the console are read back once and stored, so
+  `GET /api/v1/device` and the sync feed follow them (J5).

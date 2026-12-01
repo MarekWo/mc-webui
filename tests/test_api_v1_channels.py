@@ -236,9 +236,9 @@ def test_the_history_of_a_channel_in_another_slot_stays(db):
     db.upsert_channel(3, '#b', 'b1' * 16)
     db.insert_channel_message(3, 'Kosu', 'of b', 2)
     db.delete_channel_and_messages(3)
-    assert [m['content'] for m in db.get_channel_messages(3)] == ['of a']
+    assert [m['content'] for m in db.get_channel_messages(5)] == ['of a']
     db.delete_channel_and_messages(5)
-    assert db.get_channel_messages(3) == []
+    assert db.get_channel_messages(5) == []
 
 
 @pytest.mark.parametrize('reply, status', [(REFUSED, 502), (LOST, 504), (OK, 502)])
@@ -266,7 +266,7 @@ def test_a_swap_between_guard_and_command_writes_nothing(api, db, device, radio,
     read (create) or while the delete waits for a send."""
     if path == 'create':
         def swap(call):
-            device.dm._self_info['public_key'] = 'dd' * 32
+            device.dm._self_info = {'public_key': 'dd' * 32}
             return radio._get(call)
         device.commands.reply('get_channel', swap)
         e = create(api, '#waw', 409)
@@ -277,7 +277,7 @@ def test_a_swap_between_guard_and_command_writes_nothing(api, db, device, radio,
                 r=signed_in_client(api.mc_app).delete(f'{V1}/channels/{CID}')))
             t.start()
             time.sleep(0.3)
-            device.dm._self_info['public_key'] = 'dd' * 32
+            device.dm._self_info = {'public_key': 'dd' * 32}
         t.join(10)
         assert done['r'].status_code == 409
         e = done['r'].get_json()['error']
@@ -374,3 +374,218 @@ def test_the_2x_list_sees_v1_changes(api):
     assert len(api.get('/api/channels').get_json()['channels']) == 3
     delete(api, CID)
     assert len(api.get('/api/channels').get_json()['channels']) == 2
+
+
+# -- security review of 4ea738f ------------------------------------------------------------
+
+BUSY = Event(EventType.ERROR, {'error_code': 4, 'code_string': 'ERR_CODE_BAD_STATE'})
+
+
+@pytest.mark.parametrize('now', [('#other', 'bb' * 16), ('#test', 'cc' * 16)])
+def test_delete_spares_another_channel_in_the_slot(api, db, device, radio, now):
+    """Another app put it there; the row here is old."""
+    db.insert_channel_message(1, 'Kosu', 'keep', 1)
+    radio.table[1] = now
+    e = delete(api, CID, 409)['error']
+    assert e['code'] == 'channel_changed'
+    assert device.commands.called('set_channel') == [] and radio.table[1] == now
+    row = next(c for c in db.get_channels() if c['idx'] == 1)
+    assert (row['name'], row['secret']) == now and device.dm._channel_secrets[1] == now[1]
+    with db._connect() as conn:
+        assert conn.execute('SELECT content FROM channel_messages').fetchone()[0] == 'keep'
+    delete(api, CID, 404)
+
+
+def test_delete_of_an_unreadable_slot_is_a_504(api, db, device, radio):
+    radio.unreadable = {1}
+    assert delete(api, CID, 504)['error']['code'] == 'radio_timeout'
+    assert device.commands.called('set_channel') == [] and 1 in names(db)
+
+
+def test_delete_of_an_emptied_slot_needs_no_write(api, db, device, radio):
+    del radio.table[1]
+    delete(api, CID)
+    assert device.commands.called('set_channel') == [] and 1 not in names(db)
+
+
+def test_renamed_elsewhere_is_the_same_channel(api, db, radio):
+    radio.table[1] = ('renamed', KEY)
+    delete(api, CID)
+    assert radio.table[1][0] == ''
+
+
+def test_channel_writes_wait_for_the_scan_of_the_connection(api, db, device):
+    device.dm.messaging.scanning = True
+    for r in (api.post(f'{V1}/channels', json={'name': '#waw'}),
+              api.delete(f'{V1}/channels/{CID}')):
+        assert r.status_code == 503
+        assert r.get_json()['error']['code'] == 'not_connected'
+        assert 'starting' in r.get_json()['error']['message']
+    assert device.commands.calls == []
+    device.loop.run(device.dm._load_channel_secrets())
+    create(api, '#waw')
+
+
+def scan_with(device, slot, action):
+    real, done = device.mc.commands, []
+
+    class Commands:
+        def __getattr__(self, name):
+            return getattr(real, name)
+
+        async def get_channel(self, idx):
+            import asyncio
+            out = await real.get_channel(idx)
+            if idx == slot and not done:
+                done.append(1)
+                await asyncio.get_running_loop().run_in_executor(None, action)
+            return out
+    device.mc.commands = Commands()
+    try:
+        device.loop.run(device.dm._load_channel_secrets())
+    finally:
+        device.mc.commands = real
+    assert done
+
+
+@pytest.mark.parametrize('pause_at', [3, 6])
+def test_the_scan_does_not_undo_a_new_channel(api, db, device, radio, pause_at):
+    scan_with(device, pause_at, lambda: device.dm.set_channel(3, 'new', b'\xee' * 16))
+    assert names(db)[3] == 'new' and device.dm._channel_secrets[3] == 'ee' * 16
+
+
+@pytest.mark.parametrize('pause_at', [3])
+def test_the_scan_does_not_bring_back_a_removed_channel(api, db, device, radio, pause_at):
+    db.upsert_channel(3, '#old', 'dd' * 16)
+    radio.table[3] = ('#old', 'dd' * 16)
+    scan_with(device, pause_at, lambda: device.dm.remove_channel(3))
+    assert 3 not in names(db) and 3 not in device.dm._channel_secrets
+
+
+def test_a_write_under_way_when_the_scan_reads(api, db, device, radio):
+    """The scan reads the slot after the write was announced and before its
+    command lands."""
+    db.upsert_channel(3, '#old', 'dd' * 16)
+    radio.table[3] = ('#old', 'dd' * 16)
+    in_command, go_on = threading.Event(), threading.Event()
+    real = device.dm.execute
+
+    def execute(coro, timeout=30):
+        if threading.current_thread().name == 'writer':
+            in_command.set()
+            go_on.wait(5)
+        return real(coro, timeout)
+    device.dm.execute = execute
+    t = threading.Thread(name='writer', target=lambda: device.dm.remove_channel(3))
+    t.start()
+    assert in_command.wait(5)
+
+    def finish():
+        go_on.set()
+        t.join(5)
+    scan_with(device, 3, finish)
+    assert 3 not in names(db) and 3 not in device.dm._channel_secrets
+
+
+@pytest.mark.parametrize('replies', [(BUSY, BUSY), (REFUSED, BUSY), (REFUSED, LOST),
+                                     (LOST, REFUSED), (BUSY, LOST)])
+def test_only_not_found_twice_is_no_slot(api, device, radio, replies):
+    device.commands.reply('get_channel', *replies)
+    create(api, '#waw', 504)
+    assert device.commands.called('set_channel') == []
+
+
+def test_not_found_once_is_asked_again(api, device, radio):
+    device.commands.reply('get_channel', REFUSED)
+    assert create(api, '#waw')['slot'] == 2
+
+
+def test_kept_messages_move_to_the_slot_of_their_channel(api, db, radio):
+    db.upsert_channel(3, '#a', 'a1' * 16)
+    db.insert_channel_message(3, 'Kosu', 'of a', 1)
+    db.delete_channel(3)
+    db.upsert_channel(5, '#a', 'a1' * 16)            # moved
+    db.upsert_channel(3, '#b', 'b1' * 16)
+    db.insert_channel_message(3, 'Kosu', 'of b', 2)
+    db.delete_channel_and_messages(3)
+    assert db.get_channel_messages(3) == []
+    assert [m['content'] for m in db.get_channel_messages(5)] == ['of a']
+
+
+def test_a_send_is_stored_under_the_send_lock(api, db, device, monkeypatch):
+    held = []
+    real = db.insert_channel_message
+    monkeypatch.setattr(db, 'insert_channel_message', lambda *a, **k: (
+        held.append(device.dm._send_lock.locked()), real(*a, **k))[1])
+    r = api.post(f'{V1}/conversations/c:{CID}/messages', json={'text': 'hi'})
+    assert r.status_code == 201 and held == [True]
+
+
+def test_a_2x_removal_takes_the_send_lock(api, device, radio):
+    held = []
+    device.commands.reply('set_channel', lambda c: (
+        held.append(device.dm._send_lock.locked()), radio._set(c))[1])
+    assert api.delete('/api/channels/1').status_code == 200 and held == [True]
+
+
+def test_2x_join_does_not_overwrite_a_channel_it_does_not_know(api, db, device, radio):
+    radio.table[2] = ('secret club', 'cc' * 16)
+    r = api.post('/api/channels/join', json={'name': '#waw'})
+    assert r.status_code == 200 and r.get_json()['channel']['index'] == 3
+    assert radio.table[2] == ('secret club', 'cc' * 16) and names(db)[2] == 'secret club'
+
+
+def test_2x_join_skips_a_slot_it_cannot_read(api, db, device, radio):
+    radio.unreadable = {2}
+    r = api.post('/api/channels/join', json={'name': '#waw'})
+    assert r.status_code == 200 and r.get_json()['channel']['index'] == 3
+
+
+def test_2x_join_full(api, db, device, radio):
+    device.dm._max_channels = 2
+    r = api.post('/api/channels/join', json={'name': '#waw'})
+    assert r.status_code == 400 and 'No free channel slots' in r.get_json()['error']
+
+
+def test_one_channel_in_two_slots(api, db, radio):
+    """DELETE takes the highest slot; the channel and its history stay."""
+    db.upsert_channel(4, '#test', KEY)
+    radio.table[4] = ('#test', KEY)
+    db.insert_channel_message(1, 'Kosu', 'one', 1)
+    db.insert_channel_message(4, 'Kosu', 'two', 2)
+    start = db.event_cursor()
+    delete(api, CID)
+    assert radio.table[4][0] == '' and radio.table[1] == ('#test', KEY)
+    assert sorted(m['content'] for m in db.get_channel_messages(1)) == ['one', 'two']
+    assert events(db, start) == [('channel.changed', CID)]
+    start = db.event_cursor()
+    delete(api, CID)
+    assert ('channel.removed', CID) in events(db, start)
+
+
+def test_a_second_public_is_not_protected(api, db, radio):
+    db.upsert_channel(4, 'Public', PUBLIC_KEY)
+    radio.table[4] = ('Public', PUBLIC_KEY)
+    pub = channel_id(PUBLIC_KEY, '')
+    delete(api, pub)
+    assert radio.table[4][0] == '' and radio.table[0] == ('Public', PUBLIC_KEY)
+    assert delete(api, pub, 409)['error']['code'] == 'protected'
+
+
+def test_a_replaced_duplicate_is_not_removed(db):
+    db.upsert_channel(1, '#test', KEY)
+    db.upsert_channel(4, '#test', KEY)
+    start = db.event_cursor()
+    db.upsert_channel(4, '#x', 'cc' * 16)
+    assert ('channel.removed', CID) not in events(db, start)
+    assert ('channel.changed', CID) in events(db, start)
+
+
+def test_a_new_channel_inherits_nothing_of_its_slot(api, db):
+    db.set_channel_muted(2, True)
+    db.set_channel_scope(2, db.create_region('pl', 'bb' * 16))
+    db.mark_read('chan_2', 4000000000)
+    ch = create(api, '#waw')
+    conv = api.get(f'{V1}/conversations/c:{ch["id"]}').get_json()['conversation']
+    assert ch['slot'] == 2 and ch['region'] is None
+    assert not conv['muted'] and conv['read_ts'] == 0

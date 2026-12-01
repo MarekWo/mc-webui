@@ -172,11 +172,14 @@ class RegionsService(RadioService):
         self._same(expect)
         db.delete_region(region_id)
 
-        if was_default and self._connected():
-            try:
-                self.set_default_flood_scope('', '', expect)
-            except Exception as e:
-                return f"{e} Firmware default left as-is."
+        if not was_default:
+            return None
+        if not self._connected():
+            return None if expect is None else DISCONNECTED_WARNING
+        try:
+            self.set_default_flood_scope('', '', expect)
+        except Exception as e:
+            return f"{e} Firmware default left as-is."
         return None
 
     def set_default(self, region_id: int, expect: Optional[Expected] = None):
@@ -203,12 +206,17 @@ class RegionsService(RadioService):
         return db.get_region(region_id), warning
 
     def clear_default(self, expect: Optional[Expected] = None) -> Optional[str]:
-        """Clear the default flag locally and on the firmware. Returns a warning or None."""
+        """Clear the default flag locally and on the firmware. Returns a warning or None.
+
+        /api/v1 (``expect``) always tells the radio, also when nothing is the
+        default here: it may have kept one after a clear that failed, or after
+        its region was deleted. 2.x sends nothing then, as before.
+        """
         db = self._db()
         had_default = db.get_default_region() is not None
         self._same(expect)
         db.set_default_region(None)
-        if not had_default:
+        if not had_default and expect is None:
             return None
         if not self._connected():
             return DISCONNECTED_WARNING

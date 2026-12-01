@@ -16,7 +16,7 @@ from app.auth.service import principal_key
 from app.radio.commands import NotConnected
 from app.services.capabilities import CAPABILITIES
 from app.services.contact_admin import (MAX_ID, ContactAdmin, FlagsStored, check_blocked_name,
-                                        check_keys)
+                                        check_keys, check_listed_name)
 from app.services.conversations import is_public_key
 
 STATE_FIELDS = ('protected', 'ignored', 'blocked', 'no_auto_flood')
@@ -144,7 +144,8 @@ def approve_contacts():
     if not getattr(manager, 'is_connected', False) or getattr(manager, 'capabilities', None) is None:
         raise NotConnected('the radio is not connected')
     op = manager.capabilities.start('contacts.approve', params,
-                                    started_by=principal_key(current_principal()))
+                                    started_by=principal_key(current_principal()),
+                                    expect=expected())
     return jsonify({'operation': op.public()}), 202
 
 
@@ -233,13 +234,15 @@ def get_blocklist():
     return _blocklist()
 
 
-@api_v1_bp.route('/blocklist/names/<path:name>', methods=['PUT'])
-def block_name(name):
-    _admin().block_name(check_blocked_name(name), True, expect=expected())
+# The name is in the body: in a path, one with slashes at its ends is another one
+
+@api_v1_bp.route('/blocklist/names', methods=['POST'])
+def block_name():
+    _admin().block_name(check_blocked_name(_body().get('name')), True, expect=expected())
     return _blocklist()
 
 
-@api_v1_bp.route('/blocklist/names/<path:name>', methods=['DELETE'])
-def unblock_name(name):
-    _admin().block_name(check_blocked_name(name), False, expect=expected())
+@api_v1_bp.route('/blocklist/names/remove', methods=['POST'])
+def unblock_name():
+    _admin().unblock_name(check_listed_name(_body().get('name')), expect=expected())
     return _blocklist()

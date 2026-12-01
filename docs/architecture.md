@@ -269,7 +269,7 @@ Startup picks the newest `mc_*.db` (an explicit `MC_DB_PATH` wins). When the rad
 
 | Database | Migrations |
 |---|---|
-| radio | `m0001_baseline` (with `0001_baseline.sql`; idempotent, `REAPPLY` runs it on every open until 3.0 freezes it), `m0002_rooms` |
+| radio | `m0001_baseline` (with `0001_baseline.sql`; idempotent, `REAPPLY` runs it on every open until 3.0 freezes it), `m0002_rooms`, `m0003_send_requests`, `m0004_device_info` |
 | server | `m0001_initial`, `m0002_auth`, `m0003_notifications` |
 
 ### The per-radio database

@@ -263,14 +263,16 @@ EVENTS = {
                               lambda a, r, c, b: None if a['key'] in INTERNAL_SETTINGS else a['key'],
                               coalesce=True)],
     'set_device_info': [Spec('device.changed', 'device', lambda a, r, c, b: 'self', coalesce=True)],
+    'update_device_info': [Spec('device.changed', 'device', lambda a, r, c, b: 'self' if r else None,
+                                coalesce=True)],
 }
 
 # Writes whose events the repository appends itself
 IN_REPOSITORY = {
     'upsert_channel': 'channel.added/changed/removed, change-detected (channels.py)',
-    'delete_channel': 'channel.removed (channels.py)',
+    'delete_channel': 'channel.removed, or changed while in another slot (channels.py)',
     'add_channel': 'the events of upsert_channel, the region in the same job (channels.py)',
-    'delete_channel_and_messages': 'channel.messages_cleared per channel, channel.removed (channels.py)',
+    'delete_channel_and_messages': 'channel.messages_cleared per channel, as delete_channel (channels.py)',
     'delete_region': 'region.removed, channel.prefs_changed per channel scoped to it (regions.py)',
     'set_channel_region': 'channel.prefs_changed (regions.py)',
     'insert_channel_message': 'message.added with the slot channel id (channel_messages.py)',

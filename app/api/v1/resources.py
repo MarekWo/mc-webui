@@ -13,7 +13,11 @@ from app.api.v1 import api_v1_bp, dto
 from app.auth.guard import current_role
 from app.api.v1.contacts import contacts_dto
 from app.api.v1.rooms import room_view
+from app.domain.device import channel_text_max, dm_text_max, stats_view
+from app.domain.messages import MAX_TEXT_BYTES
+from app.services.contact_admin import ContactAdmin
 from app.services.conversations import ConversationService, is_channel_id, is_public_key
+from app.services.sync import radio_of
 
 
 def _service() -> ConversationService:
@@ -131,5 +135,32 @@ def get_channel(channel_id):
 def get_device():
     manager = getattr(current_app, 'device_manager', None)
     connected = bool(getattr(manager, 'is_connected', False))
-    return jsonify({'device': dto.device(current_app.db.get_device_info(), connected,
-                                         owner=current_role() == 'owner')})
+    row = current_app.db.get_device_info()
+    return jsonify({'device': dto.device(row, connected, owner=current_role() == 'owner',
+                                         limits=_device_limits(row, manager))})
+
+
+def _device_limits(row, manager) -> dict:
+    """What the radio holds and how long a text may be; stored data only."""
+    limits = {'text_max_bytes': MAX_TEXT_BYTES, 'dm_text_max': dm_text_max()}
+    if not row:
+        return limits
+    about = dto.stored_json(row.get('device_info'))
+    channels = [c for c in current_app.db.get_channels() if c.get('name')]
+    admin = ContactAdmin(manager, lambda: current_app.db)
+    live = admin.live_keys()
+    if live is None:
+        pending = admin.pending_keys()
+        live = [c for c in current_app.db.get_contacts() if admin.is_on_device(c, None, pending)]
+    return {**limits,
+            'contacts_max': about.get('max_contacts') or None, 'contacts_used': len(live),
+            'channels_max': about.get('max_channels') or None, 'channels_used': len(channels),
+            'channel_text_max': channel_text_max(row.get('name'))}
+
+
+@api_v1_bp.route('/device/stats', methods=['GET'])
+def get_device_stats():
+    db = current_app.db
+    device = getattr(getattr(current_app, 'device_manager', None), 'device', None)
+    kept = device.last_stats(radio_of(db)) if device is not None else None
+    return jsonify({'stats': dto.device_stats(stats_view(kept), db.get_stats())})

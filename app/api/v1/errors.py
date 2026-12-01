@@ -24,16 +24,18 @@ from werkzeug.exceptions import HTTPException
 from app.auth.service import AuthError
 from app.radio.commands import NotConnected, RadioError, RadioRejected, RadioTimeout, WrongThread
 from app.services.base import RadioBusy
-from app.services.channels import ChannelExists, KeyUnknown, NoFreeSlot, ProtectedChannel
-from app.services.contact_admin import (ContactExists, ContactsFull, DuplicatePath, NotOnDevice,
-                                        OnDevice, TooManyPaths)
+from app.services.channels import (ChannelChanged, ChannelExists, KeyUnknown, NoFreeSlot,
+                                   ProtectedChannel)
+from app.services.contact_admin import (ContactExists, ContactHidden, ContactsFull,
+                                        DuplicatePath, NotOnDevice, OnDevice, OwnKey,
+                                        TooManyPaths)
 from app.services.messaging import FirmwareTooOld, NotResendable
 from app.services.operations import NotCancellable, OperationCancelled, TooManyOperations
 from app.services.paths import NoAdvertPath
 from app.services.regions import RegionExists, RegionNotFound
 from app.services.repeaters import ContactNotFound, RegionMoveRefused, RepeaterBusy
-from app.services.sends import (ClientIdReused, MessageGone, RadioChanged, ScopeTimeout,
-                                SendInProgress)
+from app.services.sends import (ClientIdReused, MessageGone, RadioChanged, RadioStarting,
+                                ScopeTimeout, SendInProgress)
 from app.services.rooms import LoginRequired, NotARoom, ReadOnly, RoomPasswordUnreadable
 
 logger = logging.getLogger(__name__)
@@ -68,11 +70,14 @@ EXCEPTIONS = {
     NotResendable: (409, 'not_resendable', None, 0),
     FirmwareTooOld: (409, 'firmware_too_old', None, 0),
     ChannelExists: (409, 'channel_exists', None, 0),
+    ChannelChanged: (409, 'channel_changed', None, 0),
     NoFreeSlot: (409, 'no_free_slot', None, 0),
     ProtectedChannel: (409, 'protected', None, 0),
     KeyUnknown: (409, 'key_unknown', None, 0),
     ContactExists: (409, 'contact_exists', None, 0),
     ContactsFull: (409, 'contacts_full', None, 0),
+    ContactHidden: (409, 'contact_hidden', None, 0),
+    OwnKey: (409, 'own_key', None, 0),
     NotOnDevice: (409, 'not_on_device', None, 0),
     OnDevice: (409, 'on_device', None, 0),
     DuplicatePath: (409, 'duplicate_path', None, 0),
@@ -82,6 +87,7 @@ EXCEPTIONS = {
     RadioBusy: (429, 'radio_busy', None, BUSY_RETRY_AFTER),
     TooManyOperations: (429, 'too_many_operations', None, BUSY_RETRY_AFTER),
     NotConnected: (503, 'not_connected', 'the radio is not connected', 0),
+    RadioStarting: (503, 'not_connected', None, 2),
     ScopeTimeout: (504, 'scope_timeout',
                    'the radio did not answer the region command: nothing was sent', 0),
     RadioTimeout: (504, 'radio_timeout', 'the radio did not answer in time', 0),

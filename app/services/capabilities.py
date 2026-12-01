@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Dict, Optional
 
 from app.redact import redact_reply
+from app.services.sends import RadioChanged, db_path, live_radio
 
 
 def _str(params, name, required=True, max_len=200):
@@ -44,6 +45,7 @@ class Capability:
     sensitive: bool = False
     owner_only: bool = True
     quick: bool = False                           # local command: the route may wait for it
+    check: Optional[Callable[[Any, dict], None]] = None   # (facade, params): ValueError, sync
 
 
 def _contact_params(p):
@@ -139,6 +141,21 @@ def _no_params(p):
     return {}
 
 
+def _settings_params(p):
+    from app.domain.device import check_settings
+    return check_settings(p)
+
+
+def _advert_params(p):
+    return {'flood': _bool_or_none(p, 'flood') or False}
+
+
+def _stats(dm, p, op):
+    from app.domain.device import stats_view
+    dm.device_admin.refresh_stats(op.expect)
+    return stats_view(dm.device.last_stats(dm.radio_key))
+
+
 def _room_login_params(p):
     """public_key (64 hex), password (None = the saved one, '' = blank, a
     string as given: never stripped, never echoed in an error), save."""
@@ -180,6 +197,18 @@ CAPABILITIES: Dict[str, Capability] = {c.kind: c for c in (
     Capability('contact.flags', lambda dm, p, op: dm.paths.set_flags(p['contact'], **p['fields']),
                _flags_params, lambda p: p['contact'], quick=True),
     Capability('contacts.approve', _approve, _approve_params, lambda p: None, cancellable=True),
+    Capability('device.stats', _stats, _no_params, lambda p: None, quick=True),
+    Capability('device.configure',
+               lambda dm, p, op: dm.device_admin.configure(p, op.expect), _settings_params,
+               lambda p: None, quick=True, check=lambda dm, p: dm.device_admin.check(p)),
+    Capability('device.advert', lambda dm, p, op: dm.device_admin.advert(p['flood'], op.expect),
+               _advert_params, lambda p: None, quick=True),
+    Capability('device.reboot', lambda dm, p, op: dm.device_admin.reboot(op.expect), _no_params,
+               lambda p: None, quick=True),
+    Capability('device.time', lambda dm, p, op: dm.device_admin.time(op.expect), _no_params,
+               lambda p: None, quick=True),
+    Capability('device.sync_clock', lambda dm, p, op: dm.device_admin.sync_clock(op.expect),
+               _no_params, lambda p: None, quick=True),
     Capability('device.autoadd', lambda dm, p, op: dm.contacts.auto_add_policy(), _no_params,
                lambda p: None, quick=True),
     Capability('device.autoadd.set', lambda dm, p, op: dm.contacts.set_auto_add_policy(**p),
@@ -211,9 +240,13 @@ class CapabilityCatalogue:
                  'owner_only': c.owner_only, 'quick': c.quick} for c in
                 (CAPABILITIES[k] for k in sorted(CAPABILITIES))]
 
-    def start(self, kind: str, params: Optional[dict] = None, started_by: Optional[str] = None):
+    def start(self, kind: str, params: Optional[dict] = None, started_by: Optional[str] = None,
+              expect=None):
         """Validate and submit; returns the Operation. Unknown kind ->
-        LookupError; bad params -> ValueError; caps -> TooManyOperations."""
+        LookupError; bad params -> ValueError; caps -> TooManyOperations.
+        ``expect`` (Expected): what the request saw. The operation fails with
+        RadioChanged when the radio is another one by the time it runs; the
+        kinds that change the radio check it again before each command."""
         cap = CAPABILITIES.get(kind)
         if cap is None:
             raise LookupError(f'Unknown operation kind {kind!r}')
@@ -221,6 +254,14 @@ class CapabilityCatalogue:
             raise ValueError('params must be an object')
         p = cap.validate(params or {})
         dm = self._dm
-        return dm.operations.submit(kind, cap.target(p), lambda op: cap.run(dm, p, op),
+        if cap.check is not None:
+            cap.check(dm, p)
+
+        def run(op):
+            if expect is not None and (live_radio(dm) not in ('', expect.radio)
+                                       or db_path(dm.db) != expect.db_path):
+                raise RadioChanged('the radio changed meanwhile: nothing was done')
+            return cap.run(dm, p, op)
+        return dm.operations.submit(kind, cap.target(p), run,
                                     cancellable=cap.cancellable, sensitive=cap.sensitive,
-                                    started_by=started_by)
+                                    started_by=started_by, expect=expect)

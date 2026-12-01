@@ -10,7 +10,7 @@ import threading
 
 import pytest
 
-from tests.fakes import ack
+from tests.fakes import LOST, ack
 from tests.test_dm_retry_characterization import (
     PUB, add_contact, code, path_changes, send,
 )
@@ -258,3 +258,45 @@ class TestEarlyAck:
         device.settle()
         assert db.get_ack_for_dm(code(device, 1))['dm_id'] is None
         assert db.get_dm_by_id(dm_id)['delivery_status'] == 'failed'
+
+    def test_a_failed_confirm_starts_the_retry(self, device, db, monkeypatch):
+        add_contact(device, db)
+        real = device.dm.execute
+
+        def execute(coro, timeout=30):
+            event = real(coro, timeout)
+            device.receive(ack(code(device, 1)))
+            return event
+        monkeypatch.setattr(device.dm, 'execute', execute)
+        confirm = device.dm.direct.confirm
+
+        async def failing(*a, **k):
+            if k.get('claimed'):
+                raise RuntimeError('disk full')
+            return await confirm(*a, **k)
+        monkeypatch.setattr(device.dm.direct, 'confirm', failing)
+        dm_id = device.dm.send_dm(PUB, 'hello')['id']
+        device.settle()
+        assert len(device.commands.called('send_msg')) > 1
+        assert db.get_dm_retry(dm_id)['state'] != 'active'
+        assert device.dm._pending_acks == {} and device.dm.direct._homes == {}
+
+
+class TestSameRadio:
+    """What is cached of the radio is not the radio."""
+
+    @pytest.mark.parametrize('change', ['setting', 'cli', 'unknown'])
+    def test_a_settings_change_keeps_the_retry(self, device, db, change):
+        dm_id, gate = TestSwap().held(device, db)
+        device.commands.default('send_appstart', LOST)
+        if change == 'setting':
+            assert device.dm.set_param('tx', '10')['success']
+            device.dm._self_info = None
+        elif change == 'cli':
+            device.dm._self_info = None
+        else:
+            device.dm.device.radio_key = ''        # a connection without an appstart reply
+        gate.set()
+        device.settle()
+        assert len(device.commands.called('send_msg')) > 1
+        assert db.get_dm_retry(dm_id)['state'] != 'interrupted'

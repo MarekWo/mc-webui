@@ -26,7 +26,7 @@ FEATURES = ['auth', 'pairing', 'openapi', 'sync', 'conversations', 'contacts', '
             'radio_identity', 'contacts.paged', 'send.client_id', 'notify.backlog',
             'message.details', 'message.echoes', 'message.resend', 'analyzers',
             'channels.write', 'regions', 'contacts.write', 'contacts.pending', 'contacts.paths',
-            'blocklist']
+            'blocklist', 'device.details', 'device.stats', 'device.configure', 'device.actions']
 
 
 @api_v1_bp.route('/server', methods=['GET'])

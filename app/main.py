@@ -1691,7 +1691,7 @@ def _execute_console_command(args: list) -> str:
         idx = None
         for i in range(device_manager._max_channels):
             ch = device_manager.get_channel_info(i)
-            if not ch or not ch.get('name'):
+            if ch is not None and not ch.get('name'):    # a failed read is no free slot
                 idx = i
                 break
         if idx is None:

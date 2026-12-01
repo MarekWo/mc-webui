@@ -116,6 +116,7 @@ PUBLIC_METHODS = {
     'set_setting_json',
     'update_analyzer',
     'update_contact_path',
+    'update_device_info',
     'update_dm_delivery_info',
     'update_dm_delivery_status',
     'update_message_pkt_payload',
