@@ -58,7 +58,7 @@ repeater query, a CLI command. It gets an id at once; its state changes are even
 | `repeater.cli` | `public_key`, `command`, `confirm_name?` | `{reply, elapsed_ms}` | no | admin, sensitive |
 | `room.login` | `public_key`, `password`, `save` | role; a warning when a guest-only login was not saved | no | sensitive; password never recorded |
 | `contacts.approve` | `public_keys` (1 to 100) | `{outcomes: [{public_key, outcome}]}` | yes | progress per contact; `POST /contacts/pending/approve` |
-| `dm.cancel_retry` | `dm_id` | `{dm_id, cancelled}` | no | 404 when no retry runs |
+| `dm.cancel_retry` | `dm_id` | `{dm_id, cancelled}` | no | no retry runs: fails with `LookupError` |
 
 All kinds are owner-only.
 

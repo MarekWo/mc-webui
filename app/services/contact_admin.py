@@ -202,7 +202,11 @@ class ContactAdmin:
             return set()
         db = self._db()
         keys = {k.lower() for k in list(pending)}
-        return keys - (self.live_keys() or set()) - db.get_ignored_keys() - db.get_blocked_keys()
+        keys = keys - (self.live_keys() or set()) - db.get_ignored_keys() - db.get_blocked_keys()
+        contacts = getattr(self._radio, 'contacts', None)
+        if keys and contacts is not None:
+            contacts.listed = True      # an emptied list is worth an event (pending_reset)
+        return keys
 
     @staticmethod
     def is_on_device(row: Dict, live: Optional[set], pending: set) -> bool:

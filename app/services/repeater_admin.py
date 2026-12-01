@@ -23,6 +23,7 @@ from app.domain.repeater_cli import (SECRET_FIELDS, applied_status, check_comman
                                      region_outcome, region_result, repeater_clock,
                                      reply_outcome, set_command, status_view)
 from app.domain.rooms import role_from_login
+from app.geo import advert_position
 from app.radio.commands import NotConnected, RadioError, RadioRejected, RadioTimeout
 from app.redact import redact_reply
 from app.services.base import RadioBusy
@@ -313,11 +314,13 @@ class RepeaterAdmin:
         entries = neighbours_view(
             data, lambda p: mc.get_contact_by_key_prefix(p) if mc and p else None,
             lambda p: db.get_contact_by_prefix(p) if p else None)
+        out = []
+        for e in entries:
+            lat, lon = advert_position(e['lat'], e['lon'])
+            out.append({'prefix': e['pubkey_prefix'], 'name': e['name'] or None,
+                        'lat': lat, 'lon': lon, 'snr': e['snr'], 'secs_ago': e['secs_ago']})
         return {'total': data.get('neighbours_count', len(entries)),
-                'fetched': data.get('results_count', len(entries)),
-                'neighbours': [{'prefix': e['pubkey_prefix'], 'name': e['name'] or None,
-                                'lat': e['lat'], 'lon': e['lon'], 'snr': e['snr'],
-                                'secs_ago': e['secs_ago']} for e in entries]}
+                'fetched': data.get('results_count', len(entries)), 'neighbours': out}
 
     # -- commands ------------------------------------------------------------------------------
 

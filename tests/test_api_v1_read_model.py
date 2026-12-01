@@ -139,6 +139,9 @@ def test_dto_shapes(db, svc):
     assert dto.device({'public_key': 'AB', 'self_info': 'not json'}, True)['public_key'] == 'ab'
     c = dto.contact({'public_key': PK, 'adv_lat': 1642, 'adv_lon': 1, 'last_seen':
                      '2026-01-01 00:00:00', 'last_advert': '1700000000'})
+    assert dto.contact({'public_key': PK, 'adv_lat': 0, 'adv_lon': 0.0})['lat'] is None
+    assert dto.contact({'public_key': PK, 'adv_lat': 0, 'adv_lon': 21.0})['lon'] == 21.0
+    assert dto.pending_contact({'public_key': PK, 'adv_lat': 0, 'adv_lon': 0})['lon'] is None
     assert c['lat'] is None and c['last_seen'] == 1767225600 and c['last_advert'] == 1700000000
 
 

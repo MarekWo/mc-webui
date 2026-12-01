@@ -548,6 +548,21 @@ def test_a_reconnect_empties_the_list(api, db, device):
     assert events(db, start) == [('contact.pending_changed', '*')]
 
 
+def test_a_reconnect_also_tells_of_one_that_was_ignored_when_heard(api, db, device):
+    """Lifting the ignore makes it pending without an event of its own kind
+    (live, 2026-12-01: the list emptied at a reconnect and no event said so)."""
+    device.dm.contacts.pending_reset()
+    db.set_contact_ignored(PENDING, True)
+    call(api, 'PATCH', f'/contacts/{PENDING}', json={'ignored': False})
+    assert PENDING in [c['public_key'] for c in call(api, 'GET', '/contacts/pending')['contacts']]
+    start = db.event_cursor()
+    device.mc.pending_contacts.clear()
+    device.dm.contacts.pending_reset()
+    assert events(db, start) == [('contact.pending_changed', '*')]
+    device.dm.contacts.pending_reset()
+    assert len(events(db, start)) == 1
+
+
 @pytest.mark.parametrize('keys', [None, [], 'x', ['zz'], [5], ['ab' * 32] * 101])
 def test_bad_key_lists(api, keys):
     call(api, 'POST', '/contacts/pending/reject', 400, json={'public_keys': keys})

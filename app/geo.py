@@ -56,6 +56,12 @@ def sanitize_latlon(lat: Any, lon: Any) -> Tuple[Optional[float], Optional[float
     return clean_lat, clean_lon
 
 
+def advert_position(lat: Any, lon: Any) -> Tuple[Optional[float], Optional[float]]:
+    """sanitize_latlon() with the firmware's 0,0 read as what it means: not set."""
+    clean = sanitize_latlon(lat, lon)
+    return (None, None) if clean == (0.0, 0.0) else clean
+
+
 def sanitize_contact_latlon(lat: Any, lon: Any, label: str = '') -> Tuple[Optional[float], Optional[float]]:
     """sanitize_latlon() that logs whatever it had to throw away."""
     clean_lat, clean_lon = sanitize_latlon(lat, lon)

@@ -34,6 +34,7 @@ class ContactsService(RadioService):
         super().__init__(radio, logger)
         self._db = db   # callable -> Database
         self._announced = None      # pending keys in the sync feed; None: never connected
+        self.listed = False         # a client was told of pending contacts since the connect
 
     # -- pending contacts in the sync feed (J9) -------------------------------
 
@@ -68,9 +69,11 @@ class ContactsService(RadioService):
 
     def pending_reset(self) -> None:
         """At connect: the library starts with an empty list."""
-        if self._announced is None or self._announced:
+        # Announced or not: one heard while ignored becomes pending when the
+        # owner lifts that, which is no event of its own
+        if self._announced is None or self._announced or self.listed:
             self.pending_changed(['*'])
-        self._announced = set()
+        self._announced, self.listed = set(), False
 
     def get_contacts_from_device(self) -> List[Dict]:
         """Refresh contacts from device and return the list."""

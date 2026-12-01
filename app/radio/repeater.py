@@ -53,10 +53,10 @@ def _ct(contact):
 # kind -> (coroutine factory (mc, contact, *args), label used in "No <label> response")
 BINARY_REQUESTS = {
     'status': (lambda mc, c: mc.commands.req_status_sync(c, _ct(c), min_timeout=15), 'status'),
-    'regions': (lambda mc, c: mc.commands.req_regions_sync(c, _ct(c)), 'regions'),
-    'owner': (lambda mc, c: mc.commands.req_owner_sync(c, _ct(c)), 'owner'),
+    'regions': (lambda mc, c: mc.commands.req_regions_sync(c, _ct(c), min_timeout=15), 'regions'),
+    'owner': (lambda mc, c: mc.commands.req_owner_sync(c, _ct(c), min_timeout=15), 'owner'),
     'acl': (lambda mc, c: mc.commands.req_acl_sync(c, _ct(c), min_timeout=15), 'ACL'),
-    'clock': (lambda mc, c: mc.commands.req_basic_sync(c, _ct(c)), 'clock'),
+    'clock': (lambda mc, c: mc.commands.req_basic_sync(c, _ct(c), min_timeout=15), 'clock'),
     'mma': (lambda mc, c, start, end: mc.commands.req_mma_sync(c, start, end, _ct(c), min_timeout=15),
             'MMA'),
     'telemetry': (lambda mc, c: mc.commands.req_telemetry_sync(c, _ct(c), min_timeout=15), 'telemetry'),

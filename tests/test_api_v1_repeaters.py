@@ -417,8 +417,10 @@ def test_telemetry_neighbours_and_clock(api, node, device, db):
     got = run(api, 'neighbours')
     assert (got['total'], got['fetched']) == (2, 2)
     assert got['neighbours'][0]['name'] == 'Hilltop' and got['neighbours'][1]['name'] is None
+    assert got['neighbours'][0]['lat'] is None, 'the 0,0 of a node without a position'
     assert run(api, 'clock') == {'repeater_time': 1764000100, 'server_time': int(device.clock.now),
                                  'offset': 1764000100 - int(device.clock.now)}
+    assert device.commands.called('req_basic_sync')[0].kwargs == {'min_timeout': 15}
     device.commands.default('req_basic_sync', {'data': ''})
     assert failure(api, 'clock') == 'RadioRejected'
     device.commands.default('req_telemetry_sync', lambda call: None)
