@@ -1,0 +1,448 @@
+"""Repeaters and room servers as /api/v1 administers them (G9).
+
+Flask-free, over RepeaterService (the request slot, the sessions, the CLI
+waiter). What this adds for the operations ``repeater.*``:
+
+- the exact contact: a repeater or a room server on the radio, by its whole key;
+- the session the firmware wants, asked for before an operation is created and
+  again right before every command (without one the node just stays silent);
+- the radio and the database the request saw (``Expected``), right before every
+  command, and for what is stored afterwards;
+- results that hold no reply of the node, except where the kind says so. A CLI
+  reply names no command, so a late one may be another command's: every kind
+  that sends CLI text is ``sensitive`` (app/services/capabilities.py).
+
+Passwords, commands and replies are never logged, and no error text holds them.
+"""
+import logging
+import time
+from typing import Callable, Dict, List, Optional
+
+from app.domain.repeater_cli import (SECRET_FIELDS, applied_status, read_get_reply,
+                                     region_result, repeater_clock, set_command, status_view)
+from app.domain.rooms import role_from_login
+from app.radio.commands import NotConnected, RadioError, RadioRejected, RadioTimeout
+from app.redact import redact_reply
+from app.services.base import RadioBusy
+from app.services.contact_admin import NotOnDevice, check_key
+from app.services.operations import OperationCancelled
+from app.services.repeaters import (FIELD_TIMEOUT, REPEATER_ACTIONS, RegionMoveRefused,
+                                    RemoteCall, action_command, name_confirmed, neighbours_view)
+from app.services.rooms import LoginRequired, RoomPasswordUnreadable
+from app.services.sends import (DatabaseSwapped, Expected, RadioChanged, db_path, in_database,
+                                live_radio)
+
+logger = logging.getLogger(__name__)
+
+REPEATER_TYPE, ROOM_TYPE = 2, 3
+TYPES = (REPEATER_TYPE, ROOM_TYPE)
+LOGIN, ADMIN = 'login', 'admin'     # what a command needs of the session
+
+
+class AdminRequired(Exception):
+    """The session is not an admin's: the node would ignore the command."""
+
+
+class PasswordRequired(Exception):
+    """No password given and none saved."""
+
+
+class RepeaterExists(Exception):
+    """The repeater is in the list already."""
+
+
+# Error codes of a field that was not read or written
+CODES = ((OperationCancelled, 'cancelled'), (NotConnected, 'not_connected'),
+         (RadioChanged, 'radio_changed'), (LoginRequired, 'login_required'),
+         (AdminRequired, 'admin_required'), (NotOnDevice, 'not_on_device'),
+         (RadioBusy, 'radio_busy'), (RadioTimeout, 'radio_timeout'),
+         (RadioRejected, 'radio_rejected'))
+# After one of these no other field is tried
+FATAL = (OperationCancelled, NotConnected, RadioChanged, LoginRequired, AdminRequired,
+         NotOnDevice, RadioBusy)
+
+
+def _code(failure: BaseException) -> str:
+    return next((code for cls, code in CODES if isinstance(failure, cls)), 'failed')
+
+
+class RepeaterAdmin:
+
+    def __init__(self, radio, repeaters, db: Callable, rooms=None):
+        self._radio = radio             # the DeviceManager facade
+        self._repeaters = repeaters     # RepeaterService
+        self._db = db                   # callable -> Database
+        self._rooms = rooms             # RoomService: what a login to a room means to its chat
+
+    # -- the list ---------------------------------------------------------------------
+
+    def row(self, key: str) -> Dict:
+        rows = self._db().repeater_summaries(key)
+        if not rows:
+            raise LookupError(f'No repeater {key}')
+        return rows[0]
+
+    def add(self, key: str, password: Optional[str] = None,
+            expect: Optional[Expected] = None) -> None:
+        db = self._db()
+        contact = db.get_contact(key)
+        if contact is None:
+            raise LookupError(f'No contact {key}')
+        if contact.get('type') not in TYPES:
+            raise ValueError('only a repeater or a room server can be added')
+
+        def write():
+            if not db.add_repeater(key):
+                raise RepeaterExists('the repeater is in the list already')
+            if password:
+                db.set_repeater_password(key, password)
+        self._store(expect, write)
+
+    def set_password(self, key: str, password: str, expect: Optional[Expected] = None) -> None:
+        db = self._db()
+        if not self._store(expect, db.set_repeater_password, key, password):
+            raise LookupError(f'No repeater {key}')
+
+    def remove(self, key: str, expect: Optional[Expected] = None) -> None:
+        db = self._db()
+        if not self._store(expect, db.delete_repeater, key):
+            raise LookupError(f'No repeater {key}')
+
+    def session_state(self, key: str) -> Dict:
+        session = self._repeaters.session(key)
+        if session is None:
+            return {'logged_in': False, 'is_admin': False, 'permissions': None,
+                    'logged_in_at': None, 'stale': False}
+        return {'logged_in': True, 'is_admin': bool(session.get('is_admin')),
+                'permissions': session.get('acl_permissions'),
+                'logged_in_at': session.get('logged_in_at'),
+                'stale': self._repeaters.is_stale(key)}
+
+    # -- before anything is sent ---------------------------------------------------------
+
+    def contact(self, key: str) -> Dict:
+        """The contact the radio sends to; ValueError when it is neither a
+        repeater nor a room server."""
+        if not self._radio.is_connected:
+            raise NotConnected('the radio is not connected')
+        found, _ = self._radio.find_contact(key)
+        if not found or (found.get('public_key') or '').lower() != key:
+            raise NotOnDevice('the repeater is not a contact on the radio')
+        if found.get('type') not in TYPES:
+            raise ValueError('the contact is neither a repeater nor a room server')
+        return found
+
+    def require(self, key: str, need: Optional[str]) -> None:
+        if need is None:
+            return
+        session = self._repeaters.session(key)
+        if session is None:
+            raise LoginRequired('log in to the repeater first')
+        if need == ADMIN and not session.get('is_admin'):
+            raise AdminRequired('this needs an admin login')
+
+    def check(self, params: Dict, need: Optional[str] = None, rooms: bool = True) -> None:
+        """What a request can know before an operation is created."""
+        key = params['public_key']
+        contact = self.contact(key)
+        if not rooms and contact.get('type') == ROOM_TYPE:
+            raise ValueError('room servers do not answer this')
+        self.require(key, need)
+
+    def check_login(self, params: Dict) -> None:
+        self.check(params)
+        if params['password'] is None:
+            self._saved_password(params['public_key'])
+
+    def check_action(self, params: Dict) -> None:
+        self.check(params, ADMIN)
+        if REPEATER_ACTIONS[params['action']].get('confirm_name'):
+            self._confirm(self.contact(params['public_key']), params)
+
+    @staticmethod
+    def _confirm(contact: Dict, params: Dict) -> None:
+        if not name_confirmed(params.get('confirm_name'), contact.get('adv_name')):
+            raise ValueError('confirm_name must be the name of the repeater')
+
+    # -- sending ---------------------------------------------------------------------------
+
+    def _expect(self, expect: Optional[Expected]) -> Expected:
+        if expect is not None:
+            return expect
+        return Expected(radio=live_radio(self._radio), db_path=db_path(self._db()))
+
+    def call(self, op=None, key: Optional[str] = None, need: Optional[str] = None,
+             abortable: bool = True) -> RemoteCall:
+        """``key`` None: the contact is looked up by name or key, as in 2.x."""
+        expect = self._expect(getattr(op, 'expect', None))
+
+        def guard():
+            mc = self._radio.mc
+            if mc is None or not self._radio.is_connected:
+                raise NotConnected('the radio is not connected')
+            refused = expect.refusal(self._radio, mc, self._db())
+            if refused is not None:
+                if refused['error_kind'] == 'not_connected':
+                    raise NotConnected('the radio is not connected')
+                raise RadioChanged('the radio changed meanwhile: nothing was sent')
+            if key is not None:
+                self.require(key, need)
+            return mc
+        return RemoteCall(op=op, guard=guard, abortable=abortable,
+                          contact=None if key is None else lambda: self.contact(key))
+
+    def _store(self, expect: Optional[Expected], fn, *args):
+        """A write, in the database the request saw or not at all."""
+        try:
+            return in_database(self._db(), self._expect(expect).db_path, fn, *args)
+        except DatabaseSwapped as e:
+            raise RadioChanged('the radio changed meanwhile') from e
+
+    # -- the session --------------------------------------------------------------------------
+
+    def _saved_password(self, key: str) -> str:
+        """The list's, else a room's own; '' never (that is a blank login)."""
+        db = self._db()
+        rows = db.repeater_summaries(key)
+        if rows and rows[0]['has_password']:
+            saved = (db.get_repeater(key) or {}).get('password')
+        else:
+            saved = db.get_room_password(key)
+        if saved is None:
+            raise PasswordRequired('no password is saved for this repeater')
+        if saved == '':
+            raise RoomPasswordUnreadable('the saved password cannot be read (another instance '
+                                         'key); log in with the password once more')
+        return saved
+
+    def login(self, params: Dict, op=None) -> Dict:
+        key, given = params['public_key'], params['password']
+        expect = self._expect(getattr(op, 'expect', None))
+        room = self.contact(key).get('type') == ROOM_TYPE
+        password = self._saved_password(key) if given is None else given
+        result = self._repeaters.login(key, password, call=self.call(op, key))
+        role = 'admin' if result.get('is_admin') else 'guest'
+        chat = None
+        if room:
+            chat = self._rooms.note_login(key, result)
+            role = role_from_login(result)
+        db = self._db()
+        # A room that allows read-only access takes any password for a guest's
+        save = bool(params['save'] and given) and not (room and role == 'guest')
+
+        def write():
+            if save:
+                db.add_repeater(key)
+                db.set_repeater_password(key, given)
+            db.update_repeater_login(key, 'admin' if result.get('is_admin') else 'guest')
+            if chat:
+                db.update_room_login(key, *chat)
+        self._store(expect, write)
+        logger.info(f"Repeater {key[:12]}: logged in as {role}")
+        return {'role': role, 'is_admin': bool(result.get('is_admin')),
+                'permissions': result.get('acl_permissions'),
+                'node_time': result.get('server_timestamp'),
+                'logged_in_at': (self._repeaters.session(key) or {}).get('logged_in_at'),
+                'password_saved': save}
+
+    def logout(self, params: Dict, op=None) -> Dict:
+        key = params['public_key']
+        expect = self._expect(getattr(op, 'expect', None))
+        try:
+            self._repeaters.logout(key, call=self.call(op, key))
+        finally:
+            if self._repeaters.session(key) is None:
+                db = self._db()
+                self._store(expect, db.note_repeater_session, key)
+        return {'logged_out': True}
+
+    # -- requests ----------------------------------------------------------------------------
+
+    def _request(self, kind: str, params: Dict, op):
+        key = params['public_key']
+        return self._repeaters.request(key, kind, call=self.call(op, key, LOGIN))
+
+    def status(self, params: Dict, op=None) -> Dict:
+        room = self.contact(params['public_key']).get('type') == ROOM_TYPE
+        return status_view(self._request('status', params, op), room)
+
+    def telemetry(self, params: Dict, op=None) -> Dict:
+        return {'lpp': self._request('telemetry', params, op)}
+
+    def clock(self, params: Dict, op=None) -> Dict:
+        data = self._request('clock', params, op)
+        now = int(time.time())
+        try:
+            value = repeater_clock(data)
+        except ValueError:
+            value = 0
+        if not value:
+            raise RadioRejected('the answer holds no time')
+        return {'repeater_time': value, 'server_time': now, 'offset': value - now}
+
+    def neighbours(self, params: Dict, op=None) -> Dict:
+        data = self._request('neighbours', params, op)
+        db, mc = self._db(), self._radio.mc
+        entries = neighbours_view(
+            data, lambda p: mc.get_contact_by_key_prefix(p) if mc and p else None,
+            lambda p: db.get_contact_by_prefix(p) if p else None)
+        return {'total': data.get('neighbours_count', len(entries)),
+                'fetched': data.get('results_count', len(entries)),
+                'neighbours': [{'prefix': e['pubkey_prefix'], 'name': e['name'] or None,
+                                'lat': e['lat'], 'lon': e['lon'], 'snr': e['snr'],
+                                'secs_ago': e['secs_ago']} for e in entries]}
+
+    # -- commands ------------------------------------------------------------------------------
+
+    def _cli(self, params: Dict, op, command: str, timeout: float = 45.0) -> Dict:
+        key = params['public_key']
+        return self._repeaters.cli(key, command, timeout, call=self.call(op, key, ADMIN))
+
+    @staticmethod
+    def _answer(reply: str, outcome: str) -> Dict:
+        return {'outcome': outcome, 'message': redact_reply(reply) or None}
+
+    def cli(self, params: Dict, op=None) -> Dict:
+        got = self._cli(params, op, params['command'])
+        return {'reply': redact_reply(got['reply']), 'elapsed_ms': got['elapsed_ms']}
+
+    def neighbour_remove(self, params: Dict, op=None) -> Dict:
+        # The trailing space is part of the command; '' after it removes all
+        reply = self._cli(params, op, f"neighbor.remove {params['prefix']}")['reply'].strip()
+        return {'all': params['all'],
+                **self._answer(reply, 'applied' if reply.lower().startswith('ok') else 'refused')}
+
+    def action(self, params: Dict, op=None) -> Dict:
+        """``outcome`` sent: the command went out and the node does not answer
+        it (reboot, poweroff)."""
+        name = params['action']
+        spec = REPEATER_ACTIONS[name]
+        if spec.get('confirm_name'):
+            self._confirm(self.contact(params['public_key']), params)
+        command, timeout = action_command(name)
+        try:
+            reply = self._cli(params, op, command, timeout)['reply'].strip()
+        except RadioTimeout as e:
+            if not (spec.get('no_reply') and getattr(e, 'sent', False)):
+                raise
+            return {'action': name, 'outcome': 'sent', 'message': None}
+        return {'action': name,
+                **self._answer(reply, 'applied' if reply.lower().startswith('ok') else 'refused')}
+
+    # -- settings -------------------------------------------------------------------------------
+
+    def _batch(self, names: List[str], op, progress: Optional[Callable], step: Callable) -> Dict:
+        """``step(name)`` -> the outcome of one field. One that fails stops no
+        other one, unless those would fail too. Nothing at all tried raises. A
+        cancel keeps what was done."""
+        out, gone = {}, None
+        for n, name in enumerate(names):
+            if gone is None and op is not None and op.cancel_requested:
+                gone = OperationCancelled('cancelled')
+                if not out:
+                    raise gone
+            if gone is None:
+                try:
+                    out[name] = step(name)
+                except (RadioError, RadioChanged, LoginRequired, AdminRequired, NotOnDevice,
+                        OperationCancelled) as e:
+                    if isinstance(e, FATAL):
+                        if not out:
+                            raise
+                        gone = e
+                    out[name] = {'status': 'failed', 'error': _code(e)}
+                except Exception as e:
+                    logger.error(f"{op.kind if op else 'repeater settings'}: {name} failed: "
+                                 f"{type(e).__name__}")
+                    out[name] = {'status': 'failed', 'error': 'failed'}
+            else:
+                out[name] = {'status': 'failed', 'error': _code(gone)}
+            if progress is not None:
+                progress(field=name, status=out[name]['status'], done=n + 1, total=len(names))
+        return out
+
+    def read_settings(self, params: Dict, op=None, progress: Optional[Callable] = None) -> Dict:
+        key = params['public_key']
+        call = self.call(op, key, ADMIN)
+
+        def read(field):
+            kind, text = read_get_reply(
+                self._repeaters.cli(key, f'get {field}', FIELD_TIMEOUT, call=call)['reply'])
+            if kind == 'value':
+                return {'status': 'value', 'value': text}
+            return {'status': 'unsupported'} if kind == 'unsupported' else \
+                {'status': 'failed', 'error': 'unexpected_reply'}
+        fields = self._batch(params['fields'], op, progress, read)
+        return {'fields': {n: {'status': f['status'], 'value': f.get('value'),
+                               'error': f.get('error')} for n, f in fields.items()}}
+
+    def write_settings(self, params: Dict, op=None, progress: Optional[Callable] = None) -> Dict:
+        """A reply decides: nothing is read back. A field whose reply was lost
+        (``radio_timeout``) may have been written."""
+        key, values = params['public_key'], params['values']
+        # A command that went out is waited for also after a cancel
+        call = self.call(op, key, ADMIN, abortable=False)
+
+        def write(field):
+            command, _ = set_command(field, values[field])
+            reply = self._repeaters.cli(key, command, FIELD_TIMEOUT, call=call)['reply']
+            status, error = applied_status(field, values[field], reply)
+            out = {'status': status, 'error': error}
+            if error == 'refused' and field not in SECRET_FIELDS:
+                out['message'] = redact_reply(reply.strip())
+            return out
+        # The password last: the others go out while the old one is known to work
+        names = sorted(values, key=lambda f: f == 'password')
+        fields = self._batch(names, op, progress, write)
+        return {'fields': {n: {'status': f['status'], 'error': f.get('error'),
+                               'message': f.get('message')} for n, f in fields.items()},
+                'saved_password': self._follow_password(key, values, fields, op)}
+
+    def _follow_password(self, key: str, values: Dict, fields: Dict, op) -> Optional[str]:
+        """The saved password follows a changed admin password, as the 2.x
+        page has it: updated, or not_stored; None: there was nothing to do."""
+        if (fields.get('password') or {}).get('status') != 'applied':
+            return None
+        try:
+            rows = self._db().repeater_summaries(key)
+            if not rows or not rows[0]['has_password']:
+                return None
+            self._store(getattr(op, 'expect', None), self._db().set_repeater_password, key,
+                        str(values['password']).strip())
+            return 'updated'
+        except Exception as e:
+            logger.error(f"Saved password of {key[:12]} not updated: {type(e).__name__}")
+            return 'not_stored'
+
+    # -- regions --------------------------------------------------------------------------------
+
+    def read_regions(self, params: Dict, op=None) -> Dict:
+        key = params['public_key']
+        tree = self._repeaters.read_regions(key, call=self.call(op, key, ADMIN))
+        return {'entries': [{k: e[k] for k in ('name', 'depth', 'parent', 'flood_allowed',
+                                               'is_home', 'is_root')} for e in tree['entries']],
+                'truncated': tree['truncated'],
+                'default_known': 'default_scope' in tree,
+                'default_scope': tree.get('default_scope')}
+
+    def edit_region(self, params: Dict, op=None) -> Dict:
+        key, action = params['public_key'], params['action']
+        call = self.call(op, key, ADMIN)
+        out = {'action': action, 'name': params['name'] or None,
+               'parent': params['parent'] or None, 'flood_restored': None}
+        if action == 'move':
+            try:
+                done = self._repeaters.move_region(key, params['name'], params['parent'], call=call)
+            except RegionMoveRefused as e:
+                return {**out, 'outcome': 'refused', 'message': str(e), 'unsaved': False}
+            if done.get('flood_restored') or done.get('flood_restore_failed'):
+                out['flood_restored'] = bool(done.get('flood_restored'))
+        else:
+            got = self._repeaters.cli(key, params['command'], FIELD_TIMEOUT, call=call)
+            done = region_result(action, params['command'], got['reply'])
+        return {**out, **self._answer(done['reply'], 'applied' if done['ok'] else 'refused'),
+                'unsaved': done['dirty']}
+
+
+def key_param(params: Dict) -> str:
+    return check_key(params.get('public_key'))

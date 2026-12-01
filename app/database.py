@@ -437,6 +437,13 @@ class Database:
     def get_repeater(self, *args, **kwargs):
         return self.repeater_repo.get_repeater(*args, **kwargs)
 
+    def repeater_summaries(self, *args, **kwargs):
+        return self.repeater_repo.repeater_summaries(*args, **kwargs)
+
+    def note_repeater_session(self, *args, **kwargs):
+        return self._evwrite('note_repeater_session', self.repeater_repo.note_repeater_session,
+                             args, kwargs)
+
     def add_repeater(self, *args, **kwargs):
         return self._evwrite('add_repeater', self.repeater_repo.add_repeater, args, kwargs)
 

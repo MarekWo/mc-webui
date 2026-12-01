@@ -136,18 +136,9 @@ class RoomService:
                     'log in with the password once more')
             password = saved or ''
         result = self._repeaters.login(key, password)
-        role = role_from_login(result)
-        radio_now = self._radio_time()
-        now = self._now()
-        with self._lock:
-            self._state[key] = {'last_heard': now, 'stale': False}
-            if radio_now is not None:
-                self._clock_offset = radio_now - now
-                self._login_ts[key] = radio_now + 1
-            else:
-                self._login_ts[key] = int(now) + 1
+        at, role, server_ts = self.note_login(key, result)
         db = self._db()
-        db.update_room_login(key, int(now), role, result.get('server_timestamp'))
+        db.update_room_login(key, at, role, server_ts)
         out = {}
         if save and given:
             if role == 'guest':
@@ -160,6 +151,29 @@ class RoomService:
                     'server_timestamp': result.get('server_timestamp'),
                     'logged_in_at': session.get('logged_in_at')})
         return out
+
+    def note_login(self, key: str, result: dict) -> tuple:
+        """A login to the room went through (here, or as repeater.login): what
+        its posts need to know. Returns the arguments of update_room_login."""
+        radio_now = self._radio_time()
+        now = self._now()
+        with self._lock:
+            self._state[key] = {'last_heard': now, 'stale': False}
+            if radio_now is not None:
+                self._clock_offset = radio_now - now
+                self._login_ts[key] = radio_now + 1
+            else:
+                self._login_ts[key] = int(now) + 1
+        return int(now), role_from_login(result), result.get('server_timestamp')
+
+    def radio_changed(self) -> None:
+        """Another radio: nothing known here is about its sessions or its clock
+        (RAM only: on the radio loop). Its auto-login is not held back."""
+        with self._lock:
+            for d in (self._state, self._last_post_ts, self._login_ts):
+                d.clear()
+            self._clock_offset = None
+            self._last_pass_at = None
 
     def _radio_time(self) -> Optional[int]:
         """The companion's RTC (a local command), or None."""
@@ -188,7 +202,7 @@ class RoomService:
             self._db().save_room_settings(key, auto_login=False)
             locked = self._repeaters.lock.acquire(timeout=getattr(self._repeaters, 'LOCK_WAIT', 180))
             try:
-                self._repeaters.sessions.pop(key, None)
+                self._repeaters.drop_session(key)
             finally:
                 if locked:
                     self._repeaters.lock.release()

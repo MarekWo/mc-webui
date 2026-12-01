@@ -139,7 +139,7 @@ class OperationRegistry:
     # -- lifecycle -------------------------------------------------------
 
     def _start(self, kind, target, *, cancellable=False, sensitive=False, journal=False,
-               started_by=None, limit=False, expect=None) -> Operation:
+               started_by=None, limit=False, expect=None, exclusive=False) -> Operation:
         op = Operation(id=f'{next(self._seq)}-{uuid.uuid4().hex[:12]}', kind=kind,
                        target=target, created_at=self._now(), cancellable=cancellable,
                        sensitive=sensitive, journal=journal, started_by=started_by,
@@ -151,6 +151,8 @@ class OperationRegistry:
                     raise TooManyOperations(f'{len(running)} operations are running')
                 if sum(1 for o in running if o.kind == kind) >= self._max_per_kind:
                     raise TooManyOperations(f'too many {kind} operations are running')
+                if exclusive and any(o.kind == kind and o.target == target for o in running):
+                    raise TooManyOperations(f'a {kind} operation is running for this target')
             self._ops[op.id] = op
         self._emit('operation.started', op.public())
         return op
@@ -223,11 +225,14 @@ class OperationRegistry:
 
     def submit(self, kind: str, target: Optional[str], fn: Callable[[Operation], Any], *,
                cancellable: bool = False, sensitive: bool = False, journal: bool = True,
-               started_by: Optional[str] = None, expect=None) -> Operation:
+               started_by: Optional[str] = None, expect=None,
+               exclusive: bool = False) -> Operation:
         """Start ``fn(op)`` on its own daemon thread; return the operation at
-        once. Refuses with TooManyOperations past the caps."""
+        once. Refuses with TooManyOperations past the caps; ``exclusive``: also
+        while one of this kind runs for the same target."""
         op = self._start(kind, target, cancellable=cancellable, sensitive=sensitive,
-                         journal=journal, started_by=started_by, limit=True, expect=expect)
+                         journal=journal, started_by=started_by, limit=True, expect=expect,
+                         exclusive=exclusive)
 
         def body():
             try:

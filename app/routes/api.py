@@ -20,8 +20,10 @@ from app.domain.regions import (
     is_valid_region_name,
 )
 from app.domain.repeater_cli import (
-    _REGION_DIRTYING,
-    _region_command,
+    check_region_edit,
+    neighbour_prefix_error,
+    region_result,
+    repeater_clock as _repeater_clock,
     REPEATER_SETTINGS_FIELDS as _REPEATER_SETTINGS_FIELDS,
     REPEATER_SETTINGS_WRITABLE as _REPEATER_SETTINGS_WRITABLE,
 )
@@ -32,6 +34,8 @@ from app.domain.packets import (
     decode_path_len,
 )
 from app.domain.messages import too_long_error
+from app.services.repeaters import (REPEATER_ACTIONS, action_command, name_confirmed,
+                                    neighbours_view)
 from app.contacts_cache import get_all_names, get_all_contacts
 from app.geo import sanitize_latlon, scrub_geo
 from app.auth.guard import current_principal
@@ -6889,24 +6893,11 @@ def repeater_regions_post(public_key):
     action = (data.get('action') or '').strip()
     name = (data.get('name') or '').strip()
     parent = (data.get('parent') or '').strip()
-    # A newline would split the CLI text into a second command, and a space
-    # would shift the remainder into the next positional argument.
-    if any(c in (name + parent) for c in '\r\n '):
-        return jsonify({'success': False, 'error': 'Invalid region name'}), 400
+    cmd, parent, error = check_region_edit(action, name, parent)
+    if error:
+        return jsonify({'success': False, 'error': error}), 400
 
     if action == 'move':
-        if name == '*':
-            return jsonify({'success': False,
-                            'error': 'The wildcard region cannot be moved'}), 400
-        ok_name, err = is_valid_region_name(name)
-        if not ok_name:
-            return jsonify({'success': False, 'error': err}), 400
-        if parent and parent != '*':
-            ok_parent, err = is_valid_region_name(parent)
-            if not ok_parent:
-                return jsonify({'success': False, 'error': f'Invalid parent: {err}'}), 400
-        else:
-            parent = ''   # '*' and '' both mean the wildcard root
         try:
             result = dm.repeater_region_move(pk, name, parent)
             if result.get('invalid'):
@@ -6920,72 +6911,20 @@ def repeater_regions_post(public_key):
             logger.error(f"Error moving repeater region: {e}")
             return jsonify({'success': False, 'error': str(e)}), 500
 
-    cmd, error = _region_command(action, name, parent)
-    if error:
-        return jsonify({'success': False, 'error': error}), 400
     try:
         result = dm.repeater_cmd_wait(pk, cmd, timeout=30.0)
         if not result.get('success'):
             return jsonify({'success': False,
                             'error': result.get('error', 'Region command failed')}), \
                 _repeater_result_status(result)
-        reply = (result.get('reply') or '').strip()
-        # The firmware answers `OK`, `OK - (flood allowed)`, ` home is now x` or
-        # ` default scope is now x`. Anything starting with `Err` is a refusal
-        # (`Err - not empty` for a region that still has children, `Err - unknown
-        # region`), and an empty reply means the command never ran. A refusal is
-        # the repeater enforcing its own rule, not a transport failure, so it
-        # comes back 200 with ok=false like the sibling action endpoints — the
-        # caller reads `ok`, and `dirty` stays false because nothing changed.
-        ok = not (reply.lower().startswith('err') or not reply)
-        return jsonify({'success': True, 'ok': ok, 'action': action, 'command': cmd,
-                        'reply': reply,
-                        'error': None if ok else (reply or 'Empty reply'),
-                        'dirty': ok and action in _REGION_DIRTYING,
-                        'elapsed_ms': result.get('elapsed_ms')}), 200
+        return jsonify({'success': True, **region_result(
+            action, cmd, result.get('reply'), result.get('elapsed_ms'))}), 200
     except Exception as e:
         logger.error(f"Error running repeater region action: {e}")
         return jsonify({'success': False, 'error': str(e)}), 500
 
 
-# Action key → CLI command. `advert` alone floods the whole mesh;
-# `advert.zerohop` reaches direct neighbours only. `reboot` and `poweroff`
-# never reply: the firmware acts immediately without building one.
-#
-# `discover.neighbors` asks the repeater to broadcast a zero-hop discovery
-# request; neighbours answer over the next ~60 s, so the caller has to refresh
-# the list afterwards. It lives in the repeater firmware only (examples/
-# simple_repeater/MyMesh.cpp), not in the shared CommonCLI, so other node types
-# answer with an error — the reply is surfaced verbatim rather than assumed OK.
-#
-# `poweroff` (firmware v1.17+) is the only action here with no way back over
-# the mesh — a powered-off node cannot be woken remotely, so `confirm_name`
-# demands the caller echo the repeater's name. That guard is deliberately
-# server-side as well as in the UI: an accidental or replayed POST must not
-# be enough to strand a node that needs a site visit to recover.
-#
-# `clock_sync` deliberately does NOT send the firmware's `clock sync`. That
-# command sets the repeater's RTC from the CLI packet's sender_timestamp, and
-# the companion overwrites that field with its own RTC before transmitting
-# ("Use node's RTC instead of app timestamp to avoid tripping replay
-# protection", companion_radio/MyMesh.cpp) — so `clock sync` propagates the
-# companion's drift, not our NTP-backed host clock. `time <epoch>` carries the
-# value in the command text, which we control end to end. Both are handled by
-# the same CommonCLI branch and answer with the same `OK - clock set: ...`.
-_REPEATER_ACTIONS = {
-    'zerohop_advert': {'cmd': 'advert.zerohop'},
-    'discover_neighbours': {'cmd': 'discover.neighbors'},
-    'flood_advert':   {'cmd': 'advert'},
-    'clock_sync':     {'cmd': lambda: f'time {int(time.time())}'},
-    'reboot':         {'cmd': 'reboot', 'no_reply': True,
-                       'no_reply_msg': 'Reboot command sent — the repeater should be '
-                                       'restarting (no reply is expected)'},
-    'poweroff':       {'cmd': 'poweroff', 'no_reply': True, 'confirm_name': True,
-                       'no_reply_msg': 'Power-off command sent — the repeater should be '
-                                       'shutting down (no reply is expected). It cannot '
-                                       'be powered back on over the mesh.'},
-}
-
+# The action table lives in app/services/repeaters.py (G9).
 
 @api_bp.route('/repeaters/<public_key>/action', methods=['POST'])
 def repeater_action(public_key):
@@ -7008,7 +6947,7 @@ def repeater_action(public_key):
         return auth_error
     data = request.get_json(silent=True) or {}
     action = data.get('action') or ''
-    spec = _REPEATER_ACTIONS.get(action)
+    spec = REPEATER_ACTIONS.get(action)
     if not spec:
         return jsonify({'success': False, 'error': f'Unknown action: {action}'}), 400
     if spec.get('confirm_name'):
@@ -7023,15 +6962,12 @@ def repeater_action(public_key):
             device_by_key = ({k.lower(): v for k, v in contacts_detailed.items()}
                              if success and contacts_detailed else {})
             expected = (_merged_repeater_entry(row, device_by_key)['name'] or '').strip()
-        supplied = (data.get('confirm_name') or '').strip()
-        if not expected or supplied.casefold() != expected.casefold():
+        if not name_confirmed(data.get('confirm_name'), expected):
             return jsonify({'success': False,
                             'error': 'Type the repeater name to confirm this action'}), 400
     try:
-        timeout = 15.0 if spec.get('no_reply') else 45.0
-        # A callable `cmd` is built per request (clock_sync needs a fresh epoch).
-        cmd = spec['cmd']
-        result = dm.repeater_cmd_wait(pk, cmd() if callable(cmd) else cmd, timeout=timeout)
+        cmd, timeout = action_command(action)
+        result = dm.repeater_cmd_wait(pk, cmd, timeout=timeout)
         if result.get('success'):
             reply = (result.get('reply') or '').strip()
             return jsonify({'success': True, 'reply': reply,
@@ -7072,34 +7008,9 @@ def repeater_neighbours(public_key):
 
         data = result['data'] or {}
         db = _get_db()
-        entries = []
-        for n in data.get('neighbours', []):
-            prefix = (n.get('pubkey') or '').lower()
-            entry = {
-                'pubkey_prefix': prefix,
-                'secs_ago': n.get('secs_ago'),
-                'snr': n.get('snr'),
-                'name': '',
-                'lat': None,
-                'lon': None,
-            }
-            contact = dm.mc.get_contact_by_key_prefix(prefix) if dm.mc else None
-            if contact:
-                entry['name'] = contact.get('adv_name', '') or ''
-                lat, lon = sanitize_latlon(contact.get('adv_lat'), contact.get('adv_lon'))
-                if lat and lon:
-                    entry['lat'] = lat
-                    entry['lon'] = lon
-            elif db:
-                db_contact = db.get_contact_by_prefix(prefix)
-                if db_contact:
-                    entry['name'] = db_contact.get('name', '') or ''
-                    lat, lon = sanitize_latlon(db_contact.get('adv_lat'), db_contact.get('adv_lon'))
-                    if lat and lon:
-                        entry['lat'] = lat
-                        entry['lon'] = lon
-            entries.append(entry)
-
+        entries = neighbours_view(
+            data, lambda p: dm.mc.get_contact_by_key_prefix(p) if dm.mc else None,
+            lambda p: db.get_contact_by_prefix(p) if db else None)
         return jsonify({
             'success': True,
             'total': data.get('neighbours_count', len(entries)),
@@ -7116,7 +7027,6 @@ def repeater_neighbours(public_key):
 # neighbour (helpers/CommonCLI.cpp). The generic /cli endpoint strips the
 # command, so remove-all is unreachable from the console: this route builds the
 # text itself and is the only way to send it.
-_NEIGHBOUR_PREFIX_RE = re.compile(r'^[0-9a-fA-F]*$')
 
 
 @api_bp.route('/repeaters/<public_key>/neighbours/remove', methods=['POST'])
@@ -7152,11 +7062,9 @@ def repeater_neighbours_remove(public_key):
                         'error': 'Send either a pubkey prefix or all, not both'}), 400
     if not remove_all and not prefix:
         return jsonify({'success': False, 'error': 'Pubkey prefix is required'}), 400
-    if not _NEIGHBOUR_PREFIX_RE.match(prefix) or len(prefix) > 64:
-        return jsonify({'success': False, 'error': 'Invalid pubkey prefix'}), 400
-    if len(prefix) % 2:
-        return jsonify({'success': False,
-                        'error': 'Pubkey prefix needs an even number of hex digits'}), 400
+    error = neighbour_prefix_error(prefix)
+    if error:
+        return jsonify({'success': False, 'error': error}), 400
     try:
         result = dm.repeater_cmd_wait(pk, f'neighbor.remove {prefix}')
         if not result.get('success'):
@@ -7189,9 +7097,7 @@ def repeater_clock(public_key):
         if not result.get('success'):
             return jsonify({'success': False,
                             'error': result.get('error', 'No clock response')}), _repeater_result_status(result)
-        hex_data = (result['data'] or {}).get('data', '')
-        timestamp = int.from_bytes(bytes.fromhex(hex_data[0:8]), byteorder='little', signed=False)
-        return jsonify({'success': True, 'timestamp': timestamp}), 200
+        return jsonify({'success': True, 'timestamp': _repeater_clock(result['data'])}), 200
     except Exception as e:
         logger.error(f"Error getting repeater clock: {e}")
         return jsonify({'success': False, 'error': str(e)}), 500

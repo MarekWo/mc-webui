@@ -262,6 +262,9 @@ EVENTS = {
     'update_repeater_login': [Spec('repeater.changed', 'repeater',
                                    lambda a, r, c, b: a['public_key'].lower() if r else None,
                                    coalesce=True)],
+    'note_repeater_session': [Spec('repeater.changed', 'repeater',
+                                   lambda a, r, c, b: a['public_key'].lower() if r else None,
+                                   coalesce=True)],
     # R18: id only, never the password
     'save_room_settings': [Spec('room.changed', 'room',
                                 lambda a, r, c, b: a['public_key'].lower() if r else None,

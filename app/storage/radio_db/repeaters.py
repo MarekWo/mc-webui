@@ -47,6 +47,26 @@ class RepeaterRepository:
             ).fetchone()
             return self._reveal(row) if row else None
 
+    def repeater_summaries(self, public_key: Optional[str] = None) -> List[Dict]:
+        """The list with the contacts' names, never a password: ``has_password``."""
+        where, args = ('WHERE r.public_key = ?', (public_key,)) if public_key else ('', ())
+        with self._connect() as conn:
+            rows = conn.execute(f"""
+                SELECT r.public_key, c.name, c.type,
+                       (r.password IS NOT NULL AND r.password <> '') AS has_password,
+                       CAST(strftime('%s', r.added_at) AS INTEGER) AS added_at,
+                       CAST(strftime('%s', r.last_login_at) AS INTEGER) AS last_login_at,
+                       r.last_login_role
+                FROM repeaters r LEFT JOIN contacts c ON c.public_key = r.public_key
+                {where} ORDER BY r.added_at, r.public_key""", args).fetchall()
+            return [{**dict(r), 'has_password': bool(r['has_password'])} for r in rows]
+
+    def note_repeater_session(self, public_key: str) -> bool:
+        """The session of a listed repeater ended (it is in memory): for its event."""
+        with self._connect() as conn:
+            return conn.execute("SELECT 1 FROM repeaters WHERE public_key = ?",
+                                (public_key,)).fetchone() is not None
+
     def add_repeater(self, public_key: str) -> bool:
         """Add a repeater entry. Returns False if it already exists."""
         with self._connect() as conn:

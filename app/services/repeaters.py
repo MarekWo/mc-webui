@@ -10,20 +10,29 @@ clears the previous one), so every remote call holds ``lock``. A CLI reply
 carries no correlation id: it is matched by sender prefix to the one waiter
 in ``cli()``; ``offer_cli_reply()`` runs on the radio loop thread and takes
 no lock.
+
+The operations of /api/v1 (app/services/repeater_admin.py) pass a
+``RemoteCall``: the exact contact, a shorter and cancellable wait for the
+lock, a check right before each command, and the radio's replies checked.
+Without one everything is as the 2.x routes and the console know it.
 """
 import logging
 import threading
 import time
+from concurrent.futures import TimeoutError as FuturesTimeoutError
 from contextlib import contextmanager
+from dataclasses import dataclass
 from typing import Any, Callable, Dict, Optional
 
 from app.domain.repeater_cli import (
-    _parse_region_tree, _region_descendants, _region_tree_truncated,
-    classify_set_reply, parse_default_scope, read_get_reply, region_reply_ok, set_command,
+    _parse_region_tree, _region_descendants, _region_tree_truncated, classify_set_reply,
+    parse_default_scope, read_get_reply, region_result, set_command,
 )
+from app.geo import sanitize_latlon
 from app.radio import repeater as radio_repeater
-from app.radio.commands import RadioError, RadioRejected, RadioTimeout
-from app.services.base import RadioBusy, RadioService
+from app.radio.commands import RadioError, RadioRejected, RadioTimeout, _event_failed, failure_kind
+from app.services.base import RadioBusy, RadioService, RequestSlot
+from app.services.operations import OperationCancelled
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +58,102 @@ class RegionMoveRefused(ValueError):
 
 # Per CLI round-trip in a batch; a lost packet should not stall it for long.
 FIELD_TIMEOUT = 30.0
+SEND_TIMEOUT = 15
+# How long after a command of /api/v1 a reply that came too late is dropped
+# instead of being stored as a message: it may hold a password
+LATE_REPLY = 120.0
+
+# Action key -> CLI command. `advert` alone floods the whole mesh;
+# `advert.zerohop` reaches direct neighbours only. `reboot` and `poweroff`
+# never reply: the firmware acts immediately without building one.
+#
+# `discover.neighbors` asks the repeater to broadcast a zero-hop discovery
+# request; neighbours answer over the next ~60 s, so the caller has to refresh
+# the list afterwards. It lives in the repeater firmware only (examples/
+# simple_repeater/MyMesh.cpp), not in the shared CommonCLI, so other node types
+# answer with an error.
+#
+# `poweroff` (firmware v1.17+) is the only action here with no way back over
+# the mesh: a powered-off node cannot be woken remotely, so `confirm_name`
+# demands the caller echo the repeater's name. That guard is deliberately
+# server-side as well as in the UI: an accidental or replayed POST must not
+# be enough to strand a node that needs a site visit to recover.
+#
+# `clock_sync` deliberately does NOT send the firmware's `clock sync`. That
+# command sets the repeater's RTC from the CLI packet's sender_timestamp, and
+# the companion overwrites that field with its own RTC before transmitting
+# ("Use node's RTC instead of app timestamp to avoid tripping replay
+# protection", companion_radio/MyMesh.cpp), so `clock sync` propagates the
+# companion's drift, not our NTP-backed host clock. `time <epoch>` carries the
+# value in the command text, which we control end to end. Both are handled by
+# the same CommonCLI branch and answer with the same `OK - clock set: ...`.
+REPEATER_ACTIONS = {
+    'zerohop_advert': {'cmd': 'advert.zerohop'},
+    'discover_neighbours': {'cmd': 'discover.neighbors'},
+    'flood_advert':   {'cmd': 'advert'},
+    'clock_sync':     {'cmd': lambda: f'time {int(time.time())}'},
+    'reboot':         {'cmd': 'reboot', 'no_reply': True,
+                       'no_reply_msg': 'Reboot command sent — the repeater should be '
+                                       'restarting (no reply is expected)'},
+    'poweroff':       {'cmd': 'poweroff', 'no_reply': True, 'confirm_name': True,
+                       'no_reply_msg': 'Power-off command sent — the repeater should be '
+                                       'shutting down (no reply is expected). It cannot '
+                                       'be powered back on over the mesh.'},
+}
+
+
+def action_command(action):
+    """(command, seconds to wait for its reply) of a REPEATER_ACTIONS key."""
+    spec = REPEATER_ACTIONS[action]
+    # A callable `cmd` is built per request (clock_sync needs a fresh epoch).
+    cmd = spec['cmd']
+    return (cmd() if callable(cmd) else cmd), (15.0 if spec.get('no_reply') else 45.0)
+
+
+def name_confirmed(supplied, expected) -> bool:
+    expected = (expected or '').strip()
+    return bool(expected) and (supplied or '').strip().casefold() == expected.casefold()
+
+
+def neighbours_view(data, on_device: Callable, stored: Callable):
+    """Neighbour entries with contact names and positions. They carry only a
+    4-byte key prefix, looked up among the radio's contacts (``on_device``)
+    and then the cached ones (``stored``); unknown ones stay prefix-only."""
+    entries = []
+    for n in (data or {}).get('neighbours', []):
+        prefix = (n.get('pubkey') or '').lower()
+        entry = {'pubkey_prefix': prefix, 'secs_ago': n.get('secs_ago'), 'snr': n.get('snr'),
+                 'name': '', 'lat': None, 'lon': None}
+        contact = on_device(prefix)
+        name = 'adv_name' if contact else 'name'
+        contact = contact or stored(prefix)
+        if contact:
+            entry['name'] = contact.get(name, '') or ''
+            lat, lon = sanitize_latlon(contact.get('adv_lat'), contact.get('adv_lon'))
+            if lat and lon:
+                entry['lat'], entry['lon'] = lat, lon
+        entries.append(entry)
+    return entries
+
+
+@dataclass
+class RemoteCall:
+    """How an /api/v1 operation reaches a remote node."""
+    op: Any                         # Operation or None: cancels the waits
+    guard: Callable[[], Any]        # -> the connection to send on, or raises
+    contact: Optional[Callable[[], dict]] = None    # -> the contact; None: by name or key
+    wait: float = 30.0              # for the request slot
+    abortable: bool = True          # a cancel ends the wait for a CLI reply too
+
+    def cancelled(self) -> bool:
+        return self.op is not None and self.op.cancel_requested
+
+
+def _failure(event, what: str) -> RadioError:
+    if event is None or failure_kind(event) == 'timeout':
+        return RadioTimeout(f'no answer from the radio to the {what}')
+    payload = getattr(event, 'payload', None) or {}
+    return RadioRejected(f'the radio refused the {what}', payload.get('error_code'))
 
 
 def _batch_fatal(exc) -> bool:
@@ -68,27 +173,70 @@ class RepeaterService(RadioService):
         # Single-slot waiter for a CLI text reply (guarded by ``lock``):
         # {'prefix': 12-hex, 'event': threading.Event, 'reply': str|None}
         self.cli_waiter: Optional[dict] = None
+        self._late: Dict[str, float] = {}       # 12-hex -> until when late replies are dropped
+        # Beside ``sessions`` (which the 2.x session route serves as they are):
+        # whose session it is, and whether the radio reconnected since
+        self._session_radio: Dict[str, str] = {}
+        self._stale: set = set()
+        self._radio_seen = ''
 
     # -- plumbing --------------------------------------------------------
 
-    def _contact(self, name_or_key: str) -> dict:
+    def _contact(self, name_or_key: str, call: Optional[RemoteCall] = None) -> dict:
         self._require_connected()
+        if call is not None and call.contact is not None:
+            return call.contact()
         contact, error = self._find_contact(name_or_key)
         if error:
             raise ContactNotFound(error)
         return contact
 
     @contextmanager
-    def _locked(self):
-        if not self.lock.acquire(timeout=self.LOCK_WAIT):
+    def _locked(self, call: Optional[RemoteCall] = None):
+        if call is not None:
+            RequestSlot(self.lock).acquire(call.wait, call.op, 'repeater request')
+            call.wait = self.LOCK_WAIT      # a batch that started waits as the 2.x routes do
+        elif not self.lock.acquire(timeout=self.LOCK_WAIT):
             raise RepeaterBusy()
         try:
             yield
         finally:
             self.lock.release()
 
+    def _live_radio(self) -> str:
+        key = getattr(self._radio, 'radio_key', '')
+        return key if isinstance(key, str) else ''
+
     def session(self, public_key: str) -> Optional[dict]:
-        return self.sessions.get((public_key or '').lower())
+        key = (public_key or '').lower()
+        session, owner, live = self.sessions.get(key), self._session_radio.get(key), \
+            self._live_radio()
+        return None if owner and live and owner != live else session
+
+    def is_stale(self, public_key: str) -> bool:
+        return (public_key or '').lower() in self._stale
+
+    def mark_stale(self) -> None:
+        """The connection to the radio went away: RAM only (radio loop)."""
+        self._stale = set(list(self.sessions))
+
+    def radio_is(self, radio: str) -> bool:
+        """A connect learned whose radio this is (on the radio loop): the
+        sessions of another one end. True when it is another one."""
+        swapped = bool(self._radio_seen and radio and self._radio_seen != radio)
+        if swapped:
+            for d in (self.sessions, self._session_radio, self._late):
+                d.clear()
+            self._stale = set()
+        if radio:
+            self._radio_seen = radio
+        return swapped
+
+    def drop_session(self, public_key: str) -> None:
+        key = (public_key or '').lower()
+        self.sessions.pop(key, None)
+        self._session_radio.pop(key, None)
+        self._stale.discard(key)
 
     def offer_cli_reply(self, prefix: str, text: str) -> bool:
         """A txt_type=1 DM arrived: hand it to the waiting cli() call if it is the one."""
@@ -99,30 +247,60 @@ class RepeaterService(RadioService):
             waiter['event'].set()
             logger.debug(f"CLI reply consumed from {prefix}")
             return True
+        if self._late.get(prefix, 0) > time.time():
+            logger.info(f"Late CLI reply from {prefix} dropped")
+            return True
         return False
+
+    def _expect_late(self, prefix: str) -> None:
+        now = time.time()
+        for key in [k for k, until in list(self._late.items()) if until <= now]:
+            self._late.pop(key, None)
+        self._late[prefix] = now + LATE_REPLY
+
+    def _send(self, call: RemoteCall, make: Callable):
+        """One command on the connection ``call.guard`` allows, with the send
+        lock (its reply names no command): the event, also of a failure."""
+        with self._radio._send_lock:
+            mc = call.guard()
+            try:
+                return self._radio.execute(make(mc.commands), timeout=SEND_TIMEOUT)
+            except FuturesTimeoutError:
+                return None
 
     # -- remote calls ----------------------------------------------------
 
-    def login(self, name_or_key: str, password: str) -> dict:
+    def login(self, name_or_key: str, password: str, call: Optional[RemoteCall] = None) -> dict:
         """Log in; returns {is_admin, permissions, acl_permissions, server_timestamp, name}
         and records the session (the last two are None on old firmware).
 
         A wrong password is indistinguishable from an unreachable repeater:
         the firmware never replies, so both raise RadioTimeout.
         """
-        contact = self._contact(name_or_key)
-        with self._locked():
+        contact = self._contact(name_or_key, call)
+        with self._locked(call):
+            mc = self.mc if call is None else call.guard()
+            radio = self._live_radio()
             try:
-                result = self._radio.execute(radio_repeater.login(self.mc, contact, password),
+                result = self._radio.execute(radio_repeater.login(mc, contact, password),
                                              timeout=75)
             except Exception as e:
                 logger.error(f"Repeater login failed: {e}")
+                if call is not None and isinstance(e, FuturesTimeoutError) \
+                        and not isinstance(e, RadioError):
+                    raise RadioTimeout('no answer from the radio') from None
                 raise
             if not result.get('success'):
-                if result.get('timeout'):
+                if result.get('timeout') or (call is not None and result.get('lost')):
                     raise RadioTimeout(result['error'])
                 raise RadioRejected(result['error'])
+            if call is not None:
+                call.guard()        # the radio that is there now is the one that logged in
+            elif radio and self._live_radio() not in ('', radio):
+                raise RadioRejected('The radio changed during the login')
             pubkey = (contact.get('public_key') or '').lower()
+            self._stale.discard(pubkey)
+            self._session_radio[pubkey] = radio
             self.sessions[pubkey] = {
                 'is_admin': result.get('is_admin', False),
                 'permissions': result.get('permissions'),
@@ -133,51 +311,99 @@ class RepeaterService(RadioService):
         return {k: result.get(k) for k in ('is_admin', 'permissions', 'acl_permissions',
                                            'server_timestamp', 'name')}
 
-    def logout(self, name_or_key: str) -> str:
-        """Log out; returns the repeater's display name."""
-        contact = self._contact(name_or_key)
-        with self._locked():
-            self._run('Repeater logout', lambda: self.mc.commands.send_logout(contact), 15)
-            self.sessions.pop((contact.get('public_key') or '').lower(), None)
+    def logout(self, name_or_key: str, call: Optional[RemoteCall] = None) -> str:
+        """Log out; returns the repeater's display name. The firmware command
+        is local to the companion: the repeater keeps the ACL entry. With a
+        ``call`` the session is gone even when the radio did not answer."""
+        contact = self._contact(name_or_key, call)
+        with self._locked(call):
+            key = (contact.get('public_key') or '').lower()
+            if call is None:
+                self._run('Repeater logout', lambda: self.mc.commands.send_logout(contact), 15)
+                self.drop_session(key)
+            else:
+                event = self._send(call, lambda c: c.send_logout(contact))
+                self.drop_session(key)
+                if _event_failed(event):
+                    raise _failure(event, 'logout')
         return contact.get('adv_name', name_or_key)
 
     def send_cmd(self, name_or_key: str, cmd: str) -> str:
         """Fire-and-forget command (the reply arrives as a DM). Returns the display name."""
         contact = self._contact(name_or_key)
         with self._locked():
+            self._late.pop((contact.get('public_key') or '')[:12].lower(), None)
             self._run('Repeater cmd', lambda: self.mc.commands.send_cmd(contact, cmd), 15)
         return contact.get('adv_name', name_or_key)
 
-    def cli(self, name_or_key: str, cmd: str, timeout: float = 45.0) -> dict:
-        """Send a CLI command and wait for its text reply: {reply, elapsed_ms}."""
-        contact = self._contact(name_or_key)
-        with self._locked():
+    def cli(self, name_or_key: str, cmd: str, timeout: float = 45.0,
+            call: Optional[RemoteCall] = None) -> dict:
+        """Send a CLI command and wait for its text reply: {reply, elapsed_ms}.
+
+        With a ``call``: RadioRejected when the radio refused the command, and
+        a RadioTimeout says with ``sent`` whether the radio took it."""
+        contact = self._contact(name_or_key, call)
+        with self._locked(call):
             prefix = (contact.get('public_key') or '')[:12].lower()
             waiter = {'prefix': prefix, 'event': threading.Event(), 'reply': None}
             self.cli_waiter = waiter
             try:
                 started = time.time()
-                res = self._run('repeater_cmd_wait',
-                                lambda: self.mc.commands.send_cmd(contact, cmd), 15)
+                sent = True
+                if call is None:
+                    res = self._run('repeater_cmd_wait',
+                                    lambda: self.mc.commands.send_cmd(contact, cmd), 15)
+                else:
+                    res = self._send(call, lambda c: c.send_cmd(contact, cmd))
+                    self._expect_late(prefix)
+                    if _event_failed(res):
+                        if res is not None and failure_kind(res) == 'device':
+                            raise _failure(res, 'command')
+                        sent = False        # the answer was lost, the command maybe not
                 wait_s = 30.0
                 payload = getattr(res, 'payload', None) or {}
                 if isinstance(payload, dict) and 'suggested_timeout' in payload:
                     wait_s = payload['suggested_timeout'] / 800
                 wait_s = min(max(wait_s, 10.0), float(timeout))
 
-                if waiter['event'].wait(timeout=wait_s):
+                if self._wait_reply(waiter['event'], wait_s, call):
                     elapsed_ms = int((time.time() - started) * 1000)
                     return {'reply': waiter['reply'] or '', 'elapsed_ms': elapsed_ms}
-                raise RadioTimeout(f'No reply from repeater within {wait_s:.0f}s')
+                timed_out = RadioTimeout(f'No reply from repeater within {wait_s:.0f}s')
+                timed_out.sent = sent
+                raise timed_out
             finally:
                 self.cli_waiter = None
+                if call is not None:
+                    self._expect_late(prefix)
 
-    def request(self, name_or_key: str, kind: str, *args) -> Any:
-        """A binary request (status, telemetry, neighbours, clock, ...); returns its data."""
+    @staticmethod
+    def _wait_reply(event, seconds: float, call: Optional[RemoteCall]) -> bool:
+        if call is None or call.op is None or not call.abortable:
+            return event.wait(timeout=seconds)
+        deadline = time.monotonic() + seconds
+        while not event.wait(timeout=min(0.5, max(0.0, deadline - time.monotonic()))):
+            if call.cancelled():
+                raise OperationCancelled('cancelled')
+            if time.monotonic() >= deadline:
+                return False
+        return True
+
+    def request(self, name_or_key: str, kind: str, *args,
+                call: Optional[RemoteCall] = None) -> Any:
+        """A binary request (status, telemetry, neighbours, clock, ...); returns its data.
+
+        With a ``call`` the wait can be cancelled and ends with the request.
+        A refusal of the radio reads as no answer: the library does not tell."""
         factory, label = radio_repeater.BINARY_REQUESTS[kind]
-        contact = self._contact(name_or_key)
-        with self._locked():
-            result = self._run(f'req_{kind}', lambda: factory(self.mc, contact, *args), 120)
+        contact = self._contact(name_or_key, call)
+        with self._locked(call):
+            if call is None:
+                result = self._run(f'req_{kind}', lambda: factory(self.mc, contact, *args), 120)
+            else:
+                mc = call.guard()
+                result = self._call(f'req_{kind}', lambda: factory(mc, contact, *args), 120,
+                                    op=call.op)
         if result is None:
             raise RadioTimeout(f'No {label} response (timeout)')
         return result
@@ -233,19 +459,20 @@ class RepeaterService(RadioService):
                 progress(field=field, status=results[field]['status'])
         return results
 
-    def read_regions(self, name_or_key: str) -> dict:
+    def read_regions(self, name_or_key: str, call: Optional[RemoteCall] = None) -> dict:
         """The region tree plus the default flood scope (two round-trips).
 
         A failed tree read raises (RepeaterRefused for an `Err` reply); a
         failed default read is reported next to the tree, not over it.
         """
-        raw = self.cli(name_or_key, 'region', timeout=FIELD_TIMEOUT)['reply'] or ''
+        raw = self.cli(name_or_key, 'region', timeout=FIELD_TIMEOUT, call=call)['reply'] or ''
         if raw.strip().lower().startswith('err'):
             raise RepeaterRefused(raw.strip())
         payload = {'entries': _parse_region_tree(raw), 'truncated': _region_tree_truncated(raw),
                    'raw': raw}
         try:
-            reply = self.cli(name_or_key, 'region default', timeout=FIELD_TIMEOUT)['reply']
+            reply = self.cli(name_or_key, 'region default', timeout=FIELD_TIMEOUT,
+                             call=call)['reply']
         except Exception as e:
             payload['default_error'] = str(e) or 'Request failed'
         else:
@@ -253,7 +480,8 @@ class RepeaterService(RadioService):
             payload['default_scope' if kind == 'scope' else 'default_error'] = value
         return payload
 
-    def move_region(self, name_or_key: str, name: str, parent: str) -> dict:
+    def move_region(self, name_or_key: str, name: str, parent: str,
+                    call: Optional[RemoteCall] = None) -> dict:
         """Re-parent a region, reading the tree first to do it safely.
 
         `region put <name> <parent>` on an existing name re-parents it
@@ -272,7 +500,7 @@ class RepeaterService(RadioService):
 
         Raises RegionMoveRefused for a move refused up front.
         """
-        tree = self.cli(name_or_key, 'region', timeout=FIELD_TIMEOUT)
+        tree = self.cli(name_or_key, 'region', timeout=FIELD_TIMEOUT, call=call)
         entries = _parse_region_tree(tree['reply'] or '')
         by_name = {e['name']: e for e in entries}
         if name not in by_name:
@@ -287,13 +515,9 @@ class RepeaterService(RadioService):
 
         was_denied = not by_name[name]['flood_allowed']
         cmd = f'region put {name} {parent}' if parent else f'region put {name}'
-        result = self.cli(name_or_key, cmd, timeout=FIELD_TIMEOUT)
-        reply = (result['reply'] or '').strip()
-        ok = region_reply_ok(reply)
-        payload = {'ok': ok, 'action': 'move', 'command': cmd,
-                   'reply': reply, 'error': None if ok else (reply or 'Empty reply'),
-                   'dirty': ok, 'elapsed_ms': result.get('elapsed_ms')}
-        if not (ok and was_denied):
+        result = self.cli(name_or_key, cmd, timeout=FIELD_TIMEOUT, call=call)
+        payload = region_result('move', cmd, result['reply'], result.get('elapsed_ms'))
+        if not (payload['ok'] and was_denied):
             return payload
 
         # Put cleared the deny flag; put it back so the move changed only the
@@ -301,7 +525,7 @@ class RepeaterService(RadioService):
         # moved but now forwards flood traffic it was set to drop.
         try:
             restore_reply = (self.cli(name_or_key, f'region denyf {name}',
-                                      timeout=FIELD_TIMEOUT)['reply'] or '').strip()
+                                      timeout=FIELD_TIMEOUT, call=call)['reply'] or '').strip()
             restore_error = None
         except Exception as e:
             restore_reply, restore_error = '', (str(e) or 'Request failed')

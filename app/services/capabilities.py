@@ -45,7 +45,8 @@ class Capability:
     sensitive: bool = False
     owner_only: bool = True
     quick: bool = False                           # local command: the route may wait for it
-    check: Optional[Callable[[Any, dict], None]] = None   # (facade, params): ValueError, sync
+    check: Optional[Callable[[Any, dict], None]] = None   # (facade, params): raises, sync
+    exclusive: bool = False                       # one at a time per target
 
 
 def _contact_params(p):
@@ -116,9 +117,10 @@ def _device_cli(dm, p, op):
     return {'reply': redact_reply(result.get('reply', ''))}
 
 
-def _repeater(kind):
+def _repeater(kind, *args):
     def run(dm, p, op):
-        return dm.repeaters.request(p['contact'], kind)
+        return dm.repeaters.request(p['contact'], kind, *args,
+                                    call=dm.repeater_admin.call(op))
     return run
 
 
@@ -175,6 +177,140 @@ def _room_login_params(p):
     return {'public_key': key, 'password': password, 'save': save}
 
 
+# -- repeaters and room servers by key (G9) ------------------------------------------
+
+def _remote_params(more=None):
+    """public_key plus what ``more(params)`` returns. Errors never hold a value."""
+    def validate(p):
+        from app.services.contact_admin import check_key
+        out = {'public_key': check_key(p.get('public_key'))}
+        if more is not None:
+            out.update(more(p))
+        return out
+    return validate
+
+
+def _one_of(params, name, allowed):
+    value = params.get(name)
+    if not isinstance(value, str) or value not in allowed:
+        raise ValueError(f"{name} must be one of {', '.join(allowed)}")
+    return value
+
+
+def _remote_login(p):
+    """password None = the saved one, '' = blank (the node knows us already)."""
+    from app.domain.repeater_cli import check_password
+    password, save = p.get('password'), p.get('save', False)
+    if password is not None:
+        check_password(password)
+    if not isinstance(save, bool):
+        raise ValueError('save must be true or false')
+    if save and not password:
+        raise ValueError('save needs a password')
+    return {'password': password, 'save': save}
+
+
+def _remote_neighbour(p):
+    from app.domain.repeater_cli import neighbour_prefix_error
+    prefix, everything = p.get('prefix'), p.get('all', False)
+    if not isinstance(everything, bool):
+        raise ValueError('all must be true or false')
+    if prefix is not None and not isinstance(prefix, str):
+        raise ValueError('prefix must be a string')
+    prefix = (prefix or '').strip().lower()
+    if bool(prefix) == everything:          # '' alone would remove every neighbour
+        raise ValueError('give either prefix or all')
+    error = neighbour_prefix_error(prefix)
+    if error:
+        raise ValueError(error)
+    return {'prefix': prefix, 'all': everything}
+
+
+def _remote_read(p):
+    from app.domain.repeater_cli import SETTING_FIELDS
+    fields = p.get('fields')
+    if not isinstance(fields, list) or not fields or len(fields) > len(SETTING_FIELDS) \
+            or any(not isinstance(f, str) or f not in SETTING_FIELDS for f in fields):
+        raise ValueError('fields must be a list of settings: ' + ', '.join(SETTING_FIELDS))
+    return {'fields': list(dict.fromkeys(fields))}
+
+
+def _remote_write(p):
+    from app.domain.repeater_cli import REPEATER_SETTINGS_WRITABLE, check_setting
+    values = p.get('values')
+    if not isinstance(values, dict) or not values or set(values) - REPEATER_SETTINGS_WRITABLE:
+        raise ValueError('values must be an object of settings: '
+                         + ', '.join(sorted(REPEATER_SETTINGS_WRITABLE)))
+    for field, value in values.items():
+        check_setting(field, value)
+    return {'values': dict(values)}
+
+
+def _remote_region(p):
+    from app.domain.repeater_cli import REGION_ACTIONS, check_region_edit
+    action = _one_of(p, 'action', REGION_ACTIONS)
+    names = {}
+    for name in ('name', 'parent'):
+        value = p.get(name)
+        if value is not None and not isinstance(value, str):
+            raise ValueError(f'{name} must be a string')
+        names[name] = (value or '').strip()
+    command, parent, error = check_region_edit(action, names['name'], names['parent'])
+    if error:
+        raise ValueError(error)
+    return {'action': action, 'name': names['name'], 'parent': parent, 'command': command}
+
+
+def _remote_action(p):
+    from app.services.repeaters import REPEATER_ACTIONS
+    confirm = p.get('confirm_name')
+    if confirm is not None and (not isinstance(confirm, str) or len(confirm) > 100):
+        raise ValueError('confirm_name must be a string')
+    return {'action': _one_of(p, 'action', tuple(REPEATER_ACTIONS)), 'confirm_name': confirm}
+
+
+def _remote_cli(p):
+    from app.domain.repeater_cli import check_cli_text
+    return {'command': check_cli_text(p.get('command'))}
+
+
+def _remote_kinds():
+    """Owner-only, one at a time per node and kind. ``sensitive``: the params
+    or the result may hold a secret, or the kind sends CLI text (a reply names
+    no command, a late one may be another command's)."""
+    def kind(name, method, more=None, need=None, check=None, rooms=True, progress=False, **kw):
+        def run(dm, p, op):
+            extra = {'progress': lambda **info: dm.operations.progress(op, **info)} \
+                if progress else {}
+            return getattr(dm.repeater_admin, method)(p, op, **extra)
+
+        def checked(dm, p):
+            if check is not None:
+                getattr(dm.repeater_admin, check)(p)
+            else:
+                dm.repeater_admin.check(p, need, rooms)
+        return Capability(f'repeater.{name}', run, _remote_params(more),
+                          lambda p: p['public_key'], check=checked, exclusive=True, **kw)
+    secret = {'sensitive': True, 'need': 'admin'}
+    return (
+        kind('login', 'login', _remote_login, check='check_login', sensitive=True),
+        kind('logout', 'logout', quick=True),
+        kind('status', 'status', need='login', cancellable=True),
+        kind('telemetry', 'telemetry', need='login', cancellable=True),
+        kind('neighbours', 'neighbours', need='login', rooms=False, cancellable=True),
+        kind('clock', 'clock', need='login', rooms=False, cancellable=True),
+        kind('neighbour_remove', 'neighbour_remove', _remote_neighbour, rooms=False, **secret),
+        kind('settings.read', 'read_settings', _remote_read, progress=True, cancellable=True,
+             **secret),
+        kind('settings.write', 'write_settings', _remote_write, progress=True, cancellable=True,
+             **secret),
+        kind('regions.read', 'read_regions', cancellable=True, **secret),
+        kind('regions.edit', 'edit_region', _remote_region, **secret),
+        kind('action', 'action', _remote_action, check='check_action', sensitive=True),
+        kind('cli', 'cli', _remote_cli, **secret),
+    )
+
+
 CAPABILITIES: Dict[str, Capability] = {c.kind: c for c in (
     Capability('path.trace', lambda dm, p, op: dm.probes.trace(p['path'], op), _trace_params,
                lambda p: p['path'], cancellable=True),
@@ -214,9 +350,10 @@ CAPABILITIES: Dict[str, Capability] = {c.kind: c for c in (
     Capability('device.autoadd.set', lambda dm, p, op: dm.contacts.set_auto_add_policy(**p),
                _autoadd_params, lambda p: None, quick=True),
     Capability('device.cli', _device_cli, _cli_params, lambda p: None, sensitive=True, quick=True),
-    Capability('repeater.mma', _repeater('mma'), _contact_params, lambda p: p['contact']),
+    Capability('repeater.mma', _repeater('mma', 3600, 0), _contact_params, lambda p: p['contact']),
     Capability('repeater.acl', _repeater('acl'), _contact_params, lambda p: p['contact']),
     Capability('repeater.owner', _repeater('owner'), _contact_params, lambda p: p['contact']),
+    *_remote_kinds(),
     Capability('dm.cancel_retry', _dm_cancel, _dm_params, lambda p: str(p['dm_id']), quick=True),
     # R18: the password lives only in this closure's params; sensitive keeps
     # the error text (and result) out of the stored record and the WebSocket
@@ -243,7 +380,8 @@ class CapabilityCatalogue:
     def start(self, kind: str, params: Optional[dict] = None, started_by: Optional[str] = None,
               expect=None):
         """Validate and submit; returns the Operation. Unknown kind ->
-        LookupError; bad params -> ValueError; caps -> TooManyOperations.
+        LookupError; bad params -> ValueError; caps -> TooManyOperations;
+        what ``check`` raises (LoginRequired...): nothing was started.
         ``expect`` (Expected): what the request saw. The operation fails with
         RadioChanged when the radio is another one by the time it runs; the
         kinds that change the radio check it again before each command."""
@@ -264,4 +402,5 @@ class CapabilityCatalogue:
             return cap.run(dm, p, op)
         return dm.operations.submit(kind, cap.target(p), run,
                                     cancellable=cap.cancellable, sensitive=cap.sensitive,
-                                    started_by=started_by, expect=expect)
+                                    started_by=started_by, expect=expect,
+                                    exclusive=cap.exclusive)

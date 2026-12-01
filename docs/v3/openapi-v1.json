@@ -2600,6 +2600,928 @@
         ],
         "type": "object"
       },
+      "Repeater": {
+        "properties": {
+          "added_at": {
+            "description": "Unix seconds",
+            "nullable": true,
+            "type": "integer"
+          },
+          "conversation": {
+            "description": "d:<public key>",
+            "nullable": true,
+            "type": "string"
+          },
+          "has_password": {
+            "description": "A password is saved (never readable)",
+            "type": "boolean"
+          },
+          "last_login_at": {
+            "description": "Unix seconds",
+            "nullable": true,
+            "type": "integer"
+          },
+          "last_login_role": {
+            "enum": [
+              "admin",
+              "guest",
+              null
+            ],
+            "nullable": true,
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "public_key": {
+            "type": "string"
+          },
+          "session": {
+            "$ref": "#/components/schemas/RepeaterSession"
+          },
+          "type": {
+            "description": "2 repeater, 3 room server; null: the contact is gone or of another type",
+            "enum": [
+              2,
+              3,
+              null
+            ],
+            "nullable": true,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "added_at",
+          "conversation",
+          "has_password",
+          "last_login_at",
+          "last_login_role",
+          "name",
+          "public_key",
+          "session",
+          "type"
+        ],
+        "type": "object"
+      },
+      "RepeaterActionParams": {
+        "properties": {
+          "action": {
+            "enum": [
+              "zerohop_advert",
+              "discover_neighbours",
+              "flood_advert",
+              "clock_sync",
+              "reboot",
+              "poweroff"
+            ],
+            "type": "string"
+          },
+          "confirm_name": {
+            "description": "poweroff: the name of the node. It cannot be switched on again over the mesh",
+            "nullable": true,
+            "type": "string"
+          },
+          "public_key": {
+            "description": "64 hex",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "public_key"
+        ],
+        "type": "object"
+      },
+      "RepeaterActionResult": {
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "message": {
+            "description": "What the node said, for people",
+            "nullable": true,
+            "type": "string"
+          },
+          "outcome": {
+            "description": "sent: reboot and poweroff are not answered",
+            "enum": [
+              "applied",
+              "refused",
+              "sent"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "message",
+          "outcome"
+        ],
+        "type": "object"
+      },
+      "RepeaterCliParams": {
+        "properties": {
+          "command": {
+            "description": "At most 160 bytes in one line",
+            "maxLength": 160,
+            "type": "string"
+          },
+          "public_key": {
+            "description": "64 hex",
+            "type": "string"
+          }
+        },
+        "required": [
+          "command",
+          "public_key"
+        ],
+        "type": "object"
+      },
+      "RepeaterCliResult": {
+        "properties": {
+          "elapsed_ms": {
+            "type": "integer"
+          },
+          "reply": {
+            "description": "At most 160 bytes; a changed admin password is masked",
+            "type": "string"
+          }
+        },
+        "required": [
+          "elapsed_ms",
+          "reply"
+        ],
+        "type": "object"
+      },
+      "RepeaterClockResult": {
+        "properties": {
+          "offset": {
+            "description": "Seconds the repeater is ahead, the way back included",
+            "type": "integer"
+          },
+          "repeater_time": {
+            "description": "Unix seconds",
+            "type": "integer"
+          },
+          "server_time": {
+            "description": "Unix seconds, when the answer came",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "offset",
+          "repeater_time",
+          "server_time"
+        ],
+        "type": "object"
+      },
+      "RepeaterCreate": {
+        "properties": {
+          "password": {
+            "description": "Write-only; at most 15 bytes, as the firmware keeps them. Null or empty: none is saved",
+            "maxLength": 15,
+            "nullable": true,
+            "type": "string"
+          },
+          "public_key": {
+            "description": "64 hex",
+            "type": "string"
+          }
+        },
+        "required": [
+          "public_key"
+        ],
+        "type": "object"
+      },
+      "RepeaterDeleted": {
+        "properties": {
+          "deleted": {
+            "description": "The public key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "deleted"
+        ],
+        "type": "object"
+      },
+      "RepeaterEnvelope": {
+        "properties": {
+          "repeater": {
+            "$ref": "#/components/schemas/Repeater"
+          }
+        },
+        "required": [
+          "repeater"
+        ],
+        "type": "object"
+      },
+      "RepeaterList": {
+        "properties": {
+          "repeaters": {
+            "description": "Oldest first",
+            "items": {
+              "$ref": "#/components/schemas/Repeater"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "repeaters"
+        ],
+        "type": "object"
+      },
+      "RepeaterLoginParams": {
+        "properties": {
+          "password": {
+            "description": "Absent or null: the saved one (for a room not in the list: the one of /rooms); none saved: 409 password_required. Empty: blank, which works when the node knows us",
+            "maxLength": 15,
+            "nullable": true,
+            "type": "string"
+          },
+          "public_key": {
+            "description": "64 hex",
+            "type": "string"
+          },
+          "save": {
+            "description": "Keep it (sealed) once the login worked; adds the node to the list. Not kept when a room granted only the guest role",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "public_key"
+        ],
+        "type": "object"
+      },
+      "RepeaterLoginResult": {
+        "properties": {
+          "is_admin": {
+            "type": "boolean"
+          },
+          "logged_in_at": {
+            "nullable": true,
+            "type": "number"
+          },
+          "node_time": {
+            "description": "The node's clock at the login, unix seconds",
+            "nullable": true,
+            "type": "number"
+          },
+          "password_saved": {
+            "type": "boolean"
+          },
+          "permissions": {
+            "nullable": true,
+            "type": "integer"
+          },
+          "role": {
+            "description": "Of a repeater: admin or guest",
+            "enum": [
+              "admin",
+              "read_write",
+              "read_only",
+              "guest"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "is_admin",
+          "logged_in_at",
+          "node_time",
+          "password_saved",
+          "permissions",
+          "role"
+        ],
+        "type": "object"
+      },
+      "RepeaterLogoutResult": {
+        "properties": {
+          "logged_out": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "logged_out"
+        ],
+        "type": "object"
+      },
+      "RepeaterNeighbour": {
+        "properties": {
+          "lat": {
+            "nullable": true,
+            "type": "number"
+          },
+          "lon": {
+            "nullable": true,
+            "type": "number"
+          },
+          "name": {
+            "description": "Of the contact with that prefix, if any is known",
+            "nullable": true,
+            "type": "string"
+          },
+          "prefix": {
+            "description": "First bytes of its public key, hex",
+            "type": "string"
+          },
+          "secs_ago": {
+            "nullable": true,
+            "type": "number"
+          },
+          "snr": {
+            "nullable": true,
+            "type": "number"
+          }
+        },
+        "required": [
+          "lat",
+          "lon",
+          "name",
+          "prefix",
+          "secs_ago",
+          "snr"
+        ],
+        "type": "object"
+      },
+      "RepeaterNeighbourRemoveParams": {
+        "properties": {
+          "all": {
+            "description": "True and no prefix: all of them",
+            "type": "boolean"
+          },
+          "prefix": {
+            "description": "Hex, an even number of digits: every neighbour it matches",
+            "maxLength": 64,
+            "nullable": true,
+            "type": "string"
+          },
+          "public_key": {
+            "description": "64 hex",
+            "type": "string"
+          }
+        },
+        "required": [
+          "public_key"
+        ],
+        "type": "object"
+      },
+      "RepeaterNeighbourRemoveResult": {
+        "properties": {
+          "all": {
+            "type": "boolean"
+          },
+          "message": {
+            "description": "What the node said, for people",
+            "nullable": true,
+            "type": "string"
+          },
+          "outcome": {
+            "description": "By the reply; nothing is read back",
+            "enum": [
+              "applied",
+              "refused"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "all",
+          "message",
+          "outcome"
+        ],
+        "type": "object"
+      },
+      "RepeaterNeighboursResult": {
+        "properties": {
+          "fetched": {
+            "description": "What was read: fewer when answers were lost",
+            "type": "integer"
+          },
+          "neighbours": {
+            "items": {
+              "$ref": "#/components/schemas/RepeaterNeighbour"
+            },
+            "type": "array"
+          },
+          "total": {
+            "description": "What the repeater has",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "fetched",
+          "neighbours",
+          "total"
+        ],
+        "type": "object"
+      },
+      "RepeaterRegion": {
+        "properties": {
+          "depth": {
+            "type": "integer"
+          },
+          "flood_allowed": {
+            "type": "boolean"
+          },
+          "is_home": {
+            "type": "boolean"
+          },
+          "is_root": {
+            "type": "boolean"
+          },
+          "name": {
+            "description": "* is the root",
+            "type": "string"
+          },
+          "parent": {
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "depth",
+          "flood_allowed",
+          "is_home",
+          "is_root",
+          "name",
+          "parent"
+        ],
+        "type": "object"
+      },
+      "RepeaterRegionEditParams": {
+        "properties": {
+          "action": {
+            "enum": [
+              "add",
+              "remove",
+              "allow_flood",
+              "deny_flood",
+              "set_home",
+              "move",
+              "set_default",
+              "clear_default",
+              "save"
+            ],
+            "type": "string"
+          },
+          "name": {
+            "description": "For all but clear_default and save. Use names of regions.read: the firmware takes a part of a name for the region it begins",
+            "maxLength": 30,
+            "nullable": true,
+            "type": "string"
+          },
+          "parent": {
+            "description": "For add and move; absent, empty or *: the root",
+            "maxLength": 30,
+            "nullable": true,
+            "type": "string"
+          },
+          "public_key": {
+            "description": "64 hex",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "public_key"
+        ],
+        "type": "object"
+      },
+      "RepeaterRegionEditResult": {
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "flood_restored": {
+            "description": "move of a region that denies flood: the firmware allows it again; whether that was undone",
+            "nullable": true,
+            "type": "boolean"
+          },
+          "message": {
+            "description": "What the node said, for people",
+            "nullable": true,
+            "type": "string"
+          },
+          "name": {
+            "nullable": true,
+            "type": "string"
+          },
+          "outcome": {
+            "description": "By the reply; nothing is read back",
+            "enum": [
+              "applied",
+              "refused"
+            ],
+            "type": "string"
+          },
+          "parent": {
+            "nullable": true,
+            "type": "string"
+          },
+          "unsaved": {
+            "description": "In memory only: save keeps it over a reboot (the default scope is saved at once)",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "action",
+          "flood_restored",
+          "message",
+          "name",
+          "outcome",
+          "parent",
+          "unsaved"
+        ],
+        "type": "object"
+      },
+      "RepeaterRegionsResult": {
+        "properties": {
+          "default_known": {
+            "description": "False: the second reply was lost",
+            "type": "boolean"
+          },
+          "default_scope": {
+            "description": "Null: none",
+            "nullable": true,
+            "type": "string"
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/RepeaterRegion"
+            },
+            "type": "array"
+          },
+          "truncated": {
+            "description": "The tree is longer than the 160 bytes of the reply: the end is missing, the last name may be cut",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "default_known",
+          "default_scope",
+          "entries",
+          "truncated"
+        ],
+        "type": "object"
+      },
+      "RepeaterSession": {
+        "description": "The radio's session with the node. In memory: a restart or another radio ends it",
+        "properties": {
+          "is_admin": {
+            "description": "CLI, settings and regions need it",
+            "type": "boolean"
+          },
+          "logged_in": {
+            "type": "boolean"
+          },
+          "logged_in_at": {
+            "description": "Unix seconds",
+            "nullable": true,
+            "type": "number"
+          },
+          "permissions": {
+            "description": "ACL byte the node granted; null: old firmware",
+            "nullable": true,
+            "type": "integer"
+          },
+          "stale": {
+            "description": "The radio reconnected since. The node usually still knows us; log in again when it does not answer",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "is_admin",
+          "logged_in",
+          "logged_in_at",
+          "permissions",
+          "stale"
+        ],
+        "type": "object"
+      },
+      "RepeaterSettingRead": {
+        "properties": {
+          "error": {
+            "description": "Of a failed field: refused, empty_reply, unexpected_reply, radio_timeout (the node did not answer: a write may have been done), radio_rejected, radio_busy, not_connected, radio_changed, not_on_device, login_required, admin_required, cancelled (not tried), failed",
+            "nullable": true,
+            "type": "string"
+          },
+          "status": {
+            "description": "unsupported: this firmware or board does not have it",
+            "enum": [
+              "value",
+              "unsupported",
+              "failed"
+            ],
+            "type": "string"
+          },
+          "value": {
+            "description": "As the CLI writes it",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "error",
+          "status",
+          "value"
+        ],
+        "type": "object"
+      },
+      "RepeaterSettingWritten": {
+        "properties": {
+          "error": {
+            "description": "Of a failed field: refused, empty_reply, unexpected_reply, radio_timeout (the node did not answer: a write may have been done), radio_rejected, radio_busy, not_connected, radio_changed, not_on_device, login_required, admin_required, cancelled (not tried), failed",
+            "nullable": true,
+            "type": "string"
+          },
+          "message": {
+            "description": "What the node said, for people",
+            "nullable": true,
+            "type": "string"
+          },
+          "status": {
+            "description": "By the reply of the node; nothing is read back. An unsupported one may be stored all the same",
+            "enum": [
+              "applied",
+              "reboot_required",
+              "unsupported",
+              "failed"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "error",
+          "message",
+          "status"
+        ],
+        "type": "object"
+      },
+      "RepeaterSettingsReadParams": {
+        "description": "One round trip over the mesh per field. guest.password is in the result",
+        "properties": {
+          "fields": {
+            "items": {
+              "enum": [
+                "name",
+                "guest.password",
+                "radio",
+                "tx",
+                "radio.rxgain",
+                "lat",
+                "lon",
+                "repeat",
+                "allow.read.only",
+                "multi.acks",
+                "loop.detect",
+                "dutycycle",
+                "advert.interval",
+                "flood.advert.interval",
+                "flood.max",
+                "flood.max.unscoped",
+                "flood.max.advert",
+                "owner.info",
+                "path.hash.mode",
+                "rxdelay",
+                "txdelay",
+                "direct.txdelay",
+                "int.thresh",
+                "agc.reset.interval",
+                "cad"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "public_key": {
+            "description": "64 hex",
+            "type": "string"
+          }
+        },
+        "required": [
+          "fields",
+          "public_key"
+        ],
+        "type": "object"
+      },
+      "RepeaterSettingsReadResult": {
+        "properties": {
+          "fields": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/RepeaterSettingRead"
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "fields"
+        ],
+        "type": "object"
+      },
+      "RepeaterSettingsWriteParams": {
+        "properties": {
+          "public_key": {
+            "description": "64 hex",
+            "type": "string"
+          },
+          "values": {
+            "additionalProperties": {
+              "nullable": true
+            },
+            "description": "Any of advert.interval, agc.reset.interval, allow.read.only, cad, direct.txdelay, dutycycle, flood.advert.interval, flood.max, flood.max.advert, flood.max.unscoped, guest.password, int.thresh, lat, lon, loop.detect, multi.acks, name, owner.info, password, path.hash.mode, radio, radio.rxgain, repeat, rxdelay, tx, txdelay; strings (or numbers) as the CLI takes them, in one line. password is the admin password",
+            "type": "object"
+          }
+        },
+        "required": [
+          "public_key",
+          "values"
+        ],
+        "type": "object"
+      },
+      "RepeaterSettingsWriteResult": {
+        "properties": {
+          "fields": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/RepeaterSettingWritten"
+            },
+            "type": "object"
+          },
+          "saved_password": {
+            "description": "A saved password follows a changed admin password",
+            "enum": [
+              "updated",
+              "not_stored",
+              null
+            ],
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "fields",
+          "saved_password"
+        ],
+        "type": "object"
+      },
+      "RepeaterStatusResult": {
+        "properties": {
+          "battery_mv": {
+            "nullable": true,
+            "type": "number"
+          },
+          "direct_dups": {
+            "nullable": true,
+            "type": "number"
+          },
+          "error_flags": {
+            "nullable": true,
+            "type": "number"
+          },
+          "flood_dups": {
+            "nullable": true,
+            "type": "number"
+          },
+          "last_rssi": {
+            "description": "dBm",
+            "nullable": true,
+            "type": "number"
+          },
+          "last_snr": {
+            "description": "dB",
+            "nullable": true,
+            "type": "number"
+          },
+          "noise_floor": {
+            "description": "dBm",
+            "nullable": true,
+            "type": "number"
+          },
+          "packets_recv": {
+            "nullable": true,
+            "type": "number"
+          },
+          "packets_sent": {
+            "nullable": true,
+            "type": "number"
+          },
+          "post_pushes": {
+            "description": "Room servers only",
+            "nullable": true,
+            "type": "number"
+          },
+          "posts": {
+            "description": "Room servers only",
+            "nullable": true,
+            "type": "number"
+          },
+          "recv_direct": {
+            "nullable": true,
+            "type": "number"
+          },
+          "recv_errors": {
+            "description": "Firmware 1.12 and newer",
+            "nullable": true,
+            "type": "number"
+          },
+          "recv_flood": {
+            "nullable": true,
+            "type": "number"
+          },
+          "rx_air_secs": {
+            "description": "Null for a room server",
+            "nullable": true,
+            "type": "number"
+          },
+          "sent_direct": {
+            "nullable": true,
+            "type": "number"
+          },
+          "sent_flood": {
+            "nullable": true,
+            "type": "number"
+          },
+          "tx_air_secs": {
+            "nullable": true,
+            "type": "number"
+          },
+          "tx_queue_len": {
+            "nullable": true,
+            "type": "number"
+          },
+          "uptime_secs": {
+            "nullable": true,
+            "type": "number"
+          }
+        },
+        "required": [
+          "battery_mv",
+          "direct_dups",
+          "error_flags",
+          "flood_dups",
+          "last_rssi",
+          "last_snr",
+          "noise_floor",
+          "packets_recv",
+          "packets_sent",
+          "post_pushes",
+          "posts",
+          "recv_direct",
+          "recv_errors",
+          "recv_flood",
+          "rx_air_secs",
+          "sent_direct",
+          "sent_flood",
+          "tx_air_secs",
+          "tx_queue_len",
+          "uptime_secs"
+        ],
+        "type": "object"
+      },
+      "RepeaterTarget": {
+        "description": "Params of every repeater.* kind but mma, acl and owner, which take contact",
+        "properties": {
+          "public_key": {
+            "description": "64 hex",
+            "type": "string"
+          }
+        },
+        "required": [
+          "public_key"
+        ],
+        "type": "object"
+      },
+      "RepeaterTelemetryResult": {
+        "properties": {
+          "lpp": {
+            "items": {
+              "additionalProperties": {
+                "nullable": true
+              },
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "lpp"
+        ],
+        "type": "object"
+      },
+      "RepeaterUpdate": {
+        "properties": {
+          "password": {
+            "description": "Write-only; at most 15 bytes, as the firmware keeps them. Null or empty: none is saved",
+            "maxLength": 15,
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "password"
+        ],
+        "type": "object"
+      },
       "ResendRequest": {
         "properties": {
           "client_id": {
@@ -6871,7 +7793,7 @@
         "x-mc-role": "owner"
       },
       "post": {
-        "description": "Validates first (400 starts nothing). 202 with the running operation; a quick kind finished within 5 s is answered 200 with its outcome, succeeded or failed. Follow operation.* events or poll GET. device.configure: radio {freq, bw, sf, cr, repeat?}; with client repeat on the firmware takes only its repeat frequencies. repeat absent: kept; false: turned off.",
+        "description": "Validates first (400 starts nothing). 202 with the running operation; a quick kind finished within 5 s is answered 200 with its outcome, succeeded or failed. Follow operation.* events or poll GET. device.configure: radio {freq, bw, sf, cr, repeat?}; with client repeat on the firmware takes only its repeat frequencies. repeat absent: kept; false: turned off.\n\nrepeater.* (GET /repeaters; also for room servers, by their key): params and results are the\ncomponent schemas Repeater<Kind>Params (RepeaterTarget where there is none) and\nRepeater<Kind>Result: login, logout, status, telemetry, neighbours, neighbour_remove, clock,\nsettings.read, settings.write, regions.read, regions.edit, action, cli.\n409 before anything starts: login_required, admin_required, password_required,\npassword_unreadable, not_on_device (the node is not a contact on the radio). 400 for what a room\nserver does not have (neighbours, neighbour_remove, clock). 429 too_many_operations also while one\nof the same kind runs for the same node. All of them wait for the radio's one request slot: after\n30 s the operation fails with RadioBusy. RadioTimeout: the node did not answer, which is also what\na wrong password looks like; a command may have been carried out. Failures of sensitive kinds\nhave only an error_type (RadioTimeout, RadioRejected, RadioBusy, LoginRequired, AdminRequired,\nRadioChanged, NotOnDevice, RepeaterRefused, NotConnected). settings.*: operation.progress info is\n{field, status, done, total}; a cancel stops before the next field and the operation succeeds\nwith the untried ones failed (cancelled). A repeater.login to a room counts for its chat too;\nrepeater.logout ends that session but leaves its auto-login on (POST /rooms/{public_key}/logout\nswitches it off).",
         "operationId": "startOperation",
         "parameters": [
           {
@@ -7290,6 +8212,267 @@
         "summary": "Delete a region",
         "tags": [
           "regions"
+        ],
+        "x-mc-role": "owner"
+      }
+    },
+    "/api/v1/repeaters": {
+      "get": {
+        "description": "The stored list and the sessions in memory; nothing is sent. Changes: repeater.changed (also at a login and a logout) and repeater.removed. A session that ends with the connection or a restart has no event.",
+        "operationId": "listRepeaters",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepeaterList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Repeaters and rooms the owner administers",
+        "tags": [
+          "repeaters"
+        ],
+        "x-mc-role": "owner"
+      },
+      "post": {
+        "description": "400: the contact is of another type; 404: no such contact; 409 repeater_exists.",
+        "operationId": "addRepeater",
+        "parameters": [
+          {
+            "description": "Public key of the radio this write is meant for; another radio: 409 radio_changed, nothing is done",
+            "in": "header",
+            "name": "X-MC-Radio",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RepeaterCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepeaterEnvelope"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Add a repeater or room server contact",
+        "tags": [
+          "repeaters"
+        ],
+        "x-mc-role": "owner"
+      }
+    },
+    "/api/v1/repeaters/{public_key}": {
+      "delete": {
+        "description": "The contact and the session stay.",
+        "operationId": "deleteRepeater",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "public_key",
+            "required": true,
+            "schema": {
+              "description": "64 hex",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Public key of the radio this write is meant for; another radio: 409 radio_changed, nothing is done",
+            "in": "header",
+            "name": "X-MC-Radio",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepeaterDeleted"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Take it off the list, with its password",
+        "tags": [
+          "repeaters"
+        ],
+        "x-mc-role": "owner"
+      },
+      "get": {
+        "operationId": "getRepeater",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "public_key",
+            "required": true,
+            "schema": {
+              "description": "64 hex",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepeaterEnvelope"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "One of them",
+        "tags": [
+          "repeaters"
+        ],
+        "x-mc-role": "owner"
+      },
+      "patch": {
+        "operationId": "updateRepeater",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "public_key",
+            "required": true,
+            "schema": {
+              "description": "64 hex",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Public key of the radio this write is meant for; another radio: 409 radio_changed, nothing is done",
+            "in": "header",
+            "name": "X-MC-Radio",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RepeaterUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepeaterEnvelope"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Save or forget the password",
+        "tags": [
+          "repeaters"
         ],
         "x-mc-role": "owner"
       }
@@ -7883,6 +9066,9 @@
     },
     {
       "name": "regions"
+    },
+    {
+      "name": "repeaters"
     },
     {
       "name": "rooms"

@@ -41,6 +41,7 @@ from app.services.telemetry import TelemetryService
 from app.services.probes import ProbeService
 from app.services.base import RequestSlot
 from app.services.operations import OperationRegistry
+from app.services.repeater_admin import RepeaterAdmin
 from app.services.repeaters import (
     BUSY_ERROR, RegionMoveRefused, RepeaterBusy, RepeaterRefused, RepeaterService,
 )
@@ -149,6 +150,8 @@ class DeviceManager:
         self.telemetry._slot = self.request_slot
         # Room servers (R18): logins share the repeater sessions and lock
         self.rooms = RoomService(self, self.repeaters, lambda: self.db)
+        self.repeater_admin = RepeaterAdmin(self, self.repeaters, lambda: self.db,
+                                            self.rooms)                   # /api/v1 (G9)
 
 
     # -- state owned by the gateway, under the old names ---------------------
@@ -557,6 +560,9 @@ class DeviceManager:
             # connection.
             (await self._db(self._store_device_identity))
             self.direct.drop_foreign()      # DM retries of the radio that was here before
+            if self.repeaters.radio_is(self.radio_key):     # its logins too (G9)
+                self.rooms.radio_changed()
+            self.repeaters.mark_stale()
             (await self._db(self.contacts.pending_reset))
             self._connected = True
 
@@ -1557,6 +1563,7 @@ class DeviceManager:
         if not self._intentional_disconnect:
             self.device.radio_key = ''
         try:
+            self.repeaters.mark_stale()
             self.rooms.mark_stale()
         except Exception as e:      # never in the way of the reconnect
             logger.warning(f"Room sessions not marked stale: {e}")

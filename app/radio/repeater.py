@@ -4,6 +4,7 @@ The repeater service (app/services/repeaters.py) may not import meshcore;
 the coroutines that need EventType, and the table of binary requests, are
 here.
 """
+from app.radio.commands import failure_kind
 
 
 async def login(mc, contact: dict, password: str) -> dict:
@@ -12,7 +13,8 @@ async def login(mc, contact: dict, password: str) -> dict:
     res = await mc.commands.send_login(contact, password)
     if res is None or getattr(res, 'type', None) == EventType.ERROR:
         detail = getattr(res, 'payload', None) if res is not None else 'no response from device'
-        return {'success': False, 'error': f'Failed to send login: {detail}'}
+        lost = res is None or failure_kind(res) == 'timeout'
+        return {'success': False, 'error': f'Failed to send login: {detail}', 'lost': lost}
     timeout = 30.0
     payload = getattr(res, 'payload', None) or {}
     if isinstance(payload, dict) and 'suggested_timeout' in payload:

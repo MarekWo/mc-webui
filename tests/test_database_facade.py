@@ -74,6 +74,8 @@ PUBLIC_METHODS = {
     'get_repeater',
     'get_repeater_contacts',
     'get_repeaters',
+    'note_repeater_session',
+    'repeater_summaries',
     'get_setting',
     'get_setting_json',
     'get_stats',

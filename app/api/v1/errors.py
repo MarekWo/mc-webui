@@ -34,6 +34,7 @@ from app.services.notify_profiles import ProfileExists, TooManyProfiles
 from app.services.operations import NotCancellable, OperationCancelled, TooManyOperations
 from app.services.paths import NoAdvertPath
 from app.services.regions import RegionExists, RegionNotFound
+from app.services.repeater_admin import AdminRequired, PasswordRequired, RepeaterExists
 from app.services.repeaters import ContactNotFound, RegionMoveRefused, RepeaterBusy
 from app.services.search import SearchBusy
 from app.services.sends import (ClientIdReused, MessageGone, RadioChanged, RadioStarting,
@@ -63,6 +64,9 @@ EXCEPTIONS = {
     RegionExists: (409, 'conflict', None, 0),
     RegionMoveRefused: (409, 'conflict', None, 0),
     LoginRequired: (409, 'login_required', None, 0),
+    AdminRequired: (409, 'admin_required', None, 0),
+    PasswordRequired: (409, 'password_required', None, 0),
+    RepeaterExists: (409, 'repeater_exists', None, 0),
     ReadOnly: (409, 'read_only', None, 0),
     RoomPasswordUnreadable: (409, 'password_unreadable', None, 0),
     ClientIdReused: (409, 'client_id_reused', None, 0),

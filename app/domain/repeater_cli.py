@@ -240,6 +240,169 @@ def region_reply_ok(reply):
     return not (reply.lower().startswith('err') or not reply)
 
 
+REGION_ACTIONS = ('add', 'remove', 'allow_flood', 'deny_flood', 'set_home', 'move',
+                  'set_default', 'clear_default', 'save')
+
+
+def check_region_edit(action, name, parent):
+    """(command, parent, error) of a region edit. The command is None for a
+    move, which reads the tree first (RepeaterService.move_region); its parent
+    is '' for the root."""
+    # A newline would split the CLI text into a second command, and a space
+    # would shift the remainder into the next positional argument.
+    if any(c in (name + parent) for c in '\r\n '):
+        return None, parent, 'Invalid region name'
+    if action != 'move':
+        cmd, error = _region_command(action, name, parent)
+        return cmd, parent, error
+    if name == '*':
+        return None, parent, 'The wildcard region cannot be moved'
+    ok, err = is_valid_region_name(name)
+    if not ok:
+        return None, parent, err
+    if not parent or parent == '*':
+        return None, '', None   # '*' and '' both mean the wildcard root
+    ok, err = is_valid_region_name(parent)
+    return None, parent, None if ok else f'Invalid parent: {err}'
+
+
+def region_result(action, cmd, reply, elapsed_ms=None):
+    """What a region command did, from its reply.
+
+    The firmware answers `OK`, `OK - (flood allowed)`, ` home is now x` or
+    ` default scope is now x`. Anything starting with `Err` is a refusal
+    (`Err - not empty` for a region that still has children, `Err - unknown
+    region`), and an empty reply means the command never ran. A refusal is the
+    repeater enforcing its own rule, not a transport failure: callers read
+    `ok`, and `dirty` (in RAM only, needs a `save`) stays false because
+    nothing changed.
+    """
+    reply = (reply or '').strip()
+    ok = region_reply_ok(reply)
+    return {'ok': ok, 'action': action, 'command': cmd, 'reply': reply,
+            'error': None if ok else (reply or 'Empty reply'),
+            'dirty': ok and action in _REGION_DIRTYING, 'elapsed_ms': elapsed_ms}
+
+
+def neighbour_prefix_error(prefix):
+    """Why ``prefix`` is no neighbour prefix, or None.
+
+    The firmware derives the byte count as len(hex) // 2, so an odd number of
+    hex digits would silently drop half a byte and match a wider set than the
+    caller asked for. '' matches every neighbour: callers decide about it.
+    """
+    if any(c not in '0123456789abcdefABCDEF' for c in prefix) or len(prefix) > 64:
+        return 'Invalid pubkey prefix'
+    if len(prefix) % 2:
+        return 'Pubkey prefix needs an even number of hex digits'
+    return None
+
+
+def repeater_clock(data):
+    """Unix seconds in the answer to a clock request; ValueError."""
+    return int.from_bytes(bytes.fromhex((data or {}).get('data', '')[0:8]),
+                          byteorder='little', signed=False)
+
+
+# -- what /api/v1 checks before anything is sent (G9) -------------------------
+# Limits of firmware 1.18 (NodePrefs, sendLogin, MAX_TEXT_LEN), in bytes
+
+MAX_PASSWORD = 15
+MAX_COMMAND = 160
+MAX_NODE_NAME = 31
+SECRET_FIELDS = frozenset({'password', 'guest.password'})
+SETTING_FIELDS = tuple(f for fields in REPEATER_SETTINGS_FIELDS.values() for f in fields)
+
+
+def _has_control(text):
+    return any(ord(c) < 32 or ord(c) == 127 for c in text)
+
+
+def _utf8_len(text, name):
+    try:
+        return len(text.encode('utf-8'))
+    except UnicodeEncodeError:
+        raise ValueError(f'{name} is not valid text') from None
+
+
+def check_password(value, name='password'):
+    """A password a repeater can have; ValueError, never with the value in it.
+    The firmware cuts longer ones off without a word, on setting and at login."""
+    if not isinstance(value, str) or _has_control(value) or value != value.strip() \
+            or _utf8_len(value, name) > MAX_PASSWORD:
+        raise ValueError(f'{name} must be a string of at most {MAX_PASSWORD} bytes, without '
+                         'blanks around it or control characters')
+    return value
+
+
+def check_cli_text(value, name='command'):
+    """One command as the radio takes it; ValueError, without the text in it."""
+    text = value.strip() if isinstance(value, str) else ''
+    if not text or _has_control(text) or _utf8_len(text, name) > MAX_COMMAND:
+        raise ValueError(f'{name} must be 1 to {MAX_COMMAND} bytes of text in one line')
+    return text
+
+
+def check_setting(field, value):
+    """The command that writes a setting; ValueError, never with the value in it."""
+    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+        raise ValueError(f'{field} must be a string or a number')
+    text = str(value)
+    if _has_control(text):
+        raise ValueError(f'{field} must not hold control characters')
+    if field in SECRET_FIELDS:
+        check_password(text, field)
+    if field == 'name' and _utf8_len(text.strip(), field) > MAX_NODE_NAME:
+        raise ValueError(f'name must be at most {MAX_NODE_NAME} bytes')
+    cmd, error = set_command(field, text)
+    if error:
+        raise ValueError(f'{field} must not be empty')
+    if _utf8_len(cmd, field) > MAX_COMMAND:
+        raise ValueError(f'{field} is too long')
+    return cmd
+
+
+def applied_status(field, value, reply):
+    """(status, error code) of one `set` from its reply. A reply names no
+    command, but the one to `password` repeats the password, which must be ours."""
+    reply = (reply or '').strip()
+    echoed = reply.lower().startswith('password now')
+    if field == 'password' and echoed:
+        ours = reply.partition(':')[2].strip() == str(value).strip()
+        return ('applied', None) if ours else ('failed', 'unexpected_reply')
+    if echoed or (field == 'password' and reply.lower().startswith('ok')):
+        return 'failed', 'unexpected_reply'
+    status = classify_set_reply(reply)['status']
+    if status == 'failed':
+        return status, 'refused' if reply else 'empty_reply'
+    return ('applied' if status == 'ok' else status), None
+
+
+def status_view(data, room=False):
+    """A status answer as /api/v1 names it. A room server's ends with its
+    post counters, where the library reads the receive air time."""
+    d = data or {}
+
+    def num(key):
+        v = d.get(key)
+        return v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+    tail = num('rx_airtime')
+    posts = int(tail) if room and tail is not None else None
+    return {
+        'battery_mv': num('bat'), 'tx_queue_len': num('tx_queue_len'),
+        'noise_floor': num('noise_floor'), 'last_rssi': num('last_rssi'),
+        'last_snr': num('last_snr'), 'packets_recv': num('nb_recv'),
+        'packets_sent': num('nb_sent'), 'tx_air_secs': num('airtime'),
+        'rx_air_secs': None if room else tail, 'uptime_secs': num('uptime'),
+        'sent_flood': num('sent_flood'), 'sent_direct': num('sent_direct'),
+        'recv_flood': num('recv_flood'), 'recv_direct': num('recv_direct'),
+        'flood_dups': num('flood_dups'), 'direct_dups': num('direct_dups'),
+        'error_flags': num('full_evts'), 'recv_errors': None if room else num('recv_errors'),
+        'posts': None if posts is None else posts & 0xFFFF,
+        'post_pushes': None if posts is None else posts >> 16,
+    }
+
+
 def parse_default_scope(reply):
     """`region default` reply → ('scope', name|None) or ('error', text)."""
     reply = (reply or '').strip()

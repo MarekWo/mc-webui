@@ -42,7 +42,20 @@ repeater query, a CLI command. It gets an id at once; its state changes are even
 | `device.time` | – | `{radio_time, server_time, offset}` | no | unix seconds; offset: the radio ahead |
 | `device.sync_clock` | – | as above, `outcome`: `set`, `in_sync`, `ahead` | no | forward only: `ahead` (> 30 s) sends nothing and needs a reboot |
 | `device.cli` | `command` | `{reply}` (redacted) | no | sensitive: never pushed over the WebSocket |
-| `repeater.mma`, `repeater.acl`, `repeater.owner` | `contact` | library data | no | request slot |
+| `repeater.mma`, `repeater.acl`, `repeater.owner` | `contact` | library data | no | request slot; no login checked (`mma`: the last hour) |
+| `repeater.login` | `public_key`, `password?` (absent: the saved one; empty: blank), `save?` | `{role, is_admin, permissions, node_time, logged_in_at, password_saved}` | no | sensitive |
+| `repeater.logout` | `public_key` | `{logged_out}` | no | quick; local: the node keeps the ACL entry |
+| `repeater.status` | `public_key` | battery, radio and packet counters (`RepeaterStatusResult`) | yes | login |
+| `repeater.telemetry` | `public_key` | `{lpp}` | yes | login |
+| `repeater.neighbours` | `public_key` | `{total, fetched, neighbours: [{prefix, name, lat, lon, snr, secs_ago}]}` | yes | login; not rooms |
+| `repeater.clock` | `public_key` | `{repeater_time, server_time, offset}` | yes | login; not rooms |
+| `repeater.neighbour_remove` | `public_key`, `prefix` or `all: true` | `{all, outcome, message}` | no | admin, sensitive; not rooms |
+| `repeater.settings.read` | `public_key`, `fields` | `{fields: {name: {status, value, error}}}` | between fields | admin, sensitive (`guest.password`) |
+| `repeater.settings.write` | `public_key`, `values` | `{fields: {name: {status, error, message}}, saved_password}` | between fields | admin, sensitive |
+| `repeater.regions.read` | `public_key` | `{entries, truncated, default_known, default_scope}` | yes | admin, sensitive |
+| `repeater.regions.edit` | `public_key`, `action`, `name?`, `parent?` | `{action, name, parent, outcome, message, unsaved, flood_restored}` | no | admin, sensitive |
+| `repeater.action` | `public_key`, `action`, `confirm_name?` | `{action, outcome, message}` | no | admin, sensitive |
+| `repeater.cli` | `public_key`, `command` | `{reply, elapsed_ms}` | no | admin, sensitive |
 | `room.login` | `public_key`, `password`, `save` | role; a warning when a guest-only login was not saved | no | sensitive; password never recorded |
 | `contacts.approve` | `public_keys` (1 to 100) | `{outcomes: [{public_key, outcome}]}` | yes | progress per contact; `POST /contacts/pending/approve` |
 | `dm.cancel_retry` | `dm_id` | `{dm_id, cancelled}` | no | 404 when no retry runs |
@@ -80,6 +93,51 @@ before each command.
   it off. With client repeat on the firmware takes only its repeat frequencies (1.18: 433,
   869.495 and 918 MHz, unless the build has others) and refuses any other
   (`radio_rejected`): to move such a radio to another frequency, send `repeat: false` along.
+
+### `repeater.*` by `public_key` (G9)
+
+`app/services/repeater_admin.py`; repeaters and room servers (contact types 2 and 3) that
+are contacts on the radio.
+
+- **409 before anything starts**: `login_required`, `admin_required`, `password_required`,
+  `password_unreadable`, `not_on_device`. The session, the radio and the database the
+  request saw are checked again right before every command (also between two fields).
+  Failure types: `RadioTimeout`, `RadioRejected`, `RadioBusy` (the slot, after 30 s),
+  `LoginRequired`, `AdminRequired`, `RadioChanged`, `NotOnDevice`, `NotConnected`,
+  `RepeaterRefused` (the region tree). One operation of a kind per node at a time (429), a
+  2.x request of that kind counts.
+- **Sessions** are in memory, shared by 2.x, rooms and v1. They are `stale` after a
+  reconnect of the radio, and gone when another radio is connected (2.x too).
+- **Silence** is all a node answers to a wrong password, a guest's command or a lost
+  packet: `RadioTimeout`. A command may have been carried out all the same.
+- **Sensitive** are all kinds that send CLI text: a reply names no command, so a late one
+  may be another command's. It can also be taken for the answer of the next command to
+  the same node (as in 2.x): only the reply to `password` can be checked (it repeats the
+  password, which must be ours), and a reply that comes when nothing waits any more is
+  dropped for 120 s instead of being stored as a message.
+- **Limits** (firmware 1.18): passwords 15 bytes (longer ones are cut without a word),
+  names 31, a whole command 160, no control characters. `neighbour_remove` without a
+  prefix needs `all`.
+- **`settings.*`**: one round trip per field; the first one waits 30 s for the slot, the
+  others up to 180 s. One failed field stops no other one; with the radio, the session or
+  the slot gone the rest is not tried. A cancel ends before the next field and the
+  operation *succeeds* with the rest failed as `cancelled`, so what was done is not lost.
+  Field errors: `refused`, `empty_reply`, `unexpected_reply`, `radio_timeout`,
+  `radio_rejected`, `radio_busy`, `not_connected`, `radio_changed`, `not_on_device`,
+  `login_required`, `admin_required`, `cancelled`, `failed`. `password` (the admin
+  password) goes last; a saved password follows it (`saved_password`).
+- **`regions.edit`** actions: `add`, `remove`, `allow_flood`, `deny_flood`, `set_home`,
+  `move`, `set_default`, `clear_default`, `save`. Edits are in the node's memory
+  (`unsaved`) until `save`; the default scope is saved at once. The firmware takes the
+  beginning of a name for the name.
+- **`action`**: `zerohop_advert`, `flood_advert`, `discover_neighbours`, `clock_sync`,
+  `reboot`, `poweroff` (`confirm_name`: the name of the contact on the radio). The last
+  two are never answered: `sent`.
+- **Rooms**: a `repeater.login` is a login for the room's chat too (the same session; a
+  guest password makes the chat read-only), and its saved password is used when the list
+  has none. `repeater.logout` ends the session but leaves auto-login on, so the room is
+  logged in again after the next connect or period: `POST /rooms/{key}/logout` switches
+  it off.
 
 ## The request slot
 

@@ -646,7 +646,7 @@ op('GET', f'{V1}/operations/{{op_id}}', 'getOperation', 'An operation and its re
    'hour after they finish.')
 op('POST', f'{V1}/operations', 'startOperation', 'Start an operation', tag='operations',
    role='owner', ok=[(200, 'OperationResultEnvelope'), (202, 'OperationResultEnvelope')],
-   errors=(400, 429, 503), body='OperationRequest',
+   errors=(400, 409, 429, 503), body='OperationRequest',
    description='Validates first (400 starts nothing). 202 with the running operation; '
                'a quick kind finished within 5 s is answered 200 with its outcome, '
                'succeeded or failed. Follow operation.* events or poll GET. device.configure: '
@@ -743,6 +743,7 @@ from app.api.v1 import openapi_channels  # noqa: E402,F401
 from app.api.v1 import openapi_contacts  # noqa: E402,F401
 from app.api.v1 import openapi_device  # noqa: E402,F401
 from app.api.v1 import openapi_search  # noqa: E402,F401
+from app.api.v1 import openapi_repeaters  # noqa: E402,F401
 
 
 def build() -> dict:
