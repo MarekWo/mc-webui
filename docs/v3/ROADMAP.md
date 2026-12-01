@@ -74,7 +74,7 @@ later stages:
 | 11 | Server naming | "mc-server" in docs and UI; repository and Docker image keep the name `mc-webui` for 3.0. **Accepted 2026-11-27** | [004](adr-004-repository-layout-naming.md) | stage 3 |
 | 12 | mc-app licence, public from day one or not, store title | (Marek's call) | [004](adr-004-repository-layout-naming.md) | stage 4 |
 | 13 | Play listing | Update the existing listing (`it.wojtaszek.mc.wrapper`), server 3.0 first, legacy fallback for 2.x servers. **Accepted 2026-11-27** | [005](adr-005-play-listing-strategy.md) | stage 4 |
-| 14 | Publish wrapper 2.1 to Play now as a probe of the foreground-service review? Drop Android 5 and 6? | Yes to both | [005](adr-005-play-listing-strategy.md) | stage 4 |
+| 14 | Publish wrapper 2.1 to Play now as a probe of the foreground-service review? Drop Android 5 and 6? | Wrapper 2.1 is live: the public Play page showed 2.1, updated Nov 27, 2026 (checked 2026-12-01), so Play accepted the `remoteMessaging` service. minSdk 24 (Android 7+). **Accepted 2026-12-01** | [005](adr-005-play-listing-strategy.md) | stage 4 |
 | 15 | Scope of 1.0 | The "1.0" and "1.0 + server" rows of the [feature baseline](feature-baseline.md); room server chat and an offline-capable client stay in 1.0. **Accepted 2026-12-01 with the split in the [baseline](feature-baseline.md) ("Scope of 1.0"): full repeater and room-server administration screens right after 1.0, and a "Full web UI" view in the app for what is not native yet** | [baseline](feature-baseline.md) | stages 3, 4 |
 
 ## Criteria for the stage 1 audit (proposed by stage 0)

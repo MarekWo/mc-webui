@@ -1,7 +1,7 @@
 # ADR-005: Google Play listing strategy
 
 - **Status:** option A accepted by Marek on 2026-11-27 (update the existing
-  listing). Question 2 answered 2026-12-01, 3 and 4 stay open; publishing wrapper 2.1 is in progress
+  listing). Questions 2 to 4 answered 2026-12-01; wrapper 2.1 is live on Play
 - **Date:** 2026-11-27
 - **Stage:** 0
 - **Depends on:** ADR-001, ADR-003
@@ -132,5 +132,7 @@ officially supported product for 2.x servers indefinitely.
    **Answered: yes, the "Full web UI" view of 1.0 serves as the fallback
    (2026-12-01).**
 3. Publish wrapper 2.1 to Play now, as a probe of the foreground-service
-   review?
-4. Dropping Android 5 and 6: acceptable?
+   review? **Done: submitted 2026-11-27; the public Play page shows 2.1, updated
+   that day (checked 2026-12-01).** mc-app will still get its own review.
+4. Dropping Android 5 and 6: acceptable? **Answered: yes, Android 7+
+   (2026-12-01).** The share of such installs was not looked up.
