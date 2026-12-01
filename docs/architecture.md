@@ -212,6 +212,9 @@ Each service is a plain class built in `DeviceManager.__init__` (or in `create_a
 | `notifications.py` | the notification dispatcher |
 | `sync.py` | pages of the event log, filtered by role |
 | `conversations.py` | the `/api/v1` read model: conversation and message ids, unread, who may DM whom |
+| `sends.py`, `notify_backlog.py` | idempotent sends and the radio check; missed alerts |
+| `message_meta.py`, `search.py`, `settings.py`, `notify_profiles.py` | message details, full-text search, typed settings, profile writes |
+| `contact_admin.py`, `device_admin.py`, `repeater_admin.py` | checked writes of `/api/v1` to contacts, the own device, repeaters |
 | `base.py` | `RadioService`, `RequestSlot`, `RadioBusy` |
 | `legacy.py` | a failed service call as the 2.x result dict |
 
@@ -292,7 +295,7 @@ Things the column names do not say:
 - `echoes.transport_codes` holds the packet's region stamp. The region name never travels: `_resolve_message_region()` recomputes the code for every configured region and reports the one that matches.
 - Coordinates outside the valid range are stored as `NULL` (`app/geo.py`), and scrubbed again on API output and in `geo-utils.js`: a corrupted advert must not blank a map.
 
-Each aggregate has a repository in `app/storage/radio_db/` (`channel_messages`, `direct_messages`, `dm_retries`, `echoes`, `contacts`, `contact_paths`, `channels`, `regions`, `read_status`, `repeaters`, `rooms`, `analyzers`, `observer_brokers`, `settings`, `device`, `maintenance`; `events` is the log, `read_model` the reads behind `/api/v1`). `Database` is the facade routes and services use.
+Each aggregate has a repository in `app/storage/radio_db/` (`channel_messages`, `direct_messages`, `dm_retries`, `echoes`, `contacts`, `contact_paths`, `channels`, `regions`, `read_status`, `repeaters`, `rooms`, `analyzers`, `observer_brokers`, `settings`, `device`, `send_requests`, `search`, `maintenance`; `events` is the log, `read_model` the reads behind `/api/v1`). `Database` is the facade routes and services use.
 
 **Adding a write to the facade:** it must be in exactly one of the three tables of `app/storage/radio_db/event_map.py`: `EVENTS` (the write and its events in one transaction through `_evwrite`), `IN_REPOSITORY` (the repository appends them itself) or `EXEMPT` (with the reason). `tests/test_event_coverage.py` fails otherwise.
 
@@ -427,15 +430,25 @@ Contract: [openapi-v1.json](v3/openapi-v1.json), the snapshot of `GET /api/v1/op
 | `auth.py` | `/auth/pair`, `/auth/token`, `/auth/me`, `/auth/devices`, `/auth/pairing-codes`, `/auth/password`, `/auth/settings`, `/auth/sessions/logout-others` |
 | `sync.py` | `GET /sync` |
 | `ws.py` | `GET /ws` |
+| `radio_guard.py` | `X-MC-Radio` on every write but `/auth/*` |
 | `resources.py` | `/conversations`, `/messages`, `/contacts`, `/channels`, `/device` (reads) |
-| `sending.py` | `POST /conversations/<id>/messages`, `POST /conversations/<id>/read` |
+| `sending.py` | `POST /conversations/<id>/messages` (`client_id`: `services/sends.py`), `POST /conversations/<id>/read` |
+| `message_details.py` | echoes, resend, `/analyzers` |
+| `channels.py` | channel create, delete, share; `/regions` |
+| `contacts.py` | contact writes, pending, saved and device paths, `/blocklist` |
+| `search.py`, `settings.py` | `/search`; `/settings` |
+| `repeaters.py` | `/repeaters` (their requests are operations) |
 | `operations.py` | `/operations`, `/capabilities`, cancel |
-| `notifications.py` | `/notifications/settings`, `/notification-profiles`, `PATCH /channels/<id>` |
+| `notifications.py` | `/notifications` (missed alerts), `/notifications/settings`, `/notification-profiles`, `PATCH /channels/<id>` |
 | `rooms.py` | `/rooms`, login, logout |
 
 Ids: conversation `c:<channel id>` or `d:<64-hex key>`; message `cm:<n>` or `dm:<n>`; never a device slot. Responses come from allow-listed DTOs (`dto.py`), and SQL names its columns, so wire bytes and secrets cannot leak through.
 
-To add an endpoint: add the route, its schemas and one `op(...)` in `openapi.py`, its row in `roles.py`, and cases in `tests/test_api_v1_contract.py`. That file checks route parity both ways, role annotations (`x-mc-role`), and every documented response against its schema. Regenerate the snapshot (on the host, the Docker mount is read-only):
+Each area has its own `openapi_<area>.py` and `tests/v1_cases_<area>.py`.
+
+**Writes and the right radio.** A request notes the radio it saw (`Expected` in `services/sends.py`); it is compared again under the send lock right before the packet or command, and inside operations before every command. Radio replies name no command, so writes are read back where the protocol allows it.
+
+To add an endpoint: add the route, its schemas and one `op(...)` in `openapi.py` (or the area's module), its row in `roles.py`, and cases in `tests/test_api_v1_contract.py` (or the area's list). That file checks route parity both ways, role annotations (`x-mc-role`), and every documented response against its schema. Regenerate the snapshot (on the host, the Docker mount is read-only):
 
 ```bash
 MC_UPDATE_SNAPSHOTS=1 uv run --no-project --python 3.11 \

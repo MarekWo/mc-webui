@@ -5,7 +5,15 @@ Phase 1 of the work that precedes mc-app. Question asked of every 1.0 row of
 through `/api/v1`, the sync feed and `/api/v1/ws`?
 
 - Checked at 955a612 (3.0.0-dev), 2026-11-30.
-- No code was changed. What gets built is decided in the last section.
+- The tables below describe the state **before** the gaps were closed.
+
+> **Status, 2026-12-01.** Marek chose the recommendation in the last section. Built on `v3`:
+> J1 to J9, J11, J12, G1 to G8, and the API of G9 (no screens). J10 is a defect of a 2.x route
+> (an item for the last 2.x release; v1 does not have it). Left for later: G10 (console over
+> `/ws`), G11 (log over `/ws`), contact cleanup, retention and the other server maintenance
+> rows. The contract is [openapi-v1.json](openapi-v1.json); it replaces the sketches here,
+> which differ in places (for example: a refused send keeps its `client_id`, block list names
+> go in the body, `min_app` is a string).
 
 ## How it was checked
 

@@ -184,6 +184,10 @@ docker logs --tail 80 mc-webui 2>&1 | grep -A5 -E "Refusing to start|MigrationEr
 - Notification popups (R17): Marek reports browser and wrapper fine (2026-11-30); profile, muted
   and DM cases were not itemised.
 - Pairing with a real app (none exists yet); a room's re-login after a radio reconnect.
+- `/api/v1` writes: checked on the local radio (2026-12-01): device operations, send with
+  `client_id`, echoes, resend, channel and contact lifecycle, search. Not live: DM delivery,
+  reboot, radio parameters, approving pending contacts, viewer devices, a radio swap, and
+  every repeater operation.
 - Room auto re-login after a radio reconnect and the 3-hourly pass (R18), and the
   legacy-data refusal on a real 2.x data directory (R19).
 
@@ -193,6 +197,13 @@ docker logs --tail 80 mc-webui 2>&1 | grep -A5 -E "Refusing to start|MigrationEr
   devices, pairing QR, password change, sign out other browsers, *Viewers may send
   messages*). Owner and viewer roles. `/api/v1/auth/*` for apps.
   See [authentication.md](../authentication.md).
+- **`/api/v1` can do what the app needs** (revision 2 in `GET /api/v1/server`): sends that are
+  safe to repeat (`client_id`) and never reach another radio (`X-MC-Radio`), missed
+  notifications (`GET /notifications?since=`), message details, echoes and resend, channels
+  and regions, contacts, pending contacts, saved and device paths, the block list, own device
+  settings and statistics, search, notification profiles, settings, and repeater and room
+  administration as owner-only operations. Radio databases move to schema 4 (a backup is
+  made first).
 - `python -m app.auth reset-password | status | logout-browsers | revoke-tokens`.
 - **Notifications decided by the server** (R17): one evaluation of channel mute and
   notification profiles per incoming message. Apps get live `notify` frames on
@@ -220,6 +231,12 @@ docker logs --tail 80 mc-webui 2>&1 | grep -A5 -E "Refusing to start|MigrationEr
   prefix when no contact matches).
 
 ## Changed
+- **2.x routes** (web UI and console) changed where they were wrong, their answers keep their
+  shape: a channel or join never takes a slot the radio could not read; a setting the radio
+  refused is not stored; DM retries stop when another radio is connected; deleting a channel
+  also deletes its messages stored under other slots; repeater and room sessions end when
+  another radio connects; a path change is stored at once; the raw resend waits for a running
+  channel send.
 - **Update polls** (`/api/messages/updates`, `/api/dm/updates`) also take `POST` with the read
   markers in a JSON body, `{"last_seen": {...}}`, and the web UI uses it: the query of the GET
   grows with every conversation (6 KB with 70) and was refused with 400. The GET stays for older
