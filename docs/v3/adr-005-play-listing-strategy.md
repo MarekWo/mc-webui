@@ -24,7 +24,7 @@ and the publication record):
   option B.
 - Play version is 2.0 (versionCode 5). Version 2.1 (versionCode 6, with the
   foreground service for background notifications) exists as a signed APK in
-  the repository and has not been published to Play.
+  the repository. (Written 2026-11-27; 2.1 has been live on Play since that day.)
 - Signed with the developer's own key, registered with Play App Signing, so
   the Play build and the GitHub APK update each other in place.
 - The app is a WebView around the user's server. It stores one thing of value:
@@ -109,7 +109,7 @@ officially supported product for 2.x servers indefinitely.
 - minSdk rises to 24. Users on Android 5 and 6 keep the last wrapper version;
   that should be stated in the release notes.
 - The published wrapper should receive version 2.1 (foreground service) before
-  mc-app arrives. It tells us whether Play accepts the `remoteMessaging`
+  mc-app arrives (done). It tells us whether Play accepts the `remoteMessaging`
   foreground-service declaration for this use, which mc-app depends on
   (ADR-001), at a point where a rejection costs little.
 - Play policy items to redo for mc-app in any case: Data safety form, the

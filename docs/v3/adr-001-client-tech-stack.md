@@ -133,8 +133,8 @@ equivalent of 1 or 3, so iOS will need APNs and therefore a relay; that is a
 decision for the iOS stage, not now).
 
 Note: the wrapper build that introduced the `remoteMessaging` foreground
-service (versionCode 6) has not been through Play review yet, so Play's
-acceptance of that service type for this use is unproven. The declaration form
+service (versionCode 6) is live on Play since 2026-11-27, so Play accepted that
+service type for the wrapper; mc-app gets its own review. The declaration form
 frames `remoteMessaging` as device-to-device message continuity, which matches
 a phone paired with the user's own server.
 
