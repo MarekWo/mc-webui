@@ -178,5 +178,5 @@ beyond that.
    company)? It decides which library licences are safe. **Answered: assume it
    is possible; only libraries without for-profit limits (2026-12-01).** On that
    day pub.dev listed MIT, BSD-3-Clause or Apache-2.0 for every library proposed
-   here (`flutter_map` checked in its repository), and an unknown licence for
+   here except `flserial`, `http` and Bloc, not looked up (`flutter_map` checked in its repository), and an unknown licence for
    `flutter_blue_plus`.
