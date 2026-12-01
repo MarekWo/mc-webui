@@ -2,7 +2,7 @@
 
 - **Status:** accepted by Marek on 2026-11-27 (separate `mc-app` repository;
   `mc-webui` keeps its repository and image name, "mc-server" in docs and UI).
-  Questions 3 to 5 (licence, public or private start, store title) stay open
+  Questions 3 to 5 answered 2026-12-01
 - **Date:** 2026-11-27
 - **Stage:** 0
 - **Depends on:** ADR-001, ADR-003
@@ -103,6 +103,9 @@ app is called "MeshCore"; the title must not suggest it is the official client.
 2. Keep the repository and image name `mc-webui` for 3.0 and use "mc-server"
    only as the name in docs and UI: accept, or do you want the rename now?
 3. Licence for mc-app: MIT like the server, or something else (GPL would stop
-   closed forks; MIT allows them)?
-4. Public from the first commit, or private until a first usable build?
-5. Store title wording.
+   closed forks; MIT allows them)? **Answered: MIT.**
+4. Public from the first commit, or private until a first usable build? **Answered:
+   private until the first test release, then public.** Its history becomes
+   public too, so keep it publishable from the first commit.
+5. Store title wording. **Answered: "mc-app for MeshCore"**, from the
+   production rollout (titles and trademarks were not searched).
