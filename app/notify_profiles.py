@@ -25,11 +25,10 @@ column of ``read_status`` (see read_status.py).
 Since R17 the rules are evaluated on the server only (app/domain/notify_rules
 and app/services/notifications): the unread counts here and the ``notify``
 decision the web UI and /api/v1/ws alerts on come from the same code. This
-module keeps the 2.x storage helpers.
+module keeps the 2.x reads; changes go through app/services/notify_profiles.
 """
 
 import logging
-import secrets
 from typing import Dict, List, Optional, Tuple
 
 from flask import current_app
@@ -38,6 +37,7 @@ logger = logging.getLogger(__name__)
 
 SETTING_KEY = 'notification_profiles'
 
+from app.services.notify_profiles import new_profile_id  # noqa: E402,F401
 # The rules themselves live in app/domain/notify_rules.py (R17); re-exported
 # here for the 2.x routes and the existing tests.
 from app.domain.notify_rules import (  # noqa: E402,F401
@@ -70,23 +70,7 @@ def load_profiles() -> List[dict]:
     db = _get_db()
     if not db:
         return []
-    profiles = db.get_setting_json(SETTING_KEY, [])
-    if not isinstance(profiles, list):
-        logger.warning("notification_profiles setting is not a list; ignoring it")
-        return []
-    return [p for p in profiles if isinstance(p, dict) and p.get('id')]
-
-
-def save_profiles(profiles: List[dict]) -> bool:
-    db = _get_db()
-    if not db:
-        return False
-    try:
-        db.set_setting_json(SETTING_KEY, profiles)
-        return True
-    except Exception as e:
-        logger.error(f"Failed to save notification profiles: {e}")
-        return False
+    return db.get_notification_profiles()
 
 
 def profiles_by_id() -> Dict[str, dict]:
@@ -96,10 +80,3 @@ def profiles_by_id() -> Dict[str, dict]:
 def get_profile(profile_id: str) -> Optional[dict]:
     return profiles_by_id().get(profile_id)
 
-
-def new_profile_id(existing: List[dict]) -> str:
-    taken = {p.get('id') for p in existing}
-    while True:
-        candidate = secrets.token_hex(4)
-        if candidate not in taken:
-            return candidate

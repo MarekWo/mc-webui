@@ -280,7 +280,8 @@ SCHEMAS = {
     'MessagePage': obj({
         'messages': {**array(ref('Message')), 'description': 'Oldest first'},
         'has_more': {'type': 'boolean', 'description': 'More messages beyond this page '
-                     '(older ones without after, newer ones with after)'},
+                     '(older ones without after, newer ones with after or at)'},
+        'has_older': {**B, 'description': 'Messages older than this page exist'},
     }),
     'Conversation': obj({
         'id': {'type': 'string', 'description': 'c:<channel id> | d:<public key>'},
@@ -545,9 +546,12 @@ op('GET', f'{V1}/conversations/{{conversation_id}}/messages', 'listConversationM
                      'just older than it'),
           'after': ({'type': 'string'}, 'A message id of this conversation: the messages '
                     'just newer than it (not with before)'),
+          'at': ({'type': 'integer', 'minimum': 0}, 'Unix seconds: the first messages from '
+                 'then on, e.g. to open a day (not with before or after). Go on with after, '
+                 'and back with before'),
           'limit': ({'type': 'integer', 'minimum': 1, 'maximum': 200, 'default': 50},
                     'Messages per page')},
-   description='Without before/after: the newest messages. Keyset-paged, stable while '
+   description='Without before/after/at: the newest messages. Keyset-paged, stable while '
                'new messages arrive.')
 op('GET', f'{V1}/messages', 'getMessagesByIds', 'Messages by id (after a message.* event)',
    tag='conversations', role='viewer', ok=(200, 'MessageList'), errors=(400,),
@@ -645,7 +649,9 @@ op('POST', f'{V1}/operations', 'startOperation', 'Start an operation', tag='oper
    errors=(400, 429, 503), body='OperationRequest',
    description='Validates first (400 starts nothing). 202 with the running operation; '
                'a quick kind finished within 5 s is answered 200 with its outcome, '
-               'succeeded or failed. Follow operation.* events or poll GET.')
+               'succeeded or failed. Follow operation.* events or poll GET. device.configure: '
+               'radio {freq, bw, sf, cr, repeat?}; with client repeat on the firmware takes '
+               'only its repeat frequencies. repeat absent: kept; false: turned off.')
 op('POST', f'{V1}/operations/{{op_id}}/cancel', 'cancelOperation', 'Ask an operation to stop',
    tag='operations', role='owner', ok=(200, 'OperationEnvelope'), errors=(404, 409),
    params=OP_ID, description='A finished operation answers its state as is; 409 when the '
@@ -736,6 +742,7 @@ from app.api.v1 import openapi_messages  # noqa: E402,F401  (adds its schemas an
 from app.api.v1 import openapi_channels  # noqa: E402,F401
 from app.api.v1 import openapi_contacts  # noqa: E402,F401
 from app.api.v1 import openapi_device  # noqa: E402,F401
+from app.api.v1 import openapi_search  # noqa: E402,F401
 
 
 def build() -> dict:

@@ -4,7 +4,8 @@ channels, the device. Viewer-readable; every body is built by app/api/v1/dto.py.
 Paging: ``GET /conversations/{id}/messages`` returns at most ``limit``
 messages oldest first. Without ``before``/``after`` the newest ones;
 ``before=<message id>`` the ones just older (``has_more``: older still exist),
-``after=<message id>`` the ones just newer (``has_more``: newer still exist).
+``after=<message id>`` the ones just newer (``has_more``: newer still exist),
+``at=<unix seconds>`` the first ones from that time on (``has_more``: as after).
 """
 
 from flask import current_app, jsonify, request
@@ -46,10 +47,11 @@ def get_conversation(conversation_id):
 def list_conversation_messages(conversation_id):
     page = _service().messages(conversation_id, before=request.args.get('before'),
                                after=request.args.get('after'),
+                               at=request.args.get('at'),
                                limit=request.args.get('limit'))
     convert = dto.channel_message if page['kind'] == 'c' else dto.direct_message
     return jsonify({'messages': [convert(r) for r in page['rows']],
-                    'has_more': page['has_more']})
+                    'has_more': page['has_more'], 'has_older': page['has_older']})
 
 
 @api_v1_bp.route('/messages', methods=['GET'])

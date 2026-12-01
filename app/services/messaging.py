@@ -63,13 +63,26 @@ class ChannelMessagingService(RadioService):
         self._run_db = run_db        # async (fn, *a, **k): the facade's writer helper
         self._send_lock = send_lock  # shared with DeviceService.rename
         self._channel_secrets = {}   # {channel_idx: secret_hex} for pkt_payload
-        # True from a connect until its channel scan ended (DeviceManager._connect)
-        self.scanning = False
+        self._scan_over = threading.Event()
+        self._scan_over.set()
         self._writes = {}            # {channel_idx: how many writes were announced}
         self._writes_lock = threading.Lock()
         # [{'timestamp','channel_idx','msg_id','pkt_payload','expected_payloads','guess_pkt_payload'}]
         self._pending_echoes = []
         self._echo_lock = threading.Lock()
+
+    @property
+    def scanning(self) -> bool:
+        """The channel scan of a connection is under way."""
+        return not self._scan_over.is_set()
+
+    @scanning.setter
+    def scanning(self, value: bool) -> None:
+        self._scan_over.clear() if value else self._scan_over.set()
+
+    def scan_over(self, wait: float) -> bool:
+        """Wait for the end of a scan (request threads only)."""
+        return self._scan_over.wait(wait)
 
     def note_write(self, idx: int) -> None:
         """A channel write other than the scan's: call it before the radio
@@ -90,6 +103,7 @@ class ChannelMessagingService(RadioService):
         return await self._run_db(job)
 
     async def _load_channel_secrets(self):
+        self.scanning = True
         try:
             await self._scan_channels()
         finally:
@@ -110,9 +124,15 @@ class ChannelMessagingService(RadioService):
         try:
             for idx in range(self._radio._max_channels):
                 seen = self._writes.get(idx, 0)
-                try:
-                    event = await self.mc.commands.get_channel(idx)
-                except Exception:
+                event = None
+                for _ in range(2):      # a late reply is about another slot: ask again
+                    try:
+                        event = await self.mc.commands.get_channel(idx)
+                    except Exception:
+                        event = None
+                    data = getattr(event, 'payload', None) or {}
+                    if _event_failed(event) or data.get('channel_idx') == idx:
+                        break
                     event = None
                 if _event_failed(event):
                     consecutive_errors += 1
@@ -123,7 +143,6 @@ class ChannelMessagingService(RadioService):
                     continue
                 consecutive_errors = 0
 
-                data = getattr(event, 'payload', None) or {}
                 secret = data.get('channel_secret', data.get('secret', b''))
                 if isinstance(secret, bytes):
                     secret = secret.hex()

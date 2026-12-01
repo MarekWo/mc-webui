@@ -12,6 +12,7 @@ pytest.importorskip('meshcore', reason='app.main needs the meshcore lib')
 from meshcore.events import Event, EventType  # noqa: E402
 
 from app.domain.ids import channel_id  # noqa: E402
+from app.services import channels as channel_rules  # noqa: E402
 from app.services.channels import ChannelsService  # noqa: E402
 from tests.conftest import signed_in_client  # noqa: E402
 from tests.fakes import LOST, OK, REFUSED, SELF_PUBKEY  # noqa: E402
@@ -414,12 +415,13 @@ def test_renamed_elsewhere_is_the_same_channel(api, db, radio):
     assert radio.table[1][0] == ''
 
 
-def test_channel_writes_wait_for_the_scan_of_the_connection(api, db, device):
+def test_channel_writes_wait_for_the_scan_of_the_connection(api, db, device, monkeypatch):
+    monkeypatch.setattr(channel_rules, 'SCAN_WAIT', 0.05)
     device.dm.messaging.scanning = True
     for r in (api.post(f'{V1}/channels', json={'name': '#waw'}),
               api.delete(f'{V1}/channels/{CID}')):
         assert r.status_code == 503
-        assert r.get_json()['error']['code'] == 'not_connected'
+        assert r.get_json()['error']['code'] == 'starting'
         assert 'starting' in r.get_json()['error']['message']
     assert device.commands.calls == []
     device.loop.run(device.dm._load_channel_secrets())
@@ -485,6 +487,32 @@ def test_a_write_under_way_when_the_scan_reads(api, db, device, radio):
         t.join(5)
     scan_with(device, 3, finish)
     assert 3 not in names(db) and 3 not in device.dm._channel_secrets
+
+
+def test_the_scan_does_not_undo_a_write_that_began_before_it(api, db, device, radio):
+    """/api/v1 writes while the contacts are loaded: the scan starts in the
+    middle of one and reads the slot before the command lands."""
+    in_command, go_on, commands = threading.Event(), threading.Event(), []
+    real = device.dm.execute
+
+    def execute(coro, timeout=30):
+        if threading.current_thread().name == 'writer':
+            commands.append(1)
+            if len(commands) == 2:          # the slot was read; now the write
+                in_command.set()
+                go_on.wait(5)
+        return real(coro, timeout)
+    device.dm.execute = execute
+    t = threading.Thread(name='writer', target=lambda: ChannelsService(
+        device.dm, lambda: db).add('#waw'))
+    t.start()
+    assert in_command.wait(5)
+
+    def finish():
+        go_on.set()
+        t.join(5)
+    scan_with(device, 2, finish)
+    assert names(db)[2] == '#waw' and 2 in device.dm._channel_secrets
 
 
 @pytest.mark.parametrize('replies', [(BUSY, BUSY), (REFUSED, BUSY), (REFUSED, LOST),

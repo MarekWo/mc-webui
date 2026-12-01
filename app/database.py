@@ -23,6 +23,8 @@ from app.storage.radio_db.contacts import ContactRepository
 from app.storage.radio_db.read_model import ReadModelRepository
 from app.storage.radio_db.read_status import ReadStatusRepository
 from app.storage.radio_db.repeaters import RepeaterRepository
+from app.storage.radio_db.notify_profiles import NotifyProfileRepository
+from app.storage.radio_db.search import SearchRepository
 from app.storage.radio_db.rooms import RoomRepository
 from app.storage.secretbox import LABEL_UPLOAD_TOKEN, SecretCodec
 from app.storage.radio_db.observer_brokers import ObserverBrokerRepository
@@ -65,6 +67,8 @@ class Database:
         self.contact_path_repo = ContactPathRepository(self._provider)
         self.contact_repo = ContactRepository(self._provider)
         self.read_status_repo = ReadStatusRepository(self._provider)
+        self.notify_profile_repo = NotifyProfileRepository(self._provider)     # G7
+        self.search_repo = SearchRepository(self._provider)      # G3
         self.read_model = ReadModelRepository(self._provider)    # /api/v1 reads (R16)
         # Stored passwords are sealed once create_app attaches the key (R14).
         self.secrets = SecretCodec()
@@ -309,6 +313,9 @@ class Database:
 
     def get_setting_json(self, *args, **kwargs):
         return self.settings_repo.get_setting_json(*args, **kwargs)
+
+    def change_settings(self, *args, **kwargs):
+        return self._evwrite('change_settings', self.settings_repo.change_settings, args, kwargs)
 
     def set_setting_json(self, *args, **kwargs):
         return self._evwrite('set_setting_json', self.settings_repo.set_setting_json, args, kwargs)
@@ -711,7 +718,13 @@ class Database:
         return self.read_status_repo.get_channel_notify_profiles(*args, **kwargs)
 
     def clear_channel_notify_profile(self, *args, **kwargs):
-        return self._evwrite('clear_channel_notify_profile', self.read_status_repo.clear_channel_notify_profile, args, kwargs)
+        return self._writer.call(self.notify_profile_repo.clear_channels, *args, **kwargs)
+
+    def get_notification_profiles(self, *args, **kwargs):
+        return self.notify_profile_repo.load(*args, **kwargs)
+
+    def edit_notification_profiles(self, *args, **kwargs):
+        return self._writer.call(self.notify_profile_repo.edit, *args, **kwargs)
 
     def set_channel_favorite(self, *args, **kwargs):
         return self._evwrite('set_channel_favorite', self.read_status_repo.set_channel_favorite, args, kwargs)
@@ -762,6 +775,9 @@ class Database:
     # ================================================================
     # Full-Text Search
     # ================================================================
+
+    def search_page(self, *args, **kwargs):
+        return self.search_repo.search_page(*args, **kwargs)
 
     def search_messages(self, *args, **kwargs):
         return self.maintenance_repo.search_messages(*args, **kwargs)

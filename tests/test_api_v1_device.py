@@ -331,7 +331,7 @@ def test_client_repeat_survives_new_radio_parameters(api, device, radio):
     radio.about['repeat'] = True
     configure(api, radio={'freq': 869.0, 'bw': 62.5, 'sf': 8, 'cr': 8})
     assert radio.about['repeat'] is True
-    device.commands.reply('send_device_query', LOST)
+    device.commands.reply('send_device_query', LOST, LOST)
     result = configure(api, radio={'freq': 868.0, 'bw': 62.5, 'sf': 8, 'cr': 8})
     assert statuses(result) == {'radio': 'radio_timeout'}
     assert len(device.commands.called('set_radio')) == 1

@@ -399,7 +399,8 @@ V1_SECRETS = {
 # A room shared with viewers (R18): its saved password must never show
 ROOM_KEY = 'e4' * 32
 V1_ROOM_RULES = {'GET /api/v1/rooms/<public_key>'}
-V1_QUERIES = {'GET /api/v1/messages': '?ids={message_id},{dm_id}'}
+V1_QUERIES = {'GET /api/v1/messages': '?ids={message_id},{dm_id}',
+              'GET /api/v1/search': '?q=hel'}
 
 
 def _seed_v1(db) -> dict:

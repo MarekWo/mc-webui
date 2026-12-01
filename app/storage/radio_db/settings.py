@@ -60,6 +60,17 @@ class SettingsRepository:
         import json
         self.set_setting(key, json.dumps(value, ensure_ascii=False))
 
+    def change_settings(self, values: dict, merge: dict = None) -> None:
+        """Set several settings at once, JSON-encoding each. ``merge``: {key:
+        fields to change in the object stored there}."""
+        with self._connect():
+            for key, value in values.items():
+                self.set_setting_json(key, value)
+            for key, fields in (merge or {}).items():
+                stored = self.get_setting_json(key, {})
+                stored = stored if isinstance(stored, dict) else {}
+                self.set_setting_json(key, {**stored, **fields})
+
     def seal_json_field(self, conn, key: str, field: str, codec, label: str) -> tuple:
         """Seal one string field of a JSON setting in place (R14).
         (sealed, unreadable)."""

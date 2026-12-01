@@ -36,7 +36,7 @@ repeater query, a CLI command. It gets an id at once; its state changes are even
 | `device.autoadd` | – | `{manual, supported, types{chat,repeater,room,sensor}, overwrite_oldest, hop_limit}` | no | firmware 1.18 |
 | `device.autoadd.set` | any of `manual`, `types`, `overwrite_oldest`, `hop_limit` (null = no limit, 0 = direct only, k hops ≤ 63) | as above | no | type bits apply only with manual approval on |
 | `device.stats` | – | `{read_at, battery_mv, storage, uptime_secs, errors, queue_len, radio, packets}` | no | also kept for `GET /device/stats` |
-| `device.configure` | any of `name`, `lat`, `lon`, `advert_location`, `tx_power`, `radio` `{freq, bw, sf, cr}`, `hash_size`, `telemetry` `{base, location, environment}`, `multi_acks` | `{fields: {field: {status, error?}}, name}` | no | see below |
+| `device.configure` | any of `name`, `lat`, `lon`, `advert_location`, `tx_power`, `radio` `{freq, bw, sf, cr, repeat?}`, `hash_size`, `telemetry` `{base, location, environment}`, `multi_acks` | `{fields: {field: {status, error?}}, name}` | no | see below |
 | `device.advert` | `flood` (default false) | `{sent, flood}` | no | transmits |
 | `device.reboot` | – | `{rebooting}` | no | the radio does not answer: done means written |
 | `device.time` | – | `{radio_time, server_time, offset}` | no | unix seconds; offset: the radio ahead |
@@ -68,8 +68,14 @@ before each command.
   the radio parameters too.
 - `name` is the name the radio really has now.
 - `advert_location`, `telemetry` and `multi_acks` are one command of the radio, which also
-  sets manual approval: what is not given is read first and kept. `radio` keeps client
-  repeat on (the bare command would switch it off).
+  sets manual approval: what is not given is read first and kept. While the radio sends its contacts
+  it is not asked (that would stop it): what it last said is used, and a change is not
+  read back.
+- `radio` also sets client repeat. `repeat` absent keeps it as it is: that is read first,
+  and when the radio does not say, `radio` fails and nothing is sent. `repeat: false` turns
+  it off. With client repeat on the firmware takes only its repeat frequencies (1.18: 433,
+  869.495 and 918 MHz, unless the build has others) and refuses any other
+  (`radio_rejected`): to move such a radio to another frequency, send `repeat: false` along.
 
 ## The request slot
 

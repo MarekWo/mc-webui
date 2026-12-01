@@ -202,15 +202,21 @@ class ConversationService:
         return int(row['timestamp']), int(row['id'])
 
     def messages(self, conversation_id: str, before=None, after=None,
-                 limit=None) -> Dict:
-        """{'kind', 'rows', 'has_more'}: oldest first."""
+                 limit=None, at=None) -> Dict:
+        """{'kind', 'rows', 'has_more', 'has_older'}: oldest first. ``at``:
+        unix seconds, the first messages from then on."""
         conv = self.get(conversation_id)       # 404 first
         kind, key = parse_conversation(conversation_id)
         if before not in (None, '') and after not in (None, ''):
             raise ValueError('Give before or after, not both')
+        start = page_time(at)
+        if start is not None and (before not in (None, '') or after not in (None, '')):
+            raise ValueError('Give at without before and after')
         limit = page_limit(limit)
         b = self._anchor(kind, key, before)
         a = self._anchor(kind, key, after)
+        if start is not None:
+            a = (start, 0)          # ids start at 1: every message of that second
         db = self._db()
         if kind == 'c':
             rows, more = db.channel_page(key, before=b, after=a, limit=limit)
@@ -219,7 +225,12 @@ class ConversationService:
             rows, more = db.dm_page(key, before=b, after=a, limit=limit,
                                     chat_only=self._chat_only)
             resolve_authors(db, rows)
-        return {'kind': conv['kind'], 'rows': rows, 'has_more': more}
+        older = more if a is None else True         # the anchor itself is older
+        if start is not None:
+            one = {'before': a, 'limit': 1}
+            older = bool((db.channel_page(key, **one) if kind == 'c' else
+                          db.dm_page(key, chat_only=self._chat_only, **one))[0])
+        return {'kind': conv['kind'], 'rows': rows, 'has_more': more, 'has_older': older}
 
     def _row(self, space: str, row_id: int) -> Optional[Dict]:
         db = self._db()
@@ -310,6 +321,14 @@ class ConversationService:
                 raise LookupError(f'No conversation {conversation_id}')
             return f'chan_{slot}', value
         return f'dm_pk_{key}', value
+
+
+def page_time(value) -> Optional[int]:
+    if value in (None, ''):
+        return None
+    if not isinstance(value, str) or not re.fullmatch('[0-9]{1,15}', value):
+        raise ValueError('at must be unix seconds')
+    return int(value)
 
 
 def page_limit(value) -> int:

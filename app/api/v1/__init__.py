@@ -22,6 +22,8 @@ from app.api.v1 import contacts  # noqa: E402,F401
 from app.api.v1 import operations  # noqa: E402,F401
 from app.api.v1 import ws  # noqa: E402,F401
 from app.api.v1 import notifications  # noqa: E402,F401
+from app.api.v1 import search  # noqa: E402,F401
+from app.api.v1 import settings  # noqa: E402,F401
 from app.api.v1 import rooms  # noqa: E402,F401
 
 errors.install_blueprint(api_v1_bp)

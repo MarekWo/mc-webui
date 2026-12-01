@@ -10,8 +10,9 @@ or an error may be another command's, and a reply may be lost. The slot itself
 tells what happened; without it the reply decides.
 
 The scan at connect (app/services/messaging.py) writes what it reads to the
-same rows. /api/v1 writes wait for its end (RadioStarting); the others announce
-themselves (``note_write``), so the scan drops what it read before them.
+same rows. /api/v1 writes wait a little for its end (RadioStarting); they and the
+others announce themselves (``note_write``), so the scan drops what it read before
+them, also of a write that began before the scan.
 
 The channel key is in no event, log or error text; ``share`` alone returns it.
 """
@@ -44,6 +45,7 @@ _generation = 0
 MAX_NAME_BYTES = 31              # the firmware keeps 31 bytes and a NUL
 READ_TIMEOUT = 3
 WRITE_TIMEOUT = 10
+SCAN_WAIT = 3.0                  # for the scan of a connection, before RadioStarting
 MAX_FAILED_READS = 3             # 2.x create: a dead link, stop asking slot after slot
 ERR_NOT_FOUND = 2                # the firmware's answer about a slot it does not have
 
@@ -71,6 +73,10 @@ class NoFreeSlot(Exception):
 
 class ProtectedChannel(Exception):
     """Slot 0 (Public) cannot be removed."""
+
+
+class SlotsUnreadable(Exception):
+    """2.x join: no free slot was found, but not every slot could be read."""
 
 
 class KeyUnknown(Exception):
@@ -192,10 +198,11 @@ class ChannelsService:
     def free_slot(self, used) -> Optional[int]:
         """2.x join: the lowest slot not in ``used`` that the radio itself
         reports as empty, None when there is none. A channel found in one is
-        stored; a slot that cannot be read is not free. Call under write_lock.
+        stored; a slot that cannot be read is not free (SlotsUnreadable when it
+        might have been). Call under write_lock.
         Without a radio the first slot: the join fails on it."""
         dm = self._radio
-        failed = 0
+        failed = unread = 0
         for idx in range(1, min(dm._max_channels, 41)):
             if idx in used:
                 continue
@@ -203,9 +210,10 @@ class ChannelsService:
                 return idx
             info = dm.get_channel_info(idx)
             if info is None:
+                unread += 1
                 failed += 1
                 if failed >= MAX_FAILED_READS:
-                    return None
+                    break
                 continue
             failed = 0
             if not info.get('name'):
@@ -216,6 +224,8 @@ class ChannelsService:
             if key:
                 dm._channel_secrets[idx] = key
             _changed()
+        if unread:
+            raise SlotsUnreadable('Could not read the channel slots of the device')
         return None
 
     def join(self, index: int, name: str, key: Optional[str] = None) -> Dict:
@@ -355,11 +365,11 @@ class ChannelsService:
         mc = self._radio.mc
         if mc is None or not self._radio.is_connected:
             raise NotConnected('the radio is not connected')
-        self._scanned()
+        self._scanned(SCAN_WAIT)
         return mc
 
-    def _scanned(self) -> None:
-        if self._radio.messaging.scanning:
+    def _scanned(self, wait: float = 0) -> None:
+        if not self._radio.messaging.scan_over(wait):
             raise RadioStarting('the radio is starting: its channels are being read, try again')
 
     def _same(self, expect: Optional[Expected], mc, db, slot: Optional[int] = None) -> None:
@@ -449,7 +459,7 @@ class ChannelsService:
         data = getattr(event, 'payload', None) or {}
         name = data.get('channel_name')
         # A late reply to an earlier question is about another slot
-        if not isinstance(name, str) or data.get('channel_idx', slot) != slot:
+        if not isinstance(name, str) or data.get('channel_idx') != slot:
             raise RadioTimeout(f'no answer about channel slot {slot}')
         key = data.get('channel_secret') or b''
         key = key.hex() if isinstance(key, (bytes, bytearray)) else str(key).lower()

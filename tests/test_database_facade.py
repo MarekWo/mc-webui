@@ -143,6 +143,8 @@ PUBLIC_METHODS = {
     # R18: room servers
     'get_rooms', 'get_room', 'get_room_password', 'save_room_settings', 'set_room_password',
     'update_room_login', 'contacts_by_prefixes', 'room_summaries',
+    # G3, G7, G8
+    'search_page', 'get_notification_profiles', 'edit_notification_profiles', 'change_settings',
     # R16: /api/v1 read model
     'channel_summaries', 'dm_summaries', 'unread_channel_texts', 'channel_page', 'dm_page',
     'channel_messages_by_ids', 'direct_messages_by_ids', 'newest_message_ts', 'slot_of_channel',

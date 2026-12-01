@@ -19,6 +19,13 @@ from app.domain.ids import conversation_for_channel, conversation_for_dm
 # settings a client never shows (internal markers)
 INTERNAL_SETTINGS = {'analyzer_letsmesh_seeded'}
 
+# settings of GET /api/v1/settings: the id of their event is the group
+SETTING_GROUPS = {
+    'dm_retry_settings': 'dm_retry',
+    'manual_add_contacts': 'contacts',
+    'auto_ignore_new_adverts': 'contacts',
+}
+
 
 @dataclass
 class Spec:
@@ -29,6 +36,18 @@ class Spec:
     conversation: Optional[Callable] = None
     data: Optional[Callable] = None
     before: Optional[Callable] = None   # (a, conn) -> snapshot
+
+
+def _setting(a, r, conn, b):
+    key = a['key']
+    return None if key in INTERNAL_SETTINGS else SETTING_GROUPS.get(key, key)
+
+
+def _settings_group(group):
+    def entity(a, r, conn, b):
+        keys = [*a['values'], *(a['merge'] or ())]
+        return group if group in {SETTING_GROUPS.get(k) for k in keys} else None
+    return Spec('setting.changed', 'setting', entity, coalesce=True)
 
 
 def _yes(r):
@@ -218,9 +237,6 @@ EVENTS = {
     'set_channel_muted': [Spec('channel.prefs_changed', 'channel', _channel_prefs, coalesce=True)],
     'set_channel_notify': [Spec('channel.prefs_changed', 'channel', _channel_prefs, coalesce=True)],
     'set_channel_scope': [Spec('channel.prefs_changed', 'channel', _channel_prefs, coalesce=True)],
-    'clear_channel_notify_profile': [Spec('channel.prefs_changed', 'channel',
-                                          lambda a, r, c, b: '*' if r else None,
-                                          data=lambda a, r, c, b: {'slots': list(r or [])})],
     # -- configuration resources (ids only: never passwords) -------------------
     'create_region': [Spec('region.changed', 'region', lambda a, r, c, b: r)],
     'set_default_region': [Spec('region.changed', 'region', lambda a, r, c, b: 'default', coalesce=True)],
@@ -256,12 +272,9 @@ EVENTS = {
     'update_room_login': [Spec('room.changed', 'room',
                                lambda a, r, c, b: a['public_key'].lower() if r else None,
                                coalesce=True)],
-    'set_setting': [Spec('setting.changed', 'setting',
-                         lambda a, r, c, b: None if a['key'] in INTERNAL_SETTINGS else a['key'],
-                         coalesce=True)],
-    'set_setting_json': [Spec('setting.changed', 'setting',
-                              lambda a, r, c, b: None if a['key'] in INTERNAL_SETTINGS else a['key'],
-                              coalesce=True)],
+    'set_setting': [Spec('setting.changed', 'setting', _setting, coalesce=True)],
+    'set_setting_json': [Spec('setting.changed', 'setting', _setting, coalesce=True)],
+    'change_settings': [_settings_group(g) for g in sorted(set(SETTING_GROUPS.values()))],
     'set_device_info': [Spec('device.changed', 'device', lambda a, r, c, b: 'self', coalesce=True)],
     'update_device_info': [Spec('device.changed', 'device', lambda a, r, c, b: 'self' if r else None,
                                 coalesce=True)],
@@ -275,6 +288,9 @@ IN_REPOSITORY = {
     'delete_channel_and_messages': 'channel.messages_cleared per channel, as delete_channel (channels.py)',
     'delete_region': 'region.removed, channel.prefs_changed per channel scoped to it (regions.py)',
     'set_channel_region': 'channel.prefs_changed (regions.py)',
+    'edit_notification_profiles': 'setting.changed, channel.prefs_changed per channel of a '
+                                  'deleted one (notify_profiles.py)',
+    'clear_channel_notify_profile': 'channel.prefs_changed per channel (notify_profiles.py)',
     'insert_channel_message': 'message.added with the slot channel id (channel_messages.py)',
     'insert_dm_with_retry': 'message.added for the DM, one job with the retry row (database.py)',
     'insert_echo': 'message.echoes_changed per message, coalesced (echoes.py)',

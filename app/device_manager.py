@@ -105,6 +105,7 @@ class DeviceManager:
             config_source=lambda: self.config,
         )
         self._device_name = None
+        self._name_lock = threading.RLock()     # the name and whose it is
         self._subscriptions = []    # active event subscriptions
         self._send_lock = threading.Lock()  # serialize set-scope + send-channel-message pair (used in PR #4)
 
@@ -388,8 +389,9 @@ class DeviceManager:
         if self.events:
             self._publish(topic, payload)
 
-    def _set_device_name(self, name: str) -> None:
+    def _set_device_name(self, name: str, radio: Optional[str] = None) -> bool:
         """Adopt the name the device reports, wherever we keep a copy of it.
+        With ``radio`` (a public key) only while that one is on the line.
 
         The firmware writes its own name in front of every channel message it
         sends, and our copy is what own messages are stored under and what
@@ -398,14 +400,20 @@ class DeviceManager:
         old name. Open pages read the name once at load, so they are told too.
         """
         from app.config import runtime_config
-        self._device_name = name
-        runtime_config.set_device_name(name, "device")
-        if self.events:
-            try:
-                self._publish('device_name', {'name': name})
-            except Exception as e:
-                # _connect calls this and must not fail over a page update
-                logger.warning(f"Could not announce the device name: {e}")
+        # A connect knows its radio's key before it sets the name, so under the
+        # lock an earlier rename either comes first or sees the other key
+        with self._name_lock:
+            if radio and self.radio_key != radio:
+                return False
+            self._device_name = name
+            runtime_config.set_device_name(name, "device")
+            if self.events:
+                try:
+                    self._publish('device_name', {'name': name})
+                except Exception as e:
+                    # _connect calls this and must not fail over a page update
+                    logger.warning(f"Could not announce the device name: {e}")
+            return True
 
     # ================================================================
     # Lifecycle
@@ -548,7 +556,6 @@ class DeviceManager:
             (await self._db(self._store_device_identity))
             self.direct.drop_foreign()      # DM retries of the radio that was here before
             (await self._db(self.contacts.pending_reset))
-            self.messaging.scanning = True      # until _load_channel_secrets ends
             self._connected = True
 
             # Fetch device_info for max_channels and FIRMWARE_VER_CODE.
@@ -711,6 +718,13 @@ class DeviceManager:
         If they are still missing afterwards, the DB is synced when the list
         finally arrives (_on_contacts_list) rather than on the next restart.
         """
+        self.device.download.hold(True)
+        try:
+            await self._fetch_initial_contacts()
+        finally:
+            self.device.download.hold(False)
+
+    async def _fetch_initial_contacts(self):
         from meshcore.events import EventType
 
         self._contacts_sync_pending = False
@@ -738,8 +752,12 @@ class DeviceManager:
             logger.warning("Device returned no contacts at startup; they are "
                            "synced to the database when the list arrives")
 
+    async def _on_contact_frame(self, event):
+        self.device.download.frame()
+
     async def _on_contacts_list(self, event):
         """A full contact list arrived: sync the DB if startup could not."""
+        self.device.download.end()
         if not getattr(self, '_contacts_sync_pending', False):
             return
         await asyncio.sleep(0)       # meshcore merges the list in its own handler
@@ -805,6 +823,7 @@ class DeviceManager:
             (EventType.RX_LOG_DATA, self._on_rx_log_data),
             (EventType.DISCONNECTED, self._on_disconnected),
             (EventType.CONTACTS, self._on_contacts_list),
+            (EventType.NEXT_CONTACT, self._on_contact_frame),
         ]
 
         for event_type, handler in handlers:
@@ -1764,6 +1783,10 @@ class DeviceManager:
             if event:
                 data = getattr(event, 'payload', None) or getattr(event, 'data', None)
                 if data and isinstance(data, dict):
+                    if data.get('channel_idx') != idx:
+                        # A late reply to an earlier question
+                        logger.warning(f"get_channel({idx}): an answer about another slot")
+                        return None
                     # Normalize keys: channel_name -> name, channel_secret -> secret
                     secret = data.get('channel_secret', data.get('secret', ''))
                     if isinstance(secret, bytes):
@@ -1774,7 +1797,7 @@ class DeviceManager:
                     return {
                         'name': name,
                         'secret': secret,
-                        'channel_idx': data.get('channel_idx', idx),
+                        'channel_idx': idx,
                     }
         except Exception as e:
             logger.error(f"Failed to get channel {idx}: {e}")
@@ -2124,17 +2147,33 @@ class DeviceManager:
         except Exception as e:
             logger.warning(f"Could not store the device settings: {e}")
 
-    def _adopt_renamed(self, adopted: str, info: Dict) -> None:
-        """DeviceService.rename hook: adopt the name the device reports."""
-        self._set_device_name(adopted)
+    def _adopt_renamed(self, adopted: str, info: Dict, radio: str) -> bool:
+        """DeviceService.rename hook: adopt the name the radio ``radio`` (its
+        key) reports, here and in its database; nothing when another one is on
+        the line meanwhile."""
+        if not self._set_device_name(adopted, radio or None):
+            logger.warning('A name is not adopted: its radio is gone')
+            return False
         if info.get('public_key'):
-            try:
-                self.db.set_device_info(public_key=info['public_key'], name=adopted,
+            key = info['public_key']
+
+            def job():
+                # On the writer thread, where the file is switched: the open
+                # one is still that radio's, or nothing is written
+                row = getattr(self.db, 'get_device_info', lambda: None)()
+                if row and (row.get('public_key') or '').lower() != key.lower():
+                    return False
+                self.db.set_device_info(public_key=key, name=adopted,
                                         self_info=json.dumps(info, default=str))
-                if self.observer:
-                    self.observer.set_identity(adopted, info['public_key'])
+                return True
+            try:
+                submit = getattr(self.db, 'submit', None)
+                stored = job() if submit is None else submit(job).result()
+                if stored and self.observer:
+                    self.observer.set_identity(adopted, key)
             except Exception as e:
                 logger.warning(f"Could not record the new device name: {e}")
+        return True
 
     def _rename_device(self, value: str) -> Dict:
         return self.device.rename_result(value)

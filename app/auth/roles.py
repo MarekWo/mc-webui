@@ -106,6 +106,7 @@ VIEWER_READ = frozenset({
     'GET /api/v1/conversations',
     'GET /api/v1/conversations/<conversation_id>',
     'GET /api/v1/conversations/<conversation_id>/messages',
+    'GET /api/v1/search',              # what the pages above show, no more
     'GET /api/v1/messages',
     'GET /api/v1/messages/<message_id>',
     'GET /api/v1/messages/<message_id>/echoes',
@@ -157,6 +158,7 @@ OWNER_READ = frozenset({
     'GET /api/v1/auth/pairing-codes/current',
     'GET /api/v1/auth/settings',
     # R16: operations transmit or change the radio; results may hold CLI replies
+    'GET /api/v1/settings',            # server policy
     'GET /api/v1/operations',
     'GET /api/v1/operations/<op_id>',
     'GET /api/v1/capabilities',

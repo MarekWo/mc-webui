@@ -40,6 +40,7 @@ from app.qr import LOW as QR_LOW, qr_png
 from app.redact import command_for_history, redact_command, redact_reply
 from app.services.channels import (
     ChannelsService,
+    SlotsUnreadable,
     generation as _channels_generation,
     write_lock as _channel_write_lock,
 )
@@ -50,7 +51,9 @@ from app.services.message_meta import (
     resolve_message_region as _resolve_message_region,
     row_pkt_payload as _get_row_pkt_payload,
 )
+from app.services.notify_profiles import ProfileExists, ProfileNotFound, ProfilesService
 from app.services.regions import RegionExists, RegionNotFound, RegionsService
+from app.services.settings import DM_RETRY_DEFAULTS, dm_retry
 
 logger = logging.getLogger(__name__)
 
@@ -462,14 +465,7 @@ def save_retention_settings(retention_settings: dict) -> bool:
 # DM Retry Settings
 # =============================================================================
 
-DM_RETRY_DEFAULTS = {
-    'direct_max_retries': 3,       # DIRECT retries before switching to FLOOD
-    'direct_flood_retries': 1,     # FLOOD retries after DIRECT exhausted
-    'flood_max_retries': 3,        # FLOOD retries when no path known
-    'direct_interval': 30,         # seconds between DIRECT retries
-    'flood_interval': 60,          # seconds between FLOOD retries
-    'grace_period': 60,            # seconds to wait for late ACKs after exhaustion
-}
+# DM_RETRY_DEFAULTS: app/services/settings.py
 
 CHAT_SETTINGS_DEFAULTS = {
     'quote_max_bytes': 20,              # max UTF-8 bytes for truncated quote
@@ -498,8 +494,7 @@ def get_dm_retry_settings() -> dict:
     """Get DM retry settings from database."""
     db = _get_db()
     if db:
-        saved = db.get_setting_json('dm_retry_settings', {})
-        return {**DM_RETRY_DEFAULTS, **saved}
+        return dm_retry(db)
     return dict(DM_RETRY_DEFAULTS)
 
 
@@ -2019,7 +2014,10 @@ def join_channel():
                 # The radio itself confirms that it is empty: another client
                 # may have put a channel there.
                 used_indices = {ch['index'] for ch in channels}
-                index = _channels_service().free_slot(used_indices)
+                try:
+                    index = _channels_service().free_slot(used_indices)
+                except SlotsUnreadable as e:
+                    return jsonify({'success': False, 'error': str(e)}), 400
 
                 if index is None:
                     return jsonify({
@@ -5952,10 +5950,13 @@ def list_notification_profiles_api():
         return jsonify({'success': False, 'error': str(e)}), 500
 
 
-def _profile_name_taken(profiles, name, except_id=None):
-    wanted = name.casefold()
-    return any(p.get('id') != except_id and str(p.get('name', '')).casefold() == wanted
-               for p in profiles)
+def _profiles_service():
+    return ProfilesService(_get_db)
+
+
+def _profiles_not_saved(e):
+    logger.error(f"Failed to save notification profiles: {e}")
+    return jsonify({'success': False, 'error': 'Failed to save'}), 500
 
 
 @api_bp.route('/notification-profiles', methods=['POST'])
@@ -5968,14 +5969,12 @@ def create_notification_profile_api():
         if err:
             return jsonify({'success': False, 'error': err}), 400
 
-        profiles = notify_profiles.load_profiles()
-        if _profile_name_taken(profiles, clean['name']):
-            return jsonify({'success': False, 'error': f'Profile "{clean["name"]}" already exists'}), 409
-
-        profile = {'id': notify_profiles.new_profile_id(profiles), **clean}
-        profiles.append(profile)
-        if not notify_profiles.save_profiles(profiles):
-            return jsonify({'success': False, 'error': 'Failed to save'}), 500
+        try:
+            profile = _profiles_service().create(clean)
+        except ProfileExists as e:
+            return jsonify({'success': False, 'error': str(e)}), 409
+        except Exception as e:
+            return _profiles_not_saved(e)
 
         logger.info(f"Notification profile created: {notify_profiles.summarize(profile)}")
         return jsonify({'success': True, 'profile': profile}), 201
@@ -5990,21 +5989,21 @@ def update_notification_profile_api(profile_id):
     try:
         from app import notify_profiles
 
-        profiles = notify_profiles.load_profiles()
-        pos = next((i for i, p in enumerate(profiles) if p.get('id') == profile_id), None)
-        if pos is None:
+        # First, as ever: an unknown profile is a 404 whatever the body is
+        if notify_profiles.get_profile(profile_id) is None:
             return jsonify({'success': False, 'error': 'Profile not found'}), 404
 
         clean, err = notify_profiles.validate_profile(request.get_json() or {})
         if err:
             return jsonify({'success': False, 'error': err}), 400
-        if _profile_name_taken(profiles, clean['name'], except_id=profile_id):
-            return jsonify({'success': False, 'error': f'Profile "{clean["name"]}" already exists'}), 409
-
-        profile = {'id': profile_id, **clean}
-        profiles[pos] = profile
-        if not notify_profiles.save_profiles(profiles):
-            return jsonify({'success': False, 'error': 'Failed to save'}), 500
+        try:
+            profile = _profiles_service().update(profile_id, clean)
+        except ProfileNotFound as e:
+            return jsonify({'success': False, 'error': str(e)}), 404
+        except ProfileExists as e:
+            return jsonify({'success': False, 'error': str(e)}), 409
+        except Exception as e:
+            return _profiles_not_saved(e)
 
         logger.info(f"Notification profile updated: {notify_profiles.summarize(profile)}")
         return jsonify({'success': True, 'profile': profile}), 200
@@ -6020,18 +6019,14 @@ def delete_notification_profile_api(profile_id):
     indices come back as `cleared_channels` so the page can follow suit.
     """
     try:
-        from app import notify_profiles
-
-        profiles = notify_profiles.load_profiles()
-        remaining = [p for p in profiles if p.get('id') != profile_id]
-        if len(remaining) == len(profiles):
+        if not _get_db():
             return jsonify({'success': False, 'error': 'Profile not found'}), 404
-
-        if not notify_profiles.save_profiles(remaining):
-            return jsonify({'success': False, 'error': 'Failed to save'}), 500
-
-        db = _get_db()
-        cleared = db.clear_channel_notify_profile(profile_id) if db else []
+        try:
+            cleared = _profiles_service().delete(profile_id)['slots']
+        except ProfileNotFound as e:
+            return jsonify({'success': False, 'error': str(e)}), 404
+        except Exception as e:
+            return _profiles_not_saved(e)
         logger.info(f"Notification profile {profile_id} deleted; channels reset: {cleared}")
         return jsonify({'success': True, 'cleared_channels': cleared}), 200
     except Exception as e:

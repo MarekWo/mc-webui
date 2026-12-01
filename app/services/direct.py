@@ -314,7 +314,11 @@ class DirectMessagingService(RadioService):
 
     async def _confirm_or_retry(self, code: str, early, dm_id: int, home: Home, start_retry):
         try:
-            await self.confirm(code, early, source='ack', dm_id=dm_id, claimed=True)
+            outcome = await self.confirm(code, early, source='ack', dm_id=dm_id, claimed=True)
+            if outcome == 'other':
+                # Another radio's file is open: its sweep closes the retry when
+                # its own is opened again
+                self._give_up(dm_id, home)
             return
         except Exception as e:
             logger.error(f"Early ACK of dm_id={dm_id} not stored: {e}")

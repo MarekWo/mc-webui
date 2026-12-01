@@ -1401,7 +1401,11 @@
       "MessagePage": {
         "properties": {
           "has_more": {
-            "description": "More messages beyond this page (older ones without after, newer ones with after)",
+            "description": "More messages beyond this page (older ones without after, newer ones with after or at)",
+            "type": "boolean"
+          },
+          "has_older": {
+            "description": "Messages older than this page exist",
             "type": "boolean"
           },
           "messages": {
@@ -1414,6 +1418,7 @@
         },
         "required": [
           "has_more",
+          "has_older",
           "messages"
         ],
         "type": "object"
@@ -1505,6 +1510,37 @@
         ],
         "type": "object"
       },
+      "NotificationProfileDeleted": {
+        "properties": {
+          "channels": {
+            "description": "Ids of the channels that used it: on every message now",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "deleted": {
+            "description": "The profile id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "channels",
+          "deleted"
+        ],
+        "type": "object"
+      },
+      "NotificationProfileEnvelope": {
+        "properties": {
+          "profile": {
+            "$ref": "#/components/schemas/NotificationProfile"
+          }
+        },
+        "required": [
+          "profile"
+        ],
+        "type": "object"
+      },
       "NotificationProfileList": {
         "properties": {
           "profiles": {
@@ -1516,6 +1552,58 @@
         },
         "required": [
           "profiles"
+        ],
+        "type": "object"
+      },
+      "NotificationProfileWrite": {
+        "properties": {
+          "match": {
+            "description": "Absent or null: any",
+            "enum": [
+              "any",
+              "all",
+              null
+            ],
+            "nullable": true,
+            "type": "string"
+          },
+          "name": {
+            "description": "Not the one of another profile, whatever the case",
+            "maxLength": 60,
+            "type": "string"
+          },
+          "rules": {
+            "items": {
+              "properties": {
+                "type": {
+                  "description": "The message contains the name of this radio, or value; the name of the sender contains value",
+                  "enum": [
+                    "mention",
+                    "text",
+                    "sender"
+                  ],
+                  "type": "string"
+                },
+                "value": {
+                  "description": "Not for mention",
+                  "maxLength": 100,
+                  "nullable": true,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type"
+              ],
+              "type": "object"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "rules"
         ],
         "type": "object"
       },
@@ -2851,6 +2939,65 @@
         },
         "type": "object"
       },
+      "SearchPage": {
+        "properties": {
+          "next": {
+            "description": "before of the next page; null: that is all. A page may be short, or empty, and still have a next (a search takes about a second at most): only null is the end",
+            "nullable": true,
+            "type": "string"
+          },
+          "results": {
+            "description": "Newest first",
+            "items": {
+              "$ref": "#/components/schemas/SearchResult"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "next",
+          "results"
+        ],
+        "type": "object"
+      },
+      "SearchResult": {
+        "properties": {
+          "message": {
+            "$ref": "#/components/schemas/Message"
+          },
+          "snippet": {
+            "$ref": "#/components/schemas/SearchSnippet"
+          }
+        },
+        "required": [
+          "message",
+          "snippet"
+        ],
+        "type": "object"
+      },
+      "SearchSnippet": {
+        "properties": {
+          "ranges": {
+            "description": "What matched in it: [start, end), in Unicode code points",
+            "items": {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "type": "array"
+          },
+          "text": {
+            "description": "Plain text: the message, or at most 160 characters of it around the first match",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ranges",
+          "text"
+        ],
+        "type": "object"
+      },
       "SendRequest": {
         "properties": {
           "client_id": {
@@ -2956,6 +3103,140 @@
           "name",
           "version"
         ],
+        "type": "object"
+      },
+      "Settings": {
+        "description": "As stored on this server. Read again after setting.changed with the name of a group as its id. More groups may follow",
+        "properties": {
+          "contacts": {
+            "properties": {
+              "auto_ignore_new_adverts": {
+                "description": "With manual approval: adverts of unknown nodes are marked ignored, none waits",
+                "type": "boolean"
+              },
+              "manual_approval": {
+                "description": "New contacts wait for approval (GET /contacts/pending). Kept by the radio as well, so changing it needs the radio",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "auto_ignore_new_adverts",
+              "manual_approval"
+            ],
+            "type": "object"
+          },
+          "dm_retry": {
+            "properties": {
+              "direct_flood_retries": {
+                "description": "Flood retries after the direct ones",
+                "type": "integer"
+              },
+              "direct_interval": {
+                "description": "Seconds between direct retries",
+                "type": "integer"
+              },
+              "direct_max_retries": {
+                "description": "Retries on the direct path before switching to flood",
+                "type": "integer"
+              },
+              "flood_interval": {
+                "description": "Seconds between flood retries",
+                "type": "integer"
+              },
+              "flood_max_retries": {
+                "description": "Flood retries when no path is known",
+                "type": "integer"
+              },
+              "grace_period": {
+                "description": "Seconds to wait for a late ACK after the last retry",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "direct_flood_retries",
+              "direct_interval",
+              "direct_max_retries",
+              "flood_interval",
+              "flood_max_retries",
+              "grace_period"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "contacts",
+          "dm_retry"
+        ],
+        "type": "object"
+      },
+      "SettingsEnvelope": {
+        "properties": {
+          "settings": {
+            "$ref": "#/components/schemas/Settings"
+          }
+        },
+        "required": [
+          "settings"
+        ],
+        "type": "object"
+      },
+      "SettingsUpdate": {
+        "properties": {
+          "contacts": {
+            "properties": {
+              "auto_ignore_new_adverts": {
+                "description": "With manual approval: adverts of unknown nodes are marked ignored, none waits",
+                "type": "boolean"
+              },
+              "manual_approval": {
+                "description": "New contacts wait for approval (GET /contacts/pending). Kept by the radio as well, so changing it needs the radio",
+                "type": "boolean"
+              }
+            },
+            "type": "object"
+          },
+          "dm_retry": {
+            "properties": {
+              "direct_flood_retries": {
+                "description": "Flood retries after the direct ones",
+                "maximum": 5,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "direct_interval": {
+                "description": "Seconds between direct retries",
+                "maximum": 300,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "direct_max_retries": {
+                "description": "Retries on the direct path before switching to flood",
+                "maximum": 20,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "flood_interval": {
+                "description": "Seconds between flood retries",
+                "maximum": 300,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "flood_max_retries": {
+                "description": "Flood retries when no path is known",
+                "maximum": 10,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "grace_period": {
+                "description": "Seconds to wait for a late ACK after the last retry",
+                "maximum": 300,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "type": "object"
+          }
+        },
         "type": "object"
       },
       "SyncEvent": {
@@ -3936,7 +4217,7 @@
         "x-mc-role": "viewer"
       },
       "post": {
-        "description": "The server picks the slot. 409 channel_exists: the key (or, for a random key, the name) is on the radio already; error.channel names it. 409 no_free_slot. 409 radio_changed, also without the header: the radio changed meanwhile. 504: no answer from the radio; the channel may be there: repeating the request answers 201 or channel_exists and never adds it twice. 503 not_connected also while the radio is starting: its channels are being read.",
+        "description": "The server picks the slot. 409 channel_exists: the key (or, for a random key, the name) is on the radio already; error.channel names it. 409 no_free_slot. 409 radio_changed, also without the header: the radio changed meanwhile. 504: no answer from the radio; the channel may be there: repeating the request answers 201 or channel_exists and never adds it twice. 503 starting: right after a connect the channels of the radio are being read; nothing was sent, try again (Retry-After).",
         "operationId": "createChannel",
         "parameters": [
           {
@@ -4004,7 +4285,7 @@
     },
     "/api/v1/channels/{channel_id}": {
       "delete": {
-        "description": "The radio first: after an error nothing is deleted here. 409 protected: the Public channel in slot 0. 409 channel_changed: the radio has another channel in that slot (read the channels again; the history stays). Of a channel that is in two slots this empties the highest one: the channel and its messages stay (channel.changed, not channel.removed). 503 also while the radio is starting. Channels keep their slots.",
+        "description": "The radio first: after an error nothing is deleted here. 409 protected: the Public channel in slot 0. 409 channel_changed: the radio has another channel in that slot (read the channels again; the history stays). Of a channel that is in two slots this empties the highest one: the channel and its messages stay (channel.changed, not channel.removed). 503 starting: as with POST. Channels keep their slots.",
         "operationId": "deleteChannel",
         "parameters": [
           {
@@ -5637,7 +5918,7 @@
     },
     "/api/v1/conversations/{conversation_id}/messages": {
       "get": {
-        "description": "Without before/after: the newest messages. Keyset-paged, stable while new messages arrive.",
+        "description": "Without before/after/at: the newest messages. Keyset-paged, stable while new messages arrive.",
         "operationId": "listConversationMessages",
         "parameters": [
           {
@@ -5665,6 +5946,16 @@
             "required": false,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "description": "Unix seconds: the first messages from then on, e.g. to open a day (not with before or after). Go on with after, and back with before",
+            "in": "query",
+            "name": "at",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
             }
           },
           {
@@ -6165,6 +6456,188 @@
           "notifications"
         ],
         "x-mc-role": "viewer"
+      },
+      "post": {
+        "description": "The last in the list. 409 profile_exists: one has that name. 409 too_many_profiles: 50 are there. Every change is a setting.changed with the id notification_profiles.",
+        "operationId": "createNotificationProfile",
+        "parameters": [
+          {
+            "description": "Public key of the radio this write is meant for; another radio: 409 radio_changed, nothing is done",
+            "in": "header",
+            "name": "X-MC-Radio",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NotificationProfileWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationProfileEnvelope"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Add a notification profile",
+        "tags": [
+          "notifications"
+        ],
+        "x-mc-role": "owner"
+      }
+    },
+    "/api/v1/notification-profiles/{profile_id}": {
+      "delete": {
+        "description": "Channels that used it go back to every message: a channel.prefs_changed each.",
+        "operationId": "deleteNotificationProfile",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "profile_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Public key of the radio this write is meant for; another radio: 409 radio_changed, nothing is done",
+            "in": "header",
+            "name": "X-MC-Radio",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationProfileDeleted"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Delete a notification profile",
+        "tags": [
+          "notifications"
+        ],
+        "x-mc-role": "owner"
+      },
+      "put": {
+        "description": "It keeps its id and its place. 409 profile_exists: another one has that name.",
+        "operationId": "updateNotificationProfile",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "profile_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Public key of the radio this write is meant for; another radio: 409 radio_changed, nothing is done",
+            "in": "header",
+            "name": "X-MC-Radio",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NotificationProfileWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationProfileEnvelope"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Replace a notification profile",
+        "tags": [
+          "notifications"
+        ],
+        "x-mc-role": "owner"
       }
     },
     "/api/v1/notifications": {
@@ -6393,7 +6866,7 @@
         "x-mc-role": "owner"
       },
       "post": {
-        "description": "Validates first (400 starts nothing). 202 with the running operation; a quick kind finished within 5 s is answered 200 with its outcome, succeeded or failed. Follow operation.* events or poll GET.",
+        "description": "Validates first (400 starts nothing). 202 with the running operation; a quick kind finished within 5 s is answered 200 with its outcome, succeeded or failed. Follow operation.* events or poll GET. device.configure: radio {freq, bw, sf, cr, repeat?}; with client repeat on the firmware takes only its repeat frequencies. repeat absent: kept; false: turned off.",
         "operationId": "startOperation",
         "parameters": [
           {
@@ -7091,6 +7564,85 @@
         "x-mc-role": "owner"
       }
     },
+    "/api/v1/search": {
+      "get": {
+        "description": "In the messages the caller may read, as the pages of messages show them. Newest first, by when they reached this server.",
+        "operationId": "searchMessages",
+        "parameters": [
+          {
+            "description": "Required. Every word of it must be in the text, the last one may be the start of a word. Case and accents do not matter (letters that are not accented ones, like l with stroke, do); anything but letters and digits only separates words",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only in this conversation",
+            "in": "query",
+            "name": "conversation",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The next of the page before",
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "maxLength": 64,
+              "type": "string"
+            }
+          },
+          {
+            "description": "Results per page",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchPage"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Search in messages",
+        "tags": [
+          "conversations"
+        ],
+        "x-mc-role": "viewer"
+      }
+    },
     "/api/v1/server": {
       "get": {
         "description": "The first call of a client: features and auth setup, no credentials needed.",
@@ -7116,6 +7668,103 @@
           "server"
         ],
         "x-mc-role": "public"
+      }
+    },
+    "/api/v1/settings": {
+      "get": {
+        "operationId": "getSettings",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsEnvelope"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Settings of this server",
+        "tags": [
+          "settings"
+        ],
+        "x-mc-role": "owner"
+      },
+      "patch": {
+        "description": "What is absent stays. All or nothing: an unknown field, a bad value (400) or a failure of the radio changes no setting here. Only contacts.manual_approval needs the radio: 503 not connected; 502 refused; 504 no answer, then the radio may have taken it (send it again). One setting.changed per group.",
+        "operationId": "updateSettings",
+        "parameters": [
+          {
+            "description": "Public key of the radio this write is meant for; another radio: 409 radio_changed, nothing is done",
+            "in": "header",
+            "name": "X-MC-Radio",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettingsUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsEnvelope"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          },
+          "504": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Change settings of this server",
+        "tags": [
+          "settings"
+        ],
+        "x-mc-role": "owner"
       }
     },
     "/api/v1/sync": {
@@ -7232,6 +7881,9 @@
     },
     {
       "name": "server"
+    },
+    {
+      "name": "settings"
     },
     {
       "name": "sync"

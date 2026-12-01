@@ -30,6 +30,7 @@ from app.services.contact_admin import (ContactExists, ContactHidden, ContactsFu
                                         DuplicatePath, NotOnDevice, OnDevice, OwnKey,
                                         TooManyPaths)
 from app.services.messaging import FirmwareTooOld, NotResendable
+from app.services.notify_profiles import ProfileExists, TooManyProfiles
 from app.services.operations import NotCancellable, OperationCancelled, TooManyOperations
 from app.services.paths import NoAdvertPath
 from app.services.regions import RegionExists, RegionNotFound
@@ -82,12 +83,14 @@ EXCEPTIONS = {
     OnDevice: (409, 'on_device', None, 0),
     DuplicatePath: (409, 'duplicate_path', None, 0),
     TooManyPaths: (409, 'too_many_paths', None, 0),
+    ProfileExists: (409, 'profile_exists', None, 0),
+    TooManyProfiles: (409, 'too_many_profiles', None, 0),
     NotARoom: (404, 'not_found', None, 0),
     RepeaterBusy: (429, 'radio_busy', None, BUSY_RETRY_AFTER),
     RadioBusy: (429, 'radio_busy', None, BUSY_RETRY_AFTER),
     TooManyOperations: (429, 'too_many_operations', None, BUSY_RETRY_AFTER),
     NotConnected: (503, 'not_connected', 'the radio is not connected', 0),
-    RadioStarting: (503, 'not_connected', None, 2),
+    RadioStarting: (503, 'starting', None, 2),
     ScopeTimeout: (504, 'scope_timeout',
                    'the radio did not answer the region command: nothing was sent', 0),
     RadioTimeout: (504, 'radio_timeout', 'the radio did not answer in time', 0),

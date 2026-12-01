@@ -50,8 +50,9 @@ op('POST', f'{V1}/channels', 'createChannel', 'Create or join a channel', tag='c
                'the name) is on the radio already; error.channel names it. 409 no_free_slot. '
                '409 radio_changed, also without the header: the radio changed meanwhile. 504: '
                'no answer from the radio; the channel may be there: repeating the request '
-               'answers 201 or channel_exists and never adds it twice. 503 not_connected also '
-               'while the radio is starting: its channels are being read.')
+               'answers 201 or channel_exists and never adds it twice. 503 starting: right '
+               'after a connect the channels of the radio are being read; nothing was sent, '
+               'try again (Retry-After).')
 op('DELETE', f'{V1}/channels/{{channel_id}}', 'deleteChannel',
    'Remove a channel and its messages', tag='channels', role='owner',
    ok=(200, 'ChannelDeleted'), errors=(404, 409, 502, 503, 504), params=CHANNEL_ID,
@@ -59,7 +60,7 @@ op('DELETE', f'{V1}/channels/{{channel_id}}', 'deleteChannel',
                'Public channel in slot 0. 409 channel_changed: the radio has another channel in '
                'that slot (read the channels again; the history stays). Of a channel that is in '
                'two slots this empties the highest one: the channel and its messages stay '
-               '(channel.changed, not channel.removed). 503 also while the radio is starting. '
+               '(channel.changed, not channel.removed). 503 starting: as with POST. '
                'Channels keep their slots.')
 op('GET', f'{V1}/channels/{{channel_id}}/share', 'shareChannel',
    'What it takes to join a channel, its key included', tag='channels', role='owner',

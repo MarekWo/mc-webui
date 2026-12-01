@@ -5,7 +5,8 @@
   device has a row; a browser session keeps its switch locally (Marek,
   2026-11-29), so GET answers ``stored: false`` and PATCH 409 ``not_a_device``.
   The device id comes from the authenticated principal only.
-- ``GET /notification-profiles``: the shared profile definitions.
+- ``GET /notification-profiles``: the shared profile definitions; owners add,
+  change and delete them (G7).
 - ``PATCH /channels/<channel_id>``: owner: mute, favourite, profile, region.
 
 - ``GET /notifications``: the alerts missed since a cursor (J2,
@@ -17,7 +18,9 @@ from flask import current_app, g, jsonify, request
 
 from app.api.v1 import api_v1_bp
 from app.api.v1.errors import error
+from app.api.v1.radio_guard import expected
 from app.services.conversations import is_channel_id
+from app.services.notify_profiles import MAX_PROFILES, ProfilesService
 
 DEFAULTS = {'enabled': True, 'sound': True}
 
@@ -110,10 +113,63 @@ def list_missed_notifications():
 def list_notification_profiles():
     notifications = getattr(current_app, 'notifications', None)
     profiles = notifications.profiles() if notifications else []
-    return jsonify({'profiles': [{
-        'id': p['id'], 'name': p.get('name') or '', 'match': p.get('match') or 'any',
-        'rules': [dict(r) for r in (p.get('rules') or [])],
-    } for p in profiles]})
+    return jsonify({'profiles': [_profile(p) for p in profiles]})
+
+
+def _profile(p):
+    return {'id': p['id'], 'name': p.get('name') or '', 'match': p.get('match') or 'any',
+            'rules': [{k: r[k] for k in ('type', 'value') if k in r}
+                      for r in (p.get('rules') or [])]}
+
+
+def _profiles():
+    return ProfilesService(lambda: current_app.db)
+
+
+def _profile_body():
+    """The body of a write; what validate_profile() would take for text is
+    refused unless it is text."""
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        raise ValueError('The body must be a JSON object')
+    rules = body.get('rules')
+    values = [body.get('name'), body.get('match')]
+    for rule in rules if isinstance(rules, list) else []:
+        if isinstance(rule, dict):
+            values += [rule.get('type'), rule.get('value')]
+    for value in values:
+        if value is not None and not isinstance(value, str):
+            raise ValueError('name, match, type and value must be strings')
+        if value and any('\ud800' <= c <= '\udfff' for c in value):
+            raise ValueError('text must be valid Unicode')
+    return body
+
+
+def _profiles_changed():
+    notifications = getattr(current_app, 'notifications', None)
+    if notifications is not None:
+        notifications.invalidate()
+
+
+@api_v1_bp.route('/notification-profiles', methods=['POST'])
+def create_notification_profile():
+    profile = _profiles().create(_profile_body(), limit=MAX_PROFILES, expect=expected())
+    _profiles_changed()
+    return jsonify({'profile': _profile(profile)}), 201
+
+
+@api_v1_bp.route('/notification-profiles/<profile_id>', methods=['PUT'])
+def update_notification_profile(profile_id):
+    profile = _profiles().update(profile_id, _profile_body(), expect=expected())
+    _profiles_changed()
+    return jsonify({'profile': _profile(profile)})
+
+
+@api_v1_bp.route('/notification-profiles/<profile_id>', methods=['DELETE'])
+def delete_notification_profile(profile_id):
+    gone = _profiles().delete(profile_id, expect=expected())
+    _profiles_changed()
+    return jsonify({'deleted': profile_id, 'channels': gone['channels']})
 
 
 @api_v1_bp.route('/channels/<channel_id>', methods=['PATCH'])

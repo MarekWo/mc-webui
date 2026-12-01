@@ -78,7 +78,10 @@ class DeviceAdmin:
             return self._execute(make(mc.commands), timeout)
 
     def _self_info(self, mc, expect: Expected) -> Dict:
-        """SELF_INFO of that radio, and what is stored of it in step."""
+        """SELF_INFO of that radio, and what is stored of it in step. Not asked
+        for while the radio sends its contacts."""
+        if not self._radio.device.download.over():
+            raise RadioTimeout('the radio is sending its contacts')
         payload = getattr(self._execute(mc.commands.send_appstart(), READ_TIMEOUT), 'payload', None)
         key = str(payload.get('public_key') or '').lower() if isinstance(payload, dict) else ''
         if not key:
@@ -87,6 +90,16 @@ class DeviceAdmin:
             raise RadioChanged('another radio answered')
         self._radio.device.adopt(dict(payload))
         return dict(payload)
+
+    def _known_self_info(self, mc, expect: Expected) -> Dict:
+        """SELF_INFO to change some of and write back: read, or while the radio
+        sends its contacts what it last said."""
+        from app.services.device import stored_self_info
+        if not self._radio.device.download.over():
+            info = dict(self._radio.self_info or stored_self_info(self._db()))
+            if 'telemetry_mode_base' in info                     and str(info.get('public_key') or '').lower() == expect.radio:
+                return info
+        return self._self_info(mc, expect)
 
     def _device_info(self, mc) -> Dict:
         event = self._execute(mc.commands.send_device_query(), READ_TIMEOUT)
@@ -192,7 +205,9 @@ class DeviceAdmin:
                 self._guard(expect)
                 kept['name'] = reported or name
         if kept.get('name'):
-            self._radio.device.name_adopted(kept['name'], info)
+            if not self._radio.device.name_adopted(kept['name'], info, expect.radio):
+                kept.pop('name')
+                raise RadioChanged('another radio is there now')
         if failure is not None and kept.get('name') != name:
             raise failure
 
@@ -203,7 +218,7 @@ class DeviceAdmin:
             mc = self._guard(expect)
             lat, lon = fields.get('lat'), fields.get('lon')
             if lat is None or lon is None:
-                info = self._self_info(mc, expect)
+                info = self._known_self_info(mc, expect)
                 lat = info.get('adv_lat') if lat is None else lat
                 lon = info.get('adv_lon') if lon is None else lon
                 if lat is None or lon is None:
@@ -217,26 +232,72 @@ class DeviceAdmin:
         them all (and manual approval): what is not given is read first."""
         with self._radio._send_lock:
             mc = self._guard(expect)
-            info = self._self_info(mc, expect)
+            info = self._known_self_info(mc, expect)
             info.update(self._merged(fields))
             self._guard(expect)
             self._execute(mc.commands.set_other_params_from_infos(info), WRITE_TIMEOUT)
 
-    def _radio_params(self, radio: Dict, expect: Expected) -> None:
-        """In effect at once (no reboot). The command also sets client repeat,
-        off when it is left out: what the radio has is sent along."""
+    def set_manual_approval(self, enabled: bool, expect: Optional[Expected] = None) -> None:
+        """New contacts wait for approval: one of the parameters of _others."""
+        expect = self._expect(expect)
+        failure = None
         with self._radio._send_lock:
             mc = self._guard(expect)
-            try:
-                repeat = self._device_info(mc).get('repeat')
-            except RadioRejected:
-                repeat = None                  # older than the command, and than repeat
+            info = self._known_self_info(mc, expect)
+            info['manual_add_contacts'] = enabled
             self._guard(expect)
+            try:
+                self._execute(mc.commands.set_other_params_from_infos(info), WRITE_TIMEOUT)
+            except KeyError:
+                raise RadioRejected('the firmware does not have this setting') from None
+            except NotConnected:
+                raise
+            except RadioError as e:
+                failure = e
+            try:
+                reported = self._self_info(mc, expect).get('manual_add_contacts')
+            except RadioChanged:
+                raise
+            except RadioError as e:
+                logger.debug('Manual approval not read back: %s', e)
+                reported = None
+        if reported is None:
+            if failure is not None:
+                raise failure
+            self._radio.device.remember({'manual_add_contacts': enabled}, expect.radio)
+        elif bool(reported) != enabled:
+            raise failure or RadioRejected('the radio did not take the setting')
+
+    def _radio_params(self, radio: Dict, expect: Expected) -> None:
+        """In effect at once (no reboot). The command also sets client repeat,
+        off when it is left out: unless told otherwise, what the radio has is
+        sent along. When it does not say, nothing is sent."""
+        with self._radio._send_lock:
+            mc = self._guard(expect)
+            repeat = radio.get('repeat')
+            if repeat is None:
+                repeat = self._has_repeat(mc)
+                self._guard(expect)
             args = (scaled(radio['freq'], 1000), scaled(radio['bw'], 1000), radio['sf'],
                     radio['cr'])
             make = mc.commands.set_radio(*args, repeat=1) if repeat else \
                 mc.commands.set_radio(*args)
             self._execute(make, WRITE_TIMEOUT)
+
+    def _has_repeat(self, mc) -> bool:
+        """Client repeat, as DEVICE_INFO says (firmware without it has none)."""
+        failure = None
+        for _ in range(2):
+            try:
+                info = self._device_info(mc)
+            except NotConnected:
+                raise
+            except RadioError as e:
+                failure = e
+                continue
+            if info:
+                return bool(info.get('repeat'))
+        raise failure or RadioTimeout('the radio did not say whether client repeat is on')
 
     @staticmethod
     def _merged(fields: Dict) -> Dict:
@@ -253,7 +314,7 @@ class DeviceAdmin:
         if 'multi_acks' in fields:
             out['multi_acks'] = int(fields['multi_acks'])
         if 'radio' in fields:
-            out.update({f'radio_{k}': v for k, v in fields['radio'].items()})
+            out.update({f'radio_{k}': v for k, v in fields['radio'].items() if k != 'repeat'})
         if 'hash_size' in fields:
             out['path_hash_mode'] = fields['hash_size'] - 1
         return out
@@ -274,14 +335,19 @@ class DeviceAdmin:
                     want = self._merged({name: fields[name]})
                     if name not in ('name', 'hash_size') and all(k in info for k in want):
                         done[name] = all(_same(k, v, info[k]) for k, v in want.items())
-        if 'hash_size' in failures:
+        repeat = fields['radio'].get('repeat') if 'radio' in failures else None
+        if 'hash_size' in failures or repeat is not None:
             try:
                 with self._radio._send_lock:
                     info = self._device_info(self._guard(expect))
-                if 'path_hash_mode' in info:
-                    done['hash_size'] = info['path_hash_mode'] == fields['hash_size'] - 1
             except (RadioError, RadioChanged) as e:
-                logger.debug('Hash size not read back: %s', e)
+                logger.debug('Hash size and client repeat not read back: %s', e)
+                info = {}
+            if 'hash_size' in failures and 'path_hash_mode' in info:
+                done['hash_size'] = info['path_hash_mode'] == fields['hash_size'] - 1
+            if repeat is not None and info:
+                done['radio'] = done.get('radio', failures['radio'] is None) \
+                    and bool(info.get('repeat')) == repeat
         return done
 
     # -- actions --------------------------------------------------------------------

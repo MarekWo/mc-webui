@@ -114,9 +114,10 @@ def _name(value, _) -> str:
 
 
 def _radio(value, _) -> Dict:
-    if not isinstance(value, dict) or set(value) != {'freq', 'bw', 'sf', 'cr'}:
-        raise ValueError('radio must have freq, bw, sf and cr, all four')
-    return {'freq': _number(value['freq'], 'radio.freq', *FREQ_MHZ),
+    if not isinstance(value, dict) or set(value) - {'repeat'} != {'freq', 'bw', 'sf', 'cr'}:
+        raise ValueError('radio must have freq, bw, sf and cr, all four, and may have repeat')
+    repeat = {'repeat': _flag(value['repeat'], 'radio.repeat')} if 'repeat' in value else {}
+    return {**repeat, 'freq': _number(value['freq'], 'radio.freq', *FREQ_MHZ),
             'bw': _number(value['bw'], 'radio.bw', *BW_KHZ),
             'sf': _integer(value['sf'], 'radio.sf', *SF),
             'cr': _integer(value['cr'], 'radio.cr', *CR)}
