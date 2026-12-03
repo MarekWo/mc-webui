@@ -387,6 +387,7 @@ class DeviceManager:
         self._reconnect_lock = threading.Lock()  # prevents concurrent force_reconnect calls
         self._last_force_reconnect_at: float = 0.0
         self._force_reconnect_cooldown_sec = 30.0  # cap reconnect attempts under fire
+        self._force_disconnect_timeout_sec = 5.0   # bound mc.disconnect() on a dead socket
         # mc.disconnect() fires DISCONNECTED — our handler runs its own
         # reconnect loop, which would race with _force_reconnect_async().
         # Flip this before the manual disconnect to suppress the race.
@@ -2050,6 +2051,14 @@ class DeviceManager:
             delay = 5 * attempt
             logger.info(f"Reconnecting in {delay}s (attempt {attempt}/3)...")
             await asyncio.sleep(delay)
+            # One reconnect owner at a time: the liveness watcher or a
+            # route's force_reconnect may have run while we slept.
+            if self._connected:
+                logger.info("Already reconnected by another path; backoff stops")
+                return
+            if not self._reconnect_lock.acquire(blocking=False):
+                logger.info("A forced reconnect is in progress; skipping this attempt")
+                continue
             try:
                 await self._connect()
                 if self._connected:
@@ -2061,6 +2070,8 @@ class DeviceManager:
                     return
             except Exception as e:
                 logger.error(f"Reconnect attempt {attempt} failed: {e}")
+            finally:
+                self._reconnect_lock.release()
 
         logger.error("Failed to reconnect after 3 attempts")
 
@@ -2070,7 +2081,12 @@ class DeviceManager:
         try:
             if self.mc:
                 try:
-                    await self.mc.disconnect()
+                    # A dead socket can make disconnect() hang; don't let it
+                    # eat the caller's whole timeout before we even reconnect.
+                    await asyncio.wait_for(self.mc.disconnect(),
+                                           self._force_disconnect_timeout_sec)
+                except asyncio.TimeoutError:
+                    logger.debug("disconnect() during force-reconnect timed out")
                 except Exception as e:
                     logger.debug(f"disconnect() during force-reconnect raised: {e}")
             self.mc = None
@@ -2101,6 +2117,7 @@ class DeviceManager:
         if not self._reconnect_lock.acquire(blocking=False):
             logger.debug("force_reconnect skipped — another reconnect is in progress")
             return False
+        release_now = True
         try:
             now = time.time()
             since_last = now - self._last_force_reconnect_at
@@ -2116,10 +2133,18 @@ class DeviceManager:
             try:
                 return bool(future.result(timeout=timeout))
             except FuturesTimeoutError:
-                logger.error(f"force_reconnect did not complete within {timeout}s")
+                # The coroutine keeps running on the loop after we stop
+                # waiting. Keep the lock until it really ends, or the
+                # disconnect handler's backoff connects in parallel and the
+                # two connections tear each other down.
+                logger.error(f"force_reconnect did not complete within {timeout}s "
+                             f"(still running; other reconnects wait for it)")
+                release_now = False
+                future.add_done_callback(lambda _f: self._reconnect_lock.release())
                 return False
         finally:
-            self._reconnect_lock.release()
+            if release_now:
+                self._reconnect_lock.release()
 
     async def _sync_device_clock(self):
         """Set the device RTC from the host clock when it has drifted.
