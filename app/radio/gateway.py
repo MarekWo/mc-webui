@@ -50,6 +50,7 @@ class RadioGateway:
         self._reconnect_lock = threading.Lock()  # prevents concurrent force_reconnect calls
         self._last_force_reconnect_at: float = 0.0
         self._force_reconnect_cooldown_sec = 30.0  # cap reconnect attempts under fire
+        self._force_disconnect_timeout_sec = 5.0   # bound mc.disconnect() on a dead socket
         # mc.disconnect() fires DISCONNECTED; our handler runs its own
         # reconnect loop, which would race with _force_reconnect_async().
         # Flip this before the manual disconnect to suppress the race.
@@ -296,7 +297,12 @@ class RadioGateway:
         try:
             if self.mc:
                 try:
-                    await self.mc.disconnect()
+                    # A dead socket can make disconnect() hang; don't let it
+                    # eat the caller's whole timeout before we even reconnect.
+                    await asyncio.wait_for(self.mc.disconnect(),
+                                           self._force_disconnect_timeout_sec)
+                except asyncio.TimeoutError:
+                    logger.debug("disconnect() during force-reconnect timed out")
                 except Exception as e:
                     logger.debug(f"disconnect() during force-reconnect raised: {e}")
             self.mc = None
@@ -327,6 +333,7 @@ class RadioGateway:
         if not self._reconnect_lock.acquire(blocking=False):
             logger.debug("force_reconnect skipped — another reconnect is in progress")
             return False
+        release_now = True
         try:
             now = time.time()
             since_last = now - self._last_force_reconnect_at
@@ -342,10 +349,18 @@ class RadioGateway:
             try:
                 return bool(future.result(timeout=timeout))
             except FuturesTimeoutError:
-                logger.error(f"force_reconnect did not complete within {timeout}s")
+                # The coroutine keeps running on the loop after we stop
+                # waiting. Keep the lock until it really ends, or the
+                # disconnect handler's backoff connects in parallel and the
+                # two connections tear each other down.
+                logger.error(f"force_reconnect did not complete within {timeout}s "
+                             f"(still running; other reconnects wait for it)")
+                release_now = False
+                future.add_done_callback(lambda _f: self._reconnect_lock.release())
                 return False
         finally:
-            self._reconnect_lock.release()
+            if release_now:
+                self._reconnect_lock.release()
 
     async def _liveness_watcher_loop(self):
         """Watch for stale RX and self-heal via force_reconnect().

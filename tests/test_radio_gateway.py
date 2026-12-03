@@ -160,3 +160,48 @@ def test_stop_during_startup_retries_ends_the_loop():
     assert started.wait(5)
     assert gw.stop(timeout=3) is True
     assert not gw.thread.is_alive()
+
+
+def test_timed_out_force_reconnect_keeps_the_lock_until_it_ends(gateway):
+    """Seen on the test server 2026-12-03: force_reconnect gave up waiting
+    after 20 s, released the lock while its connect was still running, and
+    the disconnect handler's backoff connected in parallel - the two
+    connections then tore each other down."""
+    release = threading.Event()
+    connects = []
+
+    async def slow_connect():
+        connects.append(1)
+        while not release.is_set():
+            await asyncio.sleep(0.01)
+        gateway.mc = RecordingMC()
+        gateway.connected = True
+    gateway.connect = slow_connect
+
+    assert gateway.force_reconnect(timeout=0.1) is False
+    # Still connecting: nobody else may take the lock meanwhile.
+    assert not gateway._reconnect_lock.acquire(blocking=False)
+    release.set()
+    for _ in range(500):
+        if gateway._reconnect_lock.acquire(blocking=False):
+            gateway._reconnect_lock.release()
+            break
+        threading.Event().wait(0.01)
+    else:
+        pytest.fail('lock never released after the forced connect ended')
+    assert gateway.connected
+    assert connects == [1]
+
+
+def test_force_reconnect_does_not_hang_on_a_dead_disconnect(gateway):
+    gateway.mc = RecordingMC(hang=True)
+    gateway._force_disconnect_timeout_sec = 0.05
+
+    async def connect():
+        gateway.mc = RecordingMC()
+        gateway.connected = True
+    gateway.connect = connect
+
+    assert gateway.force_reconnect(timeout=5) is True
+    assert gateway._reconnect_lock.acquire(blocking=False)
+    gateway._reconnect_lock.release()
