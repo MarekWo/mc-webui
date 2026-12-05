@@ -355,6 +355,7 @@
             "type": "string"
           },
           "first_seen": {
+            "description": "Unix seconds (server clock)",
             "nullable": true,
             "type": "integer"
           },
@@ -375,6 +376,7 @@
             "type": "integer"
           },
           "last_seen": {
+            "description": "Unix seconds (server clock)",
             "nullable": true,
             "type": "integer"
           },
@@ -944,6 +946,7 @@
             "type": "integer"
           },
           "last_seen_at": {
+            "description": "Unix seconds (updated at most every few minutes)",
             "nullable": true,
             "type": "integer"
           },
@@ -1306,7 +1309,7 @@
             "type": "string"
           },
           "sender_ts": {
-            "description": "The clock of the sender",
+            "description": "Unix seconds on the clock of the sender (may be far off)",
             "nullable": true,
             "type": "integer"
           },
@@ -1608,14 +1611,19 @@
         "type": "object"
       },
       "NotifyFrame": {
-        "description": "Body of a live-only {\"type\": \"notify\", \"notify\": ...} frame on /api/v1/ws",
+        "description": "Body of a {\"type\": \"notify\", \"notify\": ...} frame on /api/v1/ws and an item of GET /notifications",
         "properties": {
           "conversation": {
             "nullable": true,
             "type": "string"
           },
+          "cursor": {
+            "description": "Revision 3 (feature notify.cursor): the position right after this alert in the event log. In GET /notifications items and in the frames of a notify-mode /api/v1/ws only (not in live frames of the full stream). Resume or page from it to get each alert once. A notification cursor: it skips events, so never use it as a /sync cursor of a cache",
+            "maxLength": 256,
+            "type": "string"
+          },
           "message": {
-            "description": "cm:<id> | dm:<id>",
+            "description": "cm:<id> | dm:<id>. Unique per radio: de-duplicate alerts by (radio, message)",
             "type": "string"
           },
           "preview": {
@@ -1639,6 +1647,11 @@
             ],
             "type": "object"
           },
+          "radio": {
+            "description": "Revision 3 (feature notify.radio): public key of the radio the message came in on, as radio in /sync and X-MC-Radio; null before its first connect. Absent from older servers",
+            "nullable": true,
+            "type": "string"
+          },
           "reason": {
             "description": "room: a post in a room server (R18)",
             "enum": [
@@ -1659,6 +1672,7 @@
             "type": "string"
           },
           "ts": {
+            "description": "Unix seconds: when the server received the message (as Message.ts; SyncEvent.ts is in milliseconds)",
             "nullable": true,
             "type": "integer"
           },
@@ -1747,6 +1761,7 @@
             "type": "string"
           },
           "finished_at": {
+            "description": "Unix seconds; null while running",
             "nullable": true,
             "type": "number"
           },
@@ -1830,6 +1845,7 @@
             "type": "string"
           },
           "finished_at": {
+            "description": "Unix seconds; null while running",
             "nullable": true,
             "type": "number"
           },
@@ -1949,6 +1965,7 @@
             "type": "string"
           },
           "finished_at": {
+            "description": "Unix seconds; null while running",
             "nullable": true,
             "type": "number"
           },
@@ -2074,6 +2091,7 @@
             "type": "string"
           },
           "expires_at": {
+            "description": "Unix seconds",
             "type": "integer"
           },
           "role": {
@@ -2957,6 +2975,7 @@
             "type": "boolean"
           },
           "logged_in_at": {
+            "description": "Unix seconds (server clock)",
             "nullable": true,
             "type": "number"
           },
@@ -3315,13 +3334,18 @@
             "type": "string"
           },
           "status": {
-            "description": "unsupported: this firmware or board does not have it",
+            "description": "value: read, see value; unsupported: this firmware or board does not have it; failed: see error. Code generators: the wire string value stays; x-enum-varnames names its constant hasValue",
             "enum": [
               "value",
               "unsupported",
               "failed"
             ],
-            "type": "string"
+            "type": "string",
+            "x-enum-varnames": [
+              "hasValue",
+              "unsupported",
+              "failed"
+            ]
           },
           "value": {
             "description": "As the CLI writes it",
@@ -3695,7 +3719,7 @@
             "type": "boolean"
           },
           "last_login_at": {
-            "description": "Owners only",
+            "description": "Unix seconds. Owners only",
             "nullable": true,
             "type": "integer"
           },
@@ -9144,7 +9168,7 @@
     },
     "/api/v1/ws": {
       "get": {
-        "description": "A WebSocket (JSON text frames). Not callable as plain HTTP (400).\n\n1. Connect to ws(s)://<server>/api/v1/ws. Past a connection limit it closes\n   1013 (retry later): sockets before their auth frame 8 in all and 4 per\n   address, 8 per address in all, and the long-lived limit of the server,\n   of which viewers get half. For a handshake that carries a valid X-MC-Token\n   (recommended for apps) or session cookie only the last one applies; the\n   auth frame is needed all the same. A browser page of another origin is closed 1008.\n2. With auth on, send within 3 s {\"type\": \"auth\", \"token\": \"<device token>\"}\n   (apps) or {\"type\": \"auth\", \"csrf\": \"<CSRF value>\"} (a browser page; the\n   session cookie travels with the handshake). Anything else, a bad\n   credential or nothing in time: close 4001. With auth off nothing is\n   needed (an auth frame is ignored). The server answers\n   {\"type\": \"ready\", \"role\": \"owner|viewer\", \"auth\": \"on|off\", \"ping_interval\": 25,\n   \"radio\": \"<public key>|null\"}.\n3. Within 10 s (else 1008) send {\"type\": \"resume\", \"cursor\": \"<cursor>\"} with the cursor of /sync or\n   of the last event received. The server replays the events after it as\n   {\"type\": \"event\", \"event\": <SyncEvent>} and then sends\n   {\"type\": \"caught_up\", \"cursor\": \"<cursor>\"}. Without a usable cursor it\n   sends {\"type\": \"resync_required\", \"cursor\": \"<head>\", \"reason\", \"radio\"} first\n   (as in /sync): keep that cursor, re-read the resources. Nothing is lost or repeated between the\n   replay and the live events. A replay longer than 20 pages of /sync is\n   cut with 4008: catch up with /sync, then resume.\n4. Live frames: event (as above; viewers do not get owner-only types, see\n   /sync), and for owners {\"type\": \"operation\", \"event\":\n   \"operation.started|operation.progress|operation.finished\", \"operation\":\n   <Operation>} (<OperationProgress> in operation.progress: with info); the client that started an operation also gets\n   {\"type\": \"operation.result\", \"operation\": <OperationWithResult>} (never for\n   sensitive kinds: read those with GET /operations/{id});\n   {\"type\": \"device_status\", \"status\": {\"connected\": <bool>}};\n   {\"type\": \"notify\", \"notify\": <NotifyFrame>} for an incoming message that\n   calls for attention (R17: decided on the server from the channel's mute\n   and notification profile; every DM; room posts unless the room is muted\n   or the post is part of the backlog a room re-sends after a login). Live only: not in /sync, no cursor,\n   nothing replayed after a reconnect (GET /notifications?since=). Viewers get only\n   what they may read; a paired device with notifications off gets none.\n   {\"type\": \"ping\"} is answered {\"type\": \"pong\"}; unexpected frames get\n   {\"type\": \"error\", \"code\", \"message\"}. The server pings at protocol level\n   every 25 s and closes 1008 without a pong. Client frames are at most 4096\n   bytes (1009); one that keeps sending without reading is closed 1008.\n\nClose codes: 1001 server shutting down; 1008 origin or missing pong; 1009\nframe too big; 1011 internal error; 1013 busy; 4001 authentication failed\nor the credential was revoked (do not retry with it); 4008 lagging (the\nclient did not keep up or stopped reading for 10 s: catch up with /sync from\nthe last cursor and resume); 4009 the\nevent log changed (radio swapped or restored: resync).",
+        "description": "A WebSocket (JSON text frames). Not callable as plain HTTP (400).\n\n1. Connect to ws(s)://<server>/api/v1/ws. Past a connection limit it closes\n   1013 (retry later): sockets before their auth frame 8 in all and 4 per\n   address, 8 per address in all, and the long-lived limit of the server,\n   of which viewers get half. For a handshake that carries a valid X-MC-Token\n   (recommended for apps) or session cookie only the last one applies; the\n   auth frame is needed all the same. A browser page of another origin is closed 1008.\n2. With auth on, send within 3 s {\"type\": \"auth\", \"token\": \"<device token>\"}\n   (apps) or {\"type\": \"auth\", \"csrf\": \"<CSRF value>\"} (a browser page; the\n   session cookie travels with the handshake). Anything else, a bad\n   credential or nothing in time: close 4001. With auth off nothing is\n   needed (an auth frame is ignored). The server answers\n   {\"type\": \"ready\", \"role\": \"owner|viewer\", \"auth\": \"on|off\", \"ping_interval\": 25,\n   \"radio\": \"<public key>|null\"}.\n3. Within 10 s (else 1008) send {\"type\": \"resume\", \"cursor\": \"<cursor>\"} with the cursor of /sync or\n   of the last event received. The server replays the events after it as\n   {\"type\": \"event\", \"event\": <SyncEvent>} and then sends\n   {\"type\": \"caught_up\", \"cursor\": \"<cursor>\"}. Without a usable cursor it\n   sends {\"type\": \"resync_required\", \"cursor\": \"<head>\", \"reason\", \"radio\"} first\n   (as in /sync): keep that cursor, re-read the resources. Nothing is lost or repeated between the\n   replay and the live events. A replay longer than 20 pages of /sync is\n   cut with 4008: catch up with /sync, then resume.\n   Optional fields of resume (revision 3; features ws.notify_mode and\n   ws.ping_interval): \"mode\": \"all\" (the default, everything below) or\n   \"notify\", and, with \"notify\" only, \"ping_interval\": <integer seconds>.\n   As on an older server, an unknown mode gives the full stream and a\n   ping_interval that is not an integer, or outside notify mode, is\n   ignored. An older server ignores both fields and streams everything:\n   check the features, or that caught_up says \"mode\": \"notify\".\n3a. Notify mode, for a background service that only shows alerts. Use a\n   notification cursor here, not the cursor of the app's /sync cache: the\n   one of the last alert or caught_up/pong of a notify socket, or the\n   cursor of GET /notifications. The server sends the alerts after the\n   cursor as {\"type\": \"notify\", \"notify\": <NotifyFrame>} (the items of GET\n   /notifications?since=<cursor>, same rules and device switches; each\n   with its cursor), then {\"type\": \"caught_up\", \"cursor\", \"mode\": \"notify\",\n   \"ping_interval\": <s>}. Live: one notify frame per alert, sent once the\n   message is stored (each with its cursor), and nothing else unasked: no\n   event, operation, operation.result or device_status frames. A ping is\n   answered {\"type\": \"pong\", \"cursor\": <cursor>}: the position the alerts\n   have been sent up to, so a quiet socket keeps a fresh resume point.\n   Resuming from the newest cursor received gives every alert exactly once\n   (an alert read meanwhile elsewhere is not sent; de-duplicating by\n   (radio, message) costs nothing). Without a usable cursor:\n   resync_required (as above, no alerts replayed) and caught_up; continue\n   from that cursor. Far behind (more than about 20000 events to scan): the\n   alerts of the first 20000 or so, then {\"type\": \"progress\", \"cursor\"} (how\n   far they were sent) and close 4008: resume from that cursor (or page\n   GET /notifications from it). Rules of the alerts are those of GET\n   /notifications: a room's re-sent backlog counts as old when it was more\n   than 15 minutes old on arrival (live frames of the full stream use the\n   room login time). ping_interval is honoured for paired devices (device\n   tokens) only, others get 25; it is clamped\n   to 25..300 s and takes effect after the next server ping; the server\n   then closes 1008 when a ping stays unanswered for that long, so a dead\n   peer is noticed within twice it. Behind a proxy with an idle timeout\n   (nginx's default is 60 s) keep your own ping frames shorter than that\n   timeout. A new notify socket of the same paired device closes the older\n   one with 4010.\n4. Live frames: event (as above; viewers do not get owner-only types, see\n   /sync), and for owners {\"type\": \"operation\", \"event\":\n   \"operation.started|operation.progress|operation.finished\", \"operation\":\n   <Operation>} (<OperationProgress> in operation.progress: with info); the client that started an operation also gets\n   {\"type\": \"operation.result\", \"operation\": <OperationWithResult>} (never for\n   sensitive kinds: read those with GET /operations/{id});\n   {\"type\": \"device_status\", \"status\": {\"connected\": <bool>}};\n   {\"type\": \"notify\", \"notify\": <NotifyFrame>} for an incoming message that\n   calls for attention (R17: decided on the server from the channel's mute\n   and notification profile; every DM; room posts unless the room is muted\n   or the post is part of the backlog a room re-sends after a login). Live only: not in /sync, no cursor,\n   nothing replayed after a reconnect (GET /notifications?since=). Viewers get only\n   what they may read; a paired device with notifications off gets none.\n   {\"type\": \"ping\"} is answered {\"type\": \"pong\"}; unexpected frames get\n   {\"type\": \"error\", \"code\", \"message\"}. The server pings at protocol level\n   every 25 s and closes 1008 without a pong. Client frames are at most 4096\n   bytes (1009); one that keeps sending without reading is closed 1008.\n\nClose codes: 1001 server shutting down; 1008 origin or missing pong; 1009\nframe too big; 1011 internal error; 1013 busy; 4001 authentication failed\nor the credential was revoked (do not retry with it); 4008 lagging (the\nclient did not keep up or stopped reading for 10 s: catch up with /sync from\nthe last cursor and resume); 4009 the\nevent log changed (radio swapped or restored: resync); 4010 replaced by a newer\nnotify-mode socket of the same paired device (do not reconnect this one).",
         "operationId": "openEventStream",
         "responses": {
           "101": {

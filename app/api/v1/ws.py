@@ -21,6 +21,15 @@ Protocol (also in the OpenAPI document):
    ``{"type": "resync_required", "cursor", "reason", "radio"}`` (keep it, re-read the
    resources) and then caught_up. No event is lost or repeated between the
    replay and the live stream.
+   With ``"mode": "notify"`` (API revision 3) the socket carries alerts
+   only: the notify frames of GET /notifications after the cursor (each with
+   its own ``cursor``), then ``caught_up`` with ``mode`` and
+   ``ping_interval``; live, a notify frame per alert as its event is logged,
+   and no events, operations or device status. ``"ping_interval": <s>``
+   (notify mode, paired devices only, clamped to 25..300) slows the protocol
+   ping. A newer notify socket of the same paired device closes the older
+   one (4010). Far behind: ``{"type": "progress", "cursor"}``, then 4008.
+   Unknown modes and bad ping intervals are ignored, as an older server would.
 4. Live: ``event`` frames; for owners ``{"type": "operation", "event":
    "operation.started|progress|finished", "operation"}`` and, for the client
    that started it, ``{"type": "operation.result", "operation"}`` (never
@@ -32,7 +41,7 @@ Protocol (also in the OpenAPI document):
 Close codes: 1001 shutdown, 1008 origin or missing pong, 1009 frame too big,
 1013 busy, 4001 auth failed or credential revoked, 4008 lagging (resume
 from your cursor), 4009 the event log changed (radio swap or restore:
-resync).
+resync), 4010 replaced by a newer notify socket of the same device.
 """
 
 import json
@@ -47,9 +56,10 @@ from simple_websocket import ConnectionClosed
 from app.api.v1 import api_v1_bp
 from app.auth.guard import client_ip
 from app.auth.service import principal_key
+from app.services.notify_backlog import MAX_LIMIT as NOTIFY_PAGE, NotificationBacklog
 from app.services.sync import MAX_LIMIT, SyncService, make_cursor, radio_of
 from app.web import connections, sockets
-from app.web.ws_hub import CLOSE_LAGGING, CLOSE_LOG_CHANGED, CLOSE_REVOKED, WsClient
+from app.web.ws_hub import CLOSE_LAGGING, CLOSE_LOG_CHANGED, CLOSE_REVOKED, SCAN, WsClient
 
 logger = logging.getLogger(__name__)
 
@@ -66,6 +76,15 @@ PING_INTERVAL = 25
 MAX_MESSAGE = 4096
 MAX_FRAMES_PER_PASS = 10    # client frames handled before the next look at the queue
 MAX_REPLAY_PAGES = 20       # past that the client is sent to /sync (4008)
+MAX_NOTIFY_PAGES = 10       # notify mode: backlog pages per catch-up (each scans
+                            # up to 2000 events, as much as 20 /sync pages in all);
+                            # past that a progress frame, then 4008
+MODE_ALL = 'all'
+MODE_NOTIFY = 'notify'
+MODES = (MODE_ALL, MODE_NOTIFY)
+# A notify-mode socket may ask for a longer protocol ping (seconds): fewer
+# wake-ups of a phone; the server notices a dead peer after up to twice it.
+MAX_PING_INTERVAL = 300
 CLOSE_BUSY = 1013
 CLOSE_POLICY = 1008
 CLOSE_INTERNAL = 1011
@@ -231,8 +250,12 @@ def _serve(ws, held: _Held):
         _send(ws, {'type': 'ready', 'role': principal.role,
                    'auth': 'on' if guard.enabled else 'off', 'ping_interval': PING_INTERVAL,
                    'radio': radio_of(app.db)})
-        cursor = _wait_for_resume(ws, client)
-        if cursor is False:
+        resume = _wait_for_resume(ws, client)
+        if resume is False:
+            return
+        cursor, mode, ping = resume
+        if mode == MODE_NOTIFY:
+            _serve_notify(ws, app, hub, client, cursor, ping)
             return
         position = _replay(ws, app.db, hub, client, cursor)
         if position is None:
@@ -251,8 +274,23 @@ def _closed_by_server(ws, client: WsClient) -> bool:
     return True
 
 
+def _resume_options(msg: dict):
+    """(mode, ping interval or None) of a resume frame. Additive: what an
+    older server ignored is ignored here too (an unknown mode is the full
+    stream, a ping_interval outside notify mode or not an integer is
+    dropped); caught_up tells the client what it got."""
+    mode = msg.get('mode')
+    if not isinstance(mode, str) or mode not in MODES:
+        mode = MODE_ALL
+    ping = msg.get('ping_interval')
+    if mode != MODE_NOTIFY or isinstance(ping, bool) or not isinstance(ping, int):
+        return mode, None
+    return mode, min(max(ping, PING_INTERVAL), MAX_PING_INTERVAL)
+
+
 def _wait_for_resume(ws, client: WsClient):
-    """The cursor of the resume frame (None for none), or False when closed."""
+    """(cursor or None, mode, ping interval or None) of the resume frame, or
+    False when closed."""
     deadline = time.monotonic() + RESUME_TIMEOUT
     while True:
         if _closed_by_server(ws, client):
@@ -268,8 +306,9 @@ def _wait_for_resume(ws, client: WsClient):
         msg = _frame(raw)
         kind = msg.get('type') if msg else None
         if kind == 'resume':
+            options = _resume_options(msg)
             cursor = msg.get('cursor')
-            return cursor if isinstance(cursor, str) else None
+            return (cursor if isinstance(cursor, str) else None), options[0], options[1]
         if kind == 'ping':
             _send(ws, {'type': 'pong'})
         elif kind != 'auth':
@@ -363,6 +402,149 @@ def _live(ws, client: WsClient, position) -> None:
             kind = msg.get('type') if msg else None
             if kind == 'ping':
                 _send(ws, {'type': 'pong'})
+            elif kind != 'auth':
+                _send(ws, {'type': 'error', 'code': 'unexpected_message',
+                           'message': 'only ping is expected now'})
+        if not ws.connected:
+            return
+
+
+# -- notify mode ---------------------------------------------------------------------------
+#
+# A background service wants alerts, not the event stream (stage 4.1: on a
+# busy instance the stream is what keeps waking the phone). Such a socket
+# gets the alerts of GET /notifications, read from the event log after its
+# cursor: the missed ones on resume, then each new one as its
+# ``message.added`` event is logged. Every alert carries the cursor right
+# after its event, so a client that resumes from the last cursor it got gets
+# each alert once. Nothing else is sent unasked: no events, operations or
+# device status. Its ``pong`` carries the cursor as well.
+
+
+def _serve_notify(ws, app, hub, client: WsClient, cursor, ping) -> None:
+    client.notify_only = True
+    if not client.key.startswith('device:'):
+        # Only a paired device's socket is replaced by its next one (4010);
+        # any other one keeps the default, so a dead one frees its slot soon
+        ping = None
+    hub.load_notify_prefs(client)       # the catch-up follows the device's switches
+    backlog = NotificationBacklog(lambda: app.db, app.notifications, client.role)
+    first = backlog.page(cursor, NOTIFY_PAGE, enabled=client.notify_enabled,
+                         sound=client.notify_sound)
+    if first['resync_required']:
+        hub.register(client)
+        head = app.db.event_cursor()        # read after registering: nothing falls between
+        _send(ws, {'type': 'resync_required', 'cursor': make_cursor(head),
+                   'reason': first['resync_reason'], 'radio': radio_of(app.db)})
+        last = head
+    else:
+        last = _send_alerts(ws, backlog, first, client)
+        if last is None:
+            return
+        hub.register(client)
+        last = _scan(ws, backlog, last, client)
+        if last is None:
+            return
+    hub.replace_notify(client)
+    if _closed_by_server(ws, client):
+        return
+    position = _split(last)
+    items, closing = client.get(timeout=0)
+    position = _deliver_notify(ws, backlog, client, items, closing, position)
+    if position is None:
+        return
+    if ping is not None:
+        # simple-websocket reads it again after each ping: from the next one on
+        ws.ping_interval = ping
+    _send(ws, {'type': 'caught_up', 'cursor': _cursor(position), 'mode': MODE_NOTIFY,
+               'ping_interval': ping or PING_INTERVAL})
+    _live_notify(ws, backlog, client, position)
+
+
+def _cursor(position) -> str:
+    return make_cursor(f'{position[0]}.{position[1]}')
+
+
+def _send_alerts(ws, backlog, page, client: WsClient):
+    """Send the alerts of ``page`` and of the pages after it; the cursor
+    after the last one, or None when closed (past MAX_NOTIFY_PAGES: a
+    progress frame with the cursor the alerts were sent up to, then 4008)."""
+    pages, done = 0, None
+    while True:
+        if _closed_by_server(ws, client):
+            return None
+        if not ws.connected:
+            return None                     # the client left: stop scanning for it
+        pages += 1
+        if pages > MAX_NOTIFY_PAGES:
+            # Tell the client how far the scan got, so that its next resume
+            # starts there instead of scanning the same events again. Not
+            # the cursor of ``page``: its alerts were not sent
+            _send(ws, {'type': 'progress', 'cursor': done})
+            _close(ws, CLOSE_LAGGING, 'too far behind: resume from the progress cursor')
+            return None
+        if page['resync_required']:         # the log changed under us
+            _close(ws, CLOSE_LOG_CHANGED, 'log changed')
+            return None
+        for item in page['notifications']:
+            _send(ws, {'type': 'notify', 'notify': item})
+        done = page['cursor']
+        if not page['more']:
+            return done
+        page = backlog.page(page['cursor'], NOTIFY_PAGE, enabled=client.notify_enabled,
+                            sound=client.notify_sound)
+
+
+def _scan(ws, backlog, cursor: str, client: WsClient):
+    """The alerts after ``cursor`` up to the head of the log."""
+    page = backlog.page(cursor, NOTIFY_PAGE, enabled=client.notify_enabled,
+                        sound=client.notify_sound)
+    return _send_alerts(ws, backlog, page, client)
+
+
+def _deliver_notify(ws, backlog, client: WsClient, items, closing, position):
+    """Advance past queued positions; read the log for alerts where an event
+    may call for one. None when the socket was closed."""
+    if closing is not None:
+        _close(ws, *closing)
+        return None
+    log_id, seq = position
+    for item_log, item_seq, marker in items:
+        if item_log is None or item_seq is None:
+            continue                        # nothing else is queued for this client
+        if item_log != log_id:
+            _close(ws, CLOSE_LOG_CHANGED, 'log changed')
+            return None
+        if item_seq <= seq:
+            continue
+        if marker is SCAN:
+            last = _scan(ws, backlog, _cursor((log_id, seq)), client)
+            if last is None:
+                return None
+            last_log, last_seq = _split(last)
+            if last_log != log_id:
+                _close(ws, CLOSE_LOG_CHANGED, 'log changed')
+                return None
+            seq = max(seq, last_seq)
+        else:
+            seq = item_seq
+    return log_id, seq
+
+
+def _live_notify(ws, backlog, client: WsClient, position) -> None:
+    while True:
+        items, closing = client.get(timeout=1)
+        position = _deliver_notify(ws, backlog, client, items, closing, position)
+        if position is None:
+            return
+        for _ in range(MAX_FRAMES_PER_PASS):
+            raw = ws.receive(timeout=0)
+            if raw is None:
+                break
+            msg = _frame(raw)
+            kind = msg.get('type') if msg else None
+            if kind == 'ping':
+                _send(ws, {'type': 'pong', 'cursor': _cursor(position)})
             elif kind != 'auth':
                 _send(ws, {'type': 'error', 'code': 'unexpected_message',
                            'message': 'only ping is expected now'})

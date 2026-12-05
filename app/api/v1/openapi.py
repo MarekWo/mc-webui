@@ -77,7 +77,7 @@ OPERATION_FIELDS = {
     'target': {**NS, 'description': 'What it acts on (a contact, a path...)'},
     'state': {'type': 'string', 'enum': ['running', 'succeeded', 'failed', 'cancelled']},
     'created_at': {'type': 'number', 'description': 'Unix seconds'},
-    'finished_at': NN,
+    'finished_at': {**NN, 'description': 'Unix seconds; null while running'},
     'error': NS,
     'error_type': {**NS, 'description': 'Exception class name, e.g. RadioTimeout'},
     'cancellable': B,
@@ -133,7 +133,8 @@ SCHEMAS = {
         'id': I, 'name': S, 'role': ROLE,
         'paired_via': {'type': 'string', 'enum': ['code', 'password']},
         'created_at': {'type': 'integer', 'description': 'Unix seconds'},
-        'last_seen_at': NI, 'last_seen_ip': NS, 'user_agent': NS,
+        'last_seen_at': {**NI, 'description': 'Unix seconds (updated at most every few minutes)'},
+        'last_seen_ip': NS, 'user_agent': NS,
         'notify_enabled': {**B, 'description': 'Notifications for this device (R17)'},
         'notify_sound': {**B, 'description': 'Play a sound with them'},
     }),
@@ -164,10 +165,26 @@ SCHEMAS = {
         'reason': {'type': 'string', 'enum': ['channel', 'profile', 'dm', 'room'],
                    'description': 'room: a post in a room server (R18)'},
         'profile': nullable(obj({'id': S, 'name': NS})),
-        'conversation': NS, 'message': {**S, 'description': 'cm:<id> | dm:<id>'},
+        'conversation': NS, 'message': {**S, 'description': 'cm:<id> | dm:<id>. Unique per '
+                                        'radio: de-duplicate alerts by (radio, message)'},
         'title': S, 'sender': S, 'preview': {**S, 'description': 'At most 120 characters'},
-        'txt_type': I, 'ts': NI, 'sound': B,
-    }, description='Body of a live-only {"type": "notify", "notify": ...} frame on /api/v1/ws'),
+        'txt_type': I,
+        'ts': {**NI, 'description': 'Unix seconds: when the server received the message (as '
+               'Message.ts; SyncEvent.ts is in milliseconds)'},
+        'sound': B,
+        'radio': {**RADIO_KEY, 'description': 'Revision 3 (feature notify.radio): public key of '
+                  'the radio the message came in on, as radio in /sync and X-MC-Radio; null '
+                  'before its first connect. Absent from older servers'},
+        'cursor': {'type': 'string', 'maxLength': 256,
+                   'description': 'Revision 3 (feature notify.cursor): the position right after '
+                   'this alert in the event log. In GET /notifications items and in the frames of '
+                   'a notify-mode /api/v1/ws only (not in live frames of the full stream). '
+                   'Resume or page from it to get each alert once. A notification cursor: it '
+                   'skips events, so never use it as a /sync cursor of a cache'},
+    }, required=['reason', 'profile', 'conversation', 'message', 'title', 'sender', 'preview',
+                 'txt_type', 'ts', 'sound'],
+       description='Body of a {"type": "notify", "notify": ...} frame on /api/v1/ws and an item '
+                   'of GET /notifications'),
     'NotificationPage': obj({
         'notifications': {**array(ref('NotifyFrame')), 'description': 'Oldest first'},
         'cursor': {'type': 'string', 'maxLength': 256, 'description': 'since of the next page'},
@@ -188,7 +205,8 @@ SCHEMAS = {
     }),
     'PairingState': obj({
         'state': {'type': 'string', 'enum': ['pending', 'used', 'expired']},
-        'role': ROLE, 'device_name': NS, 'expires_at': I, 'device_id': NI,
+        'role': ROLE, 'device_name': NS,
+        'expires_at': {'type': 'integer', 'description': 'Unix seconds'}, 'device_id': NI,
     }),
     'PairingStatus': obj({'pairing': nullable(ref('PairingState'))}),
     'Cancelled': obj({'cancelled': I}),
@@ -237,7 +255,8 @@ SCHEMAS = {
                          'DM whose contact is unknown'},
         'kind': {'type': 'string', 'enum': ['channel', 'direct']},
         'ts': {'type': 'integer', 'description': 'Unix seconds, as received or sent'},
-        'sender_ts': {**NI, 'description': 'The clock of the sender'},
+        'sender_ts': {**NI, 'description': 'Unix seconds on the clock of the sender (may be '
+                      'far off)'},
         'text': S,
         'own': {'type': 'boolean', 'description': 'Sent from this radio'},
         'sender': {**NS, 'description': 'Sender name (channel messages)'},
@@ -319,7 +338,8 @@ SCHEMAS = {
         'type': {'type': 'integer', 'description': '1 chat, 2 repeater, 3 room, 4 sensor'},
         'flags': I, 'lat': NN, 'lon': NN,
         'last_advert': {**NI, 'description': 'Unix seconds'},
-        'first_seen': NI, 'last_seen': NI,
+        'first_seen': {**NI, 'description': 'Unix seconds (server clock)'},
+        'last_seen': {**NI, 'description': 'Unix seconds (server clock)'},
         'source': NS, 'out_path_len': NI,
         'protected': B, 'no_auto_flood': B, 'ignored': B, 'blocked': B,
         'conversation': S,
@@ -416,7 +436,7 @@ SCHEMAS = {
         'auto_login': {**B, 'description': 'Owners only: logged in again after a connect '
                        'and periodically (needs a saved password)'},
         'muted': {**B, 'description': 'Owners only: posts do not notify'},
-        'last_login_at': {**NI, 'description': 'Owners only'},
+        'last_login_at': {**NI, 'description': 'Unix seconds. Owners only'},
         'last_login_role': {**nullable({'type': 'string', 'enum': list(ROOM_ROLES)}),
                             'description': 'Owners only'},
         'session': {'allOf': [ref('RoomSession')], 'description': 'Owners only'},
@@ -715,6 +735,43 @@ WS_PROTOCOL = '''A WebSocket (JSON text frames). Not callable as plain HTTP (400
    (as in /sync): keep that cursor, re-read the resources. Nothing is lost or repeated between the
    replay and the live events. A replay longer than 20 pages of /sync is
    cut with 4008: catch up with /sync, then resume.
+   Optional fields of resume (revision 3; features ws.notify_mode and
+   ws.ping_interval): "mode": "all" (the default, everything below) or
+   "notify", and, with "notify" only, "ping_interval": <integer seconds>.
+   As on an older server, an unknown mode gives the full stream and a
+   ping_interval that is not an integer, or outside notify mode, is
+   ignored. An older server ignores both fields and streams everything:
+   check the features, or that caught_up says "mode": "notify".
+3a. Notify mode, for a background service that only shows alerts. Use a
+   notification cursor here, not the cursor of the app's /sync cache: the
+   one of the last alert or caught_up/pong of a notify socket, or the
+   cursor of GET /notifications. The server sends the alerts after the
+   cursor as {"type": "notify", "notify": <NotifyFrame>} (the items of GET
+   /notifications?since=<cursor>, same rules and device switches; each
+   with its cursor), then {"type": "caught_up", "cursor", "mode": "notify",
+   "ping_interval": <s>}. Live: one notify frame per alert, sent once the
+   message is stored (each with its cursor), and nothing else unasked: no
+   event, operation, operation.result or device_status frames. A ping is
+   answered {"type": "pong", "cursor": <cursor>}: the position the alerts
+   have been sent up to, so a quiet socket keeps a fresh resume point.
+   Resuming from the newest cursor received gives every alert exactly once
+   (an alert read meanwhile elsewhere is not sent; de-duplicating by
+   (radio, message) costs nothing). Without a usable cursor:
+   resync_required (as above, no alerts replayed) and caught_up; continue
+   from that cursor. Far behind (more than about 20000 events to scan): the
+   alerts of the first 20000 or so, then {"type": "progress", "cursor"} (how
+   far they were sent) and close 4008: resume from that cursor (or page
+   GET /notifications from it). Rules of the alerts are those of GET
+   /notifications: a room's re-sent backlog counts as old when it was more
+   than 15 minutes old on arrival (live frames of the full stream use the
+   room login time). ping_interval is honoured for paired devices (device
+   tokens) only, others get 25; it is clamped
+   to 25..300 s and takes effect after the next server ping; the server
+   then closes 1008 when a ping stays unanswered for that long, so a dead
+   peer is noticed within twice it. Behind a proxy with an idle timeout
+   (nginx's default is 60 s) keep your own ping frames shorter than that
+   timeout. A new notify socket of the same paired device closes the older
+   one with 4010.
 4. Live frames: event (as above; viewers do not get owner-only types, see
    /sync), and for owners {"type": "operation", "event":
    "operation.started|operation.progress|operation.finished", "operation":
@@ -738,7 +795,8 @@ frame too big; 1011 internal error; 1013 busy; 4001 authentication failed
 or the credential was revoked (do not retry with it); 4008 lagging (the
 client did not keep up or stopped reading for 10 s: catch up with /sync from
 the last cursor and resume); 4009 the
-event log changed (radio swapped or restored: resync).'''
+event log changed (radio swapped or restored: resync); 4010 replaced by a newer
+notify-mode socket of the same paired device (do not reconnect this one).'''
 
 PATHS[f'{V1}/ws'] = {'get': {
     'operationId': 'openEventStream', 'summary': 'Live events over a WebSocket',

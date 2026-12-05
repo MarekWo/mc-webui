@@ -43,34 +43,38 @@ class NotificationBacklog:
         db = self._db()
         cursor = parse_cursor(since)
         out, more, channels = [], False, {}
+        radio = radio_of(db)
         for scanned in range(MAX_SCAN_PAGES):
             page = db.read_events(cursor, SCAN_PAGE)
             if page.resync_required:
-                return self._answer(db, [], page.cursor, False, page.reason)
+                return self._answer(radio, [], page.cursor, False, page.reason)
             added = [e for e in page.events if e['type'] == 'message.added']
-            found = self._notifications(db, added, channels) if enabled else {}
+            found = self._notifications(db, added, channels, radio) if enabled else {}
             for e in page.events:
                 body = found.get(e['seq'])
                 if body is None:
                     continue
                 cursor = cursor_of(e)
-                out.append(dict(body, sound=sound))
+                # Resume point right after this alert (since of a next call,
+                # the cursor of a notify-mode /ws resume)
+                out.append(dict(body, sound=sound, cursor=make_cursor(cursor)))
                 if len(out) >= limit:
-                    return self._answer(db, out, cursor, cursor != page.cursor or page.more, None)
+                    return self._answer(radio, out, cursor, cursor != page.cursor or page.more,
+                                        None)
             cursor, more = page.cursor, page.more
             if not more:
                 break
-        return self._answer(db, out, cursor, more, None)
+        return self._answer(radio, out, cursor, more, None)
 
     @staticmethod
-    def _answer(db, items, cursor, more, reason) -> dict:
+    def _answer(radio, items, cursor, more, reason) -> dict:
         return {'notifications': items, 'cursor': make_cursor(cursor), 'more': more,
                 'resync_required': reason is not None, 'resync_reason': reason,
-                'radio': radio_of(db)}
+                'radio': radio}
 
     # -- one page of events ------------------------------------------------------
 
-    def _notifications(self, db, events, channels: Dict) -> Dict[int, dict]:
+    def _notifications(self, db, events, channels: Dict, radio=None) -> Dict[int, dict]:
         """{event seq: notify body} of the events that call for an alert."""
         cms = db.channel_messages_by_ids([int(e['id']) for e in events
                                           if e['kind'] == 'channel_message'])
@@ -96,7 +100,7 @@ class NotificationBacklog:
                 continue
             decision = evaluate(message, ctx, own)
             if decision.alerts:
-                body = self._dispatcher.notification(message, decision)
+                body = self._dispatcher.notification(message, decision, radio=radio)
                 body.pop('owner_only', None)       # the reads above filtered already
                 out[e['seq']] = body
         return out

@@ -420,8 +420,10 @@ def create_app(testing=False, database=None, manager=None, server_database=None,
     # R17: one notification decision per message, on the server. Built
     # before the database and the radio exist, so both are looked up late.
     from app.services.notifications import NotificationDispatcher
-    notifications = NotificationDispatcher(get_db=lambda: getattr(app, 'db', None),
-                                           own_name=runtime_config.get_device_name)
+    from app.services.sends import live_radio
+    notifications = NotificationDispatcher(
+        get_db=lambda: getattr(app, 'db', None), own_name=runtime_config.get_device_name,
+        radio=lambda: live_radio(getattr(app, 'device_manager', None)))
     app.notifications = notifications
     wire_event_subscribers(events, socketio, notifications)
     app.events = events

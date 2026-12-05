@@ -44,9 +44,12 @@ _STALE_TYPES = ('channel.', 'setting.changed')
 
 class NotificationDispatcher:
     def __init__(self, get_db: Callable[[], Any], own_name: Callable[[], str] = lambda: '',
-                 memo_size: int = 256):
+                 memo_size: int = 256, radio: Callable[[], Optional[str]] = lambda: None):
         self._get_db = get_db
         self._own_name = own_name
+        # The key of the radio on the line, from memory: notification() runs
+        # on the radio loop, which never reads SQLite
+        self._live_radio = radio
         self._lock = threading.Lock()
         self._ctx: Optional[NotifyContext] = None
         self._channels: Dict[int, dict] = {}
@@ -157,6 +160,13 @@ class NotificationDispatcher:
         ctx, _channels = self._context()
         return list(ctx.profiles.values())
 
+    def radio(self) -> Optional[str]:
+        """The key of the radio on the line, or None while unknown."""
+        try:
+            return (self._live_radio() or '').lower() or None
+        except Exception:
+            return None
+
     # -- decisions ---------------------------------------------------------
 
     def decide(self, message: dict) -> Decision:
@@ -192,11 +202,13 @@ class NotificationDispatcher:
         d = self.decide(message)
         return {'attention': d.attention, 'profile': d.profile_id}
 
-    def notification(self, message: dict, decision: Decision) -> dict:
+    def notification(self, message: dict, decision: Decision, radio: Any = False) -> dict:
         """The ``notify`` bus payload (the WS frame body, plus OWNER_ONLY).
 
         Self-contained: a client may get it before or after the matching
-        ``message.added`` event.
+        ``message.added`` event. ``radio``: the key of the radio the message
+        belongs to when the caller knows it (the backlog: its database's);
+        else the radio on the line.
         """
         is_dm = message.get('type') == 'dm'
         content = str(message.get('content') or '')
@@ -235,7 +247,9 @@ class NotificationDispatcher:
                        or message.get('sender') or ''),
             'preview': preview,
             'txt_type': message.get('txt_type', 0) or 0,
-            'ts': message.get('timestamp'),
+            'ts': _int(message.get('timestamp')),
+            # The radio this alert belongs to (one app cache per radio, J3)
+            'radio': self.radio() if radio is False else radio,
         }
         # Same reach as the message itself: a DM from a repeater, room server
         # or sensor, or a CLI text from anyone, reaches owners only.

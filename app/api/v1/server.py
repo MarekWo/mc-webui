@@ -14,7 +14,7 @@ from app.auth.guard import TOKEN_HEADER
 API_VERSION = 1
 # Grows with every additive change of v1 (J4). Clients still test features;
 # the revision is for messages ("update the server") and support.
-API_REVISION = 2
+API_REVISION = 3
 # Oldest app release this server still serves, or None: the server's half of
 # "which side must be updated". Set only when v1 drops something an app needs.
 MIN_APP = None
@@ -28,7 +28,9 @@ FEATURES = ['auth', 'pairing', 'openapi', 'sync', 'conversations', 'contacts', '
             'channels.write', 'regions', 'contacts.write', 'contacts.pending', 'contacts.paths',
             'blocklist', 'device.details', 'device.stats', 'device.configure', 'device.actions',
             'search', 'search.truncated', 'messages.at', 'notification_profiles.write', 'settings',
-            'repeaters']
+            'repeaters',
+            # revision 3
+            'ws.notify_mode', 'ws.ping_interval', 'notify.radio', 'notify.cursor']
 
 
 @api_v1_bp.route('/server', methods=['GET'])

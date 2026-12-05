@@ -464,3 +464,258 @@ def test_notify_frames_follow_role_and_device_switch(live):
         recv_until(quiet, 'notify', timeout=0.5)
     for ws in (owner, viewer, quiet):
         ws.close()
+
+
+# -- notify mode (API revision 3) ------------------------------------------------------------
+
+def ready_notify(app, cursor=None, role='owner', paired=None, **options):
+    paired = paired or token(app, role)
+    ws = connect(app)
+    send(ws, type='auth', token=paired['token'])
+    assert recv(ws)['type'] == 'ready'
+    send(ws, type='resume', cursor=cursor, mode='notify', **options)
+    return ws, paired
+
+
+def notifies(frames):
+    return [f['notify'] for f in frames if f['type'] == 'notify']
+
+
+def no_frame(ws, timeout=0.5):
+    with pytest.raises(AssertionError):
+        recv(ws, timeout)
+
+
+def test_notify_mode_catches_up_then_sends_alerts_only(live):
+    app = live()
+    db = app.db
+    db.upsert_channel(1, '#test', 'aa' * 16)
+    start = db.event_cursor()
+    missed = db.insert_channel_message(1, 'Kosu', 'missed', 1000)
+    ws, _ = ready_notify(app, cursor=start)
+    frames = recv_until(ws, 'caught_up')
+    assert [f['type'] for f in frames] == ['notify', 'caught_up']
+    alert = frames[0]['notify']
+    assert (alert['message'], alert['preview'], alert['ts'], alert['radio']) == (
+        f'cm:{missed}', 'missed', 1000, None)
+    assert alert['cursor'] == frames[1]['cursor'] == db.event_cursor()
+    assert frames[1] == {'type': 'caught_up', 'cursor': db.event_cursor(), 'mode': 'notify',
+                         'ping_interval': 25}
+    # No events, no live-only notify frames from the bus
+    db.mark_read('chan_9', 1)
+    app.device_manager.events.publish('new_message', {
+        'type': 'channel', 'channel_idx': 1, 'sender': 'Bob', 'content': 'bus only',
+        'id': 999, 'timestamp': 1})
+    no_frame(ws)
+    later = db.insert_channel_message(1, 'Kosu', 'live one', 1001)
+    frame = recv(ws)
+    assert frame['type'] == 'notify' and frame['notify']['message'] == f'cm:{later}'
+    assert frame['notify']['cursor'] == db.event_cursor()
+    db.mark_read('chan_10', 1)
+    send(ws, type='ping')
+    assert recv(ws) == {'type': 'pong', 'cursor': db.event_cursor()}
+    ws.close()
+
+
+def test_notify_mode_resume_from_an_alert_cursor_gives_each_alert_once(live):
+    app = live()
+    db = app.db
+    db.upsert_channel(1, '#test', 'aa' * 16)
+    start = db.event_cursor()
+    ws, paired = ready_notify(app, cursor=start)
+    recv_until(ws, 'caught_up')
+    db.insert_channel_message(1, 'Kosu', 'first', 1000)
+    first = recv(ws)['notify']
+    ws.close()
+    db.insert_channel_message(1, 'Kosu', 'second', 1001)
+    db.insert_channel_message(1, 'Kosu', 'third', 1002)
+    ws, _ = ready_notify(app, cursor=first['cursor'], paired=paired)
+    frames = recv_until(ws, 'caught_up')
+    assert [n['preview'] for n in notifies(frames)] == ['second', 'third']
+    ws.close()
+
+
+def test_notify_mode_and_the_full_stream_side_by_side(live):
+    app = live()
+    db = app.db
+    db.upsert_channel(1, '#test', 'aa' * 16)
+    full, paired = ready(app, cursor=db.event_cursor())
+    recv_until(full, 'caught_up')
+    quiet, _ = ready_notify(app, cursor=db.event_cursor(), paired=paired)
+    recv_until(quiet, 'caught_up')
+    db.mark_read('chan_1', 5)
+    db.insert_channel_message(1, 'Kosu', 'hello', 1000)
+    got = [recv(full), recv(full)]
+    assert [f['event']['type'] for f in got] == ['read_marker.moved', 'message.added']
+    assert recv(quiet)['notify']['preview'] == 'hello'
+    no_frame(quiet)
+    # A notify socket of the same device does not close the full stream
+    send(full, type='ping')
+    assert recv(full) == {'type': 'pong'}
+    full.close()
+    quiet.close()
+
+
+def test_notify_mode_without_a_cursor_resyncs_and_replays_nothing(live):
+    app = live()
+    app.db.upsert_channel(1, '#test', 'aa' * 16)
+    app.db.insert_channel_message(1, 'Kosu', 'old', 1000)
+    ws, _ = ready_notify(app)
+    frames = recv_until(ws, 'caught_up')
+    assert [f['type'] for f in frames] == ['resync_required', 'caught_up']
+    assert frames[0]['cursor'] == frames[1]['cursor'] == app.db.event_cursor()
+    assert frames[1]['mode'] == 'notify'
+    ws.close()
+
+
+def test_notify_mode_follows_role_and_device_switch(live):
+    app = live()
+    db = app.db
+    db.upsert_channel(1, '#test', 'aa' * 16)
+    db.upsert_contact('c2' * 32, 'Rpt', type=2)
+    start = db.event_cursor()
+    db.insert_direct_message('c2' * 32, 'in', 'cli reply', 1000, txt_type=1)
+    db.insert_channel_message(1, 'Kosu', 'for all', 1001)
+    owner, _ = ready_notify(app, cursor=start)
+    viewer, _ = ready_notify(app, cursor=start, role='viewer')
+    quiet_paired = token(app)
+    c = app.test_client()
+    c.environ_base['HTTP_X_MC_TOKEN'] = quiet_paired['token']
+    assert c.patch('/api/v1/notifications/settings', json={'enabled': False}).status_code == 200
+    quiet, _ = ready_notify(app, cursor=start, paired=quiet_paired)
+    assert [n['preview'] for n in notifies(recv_until(owner, 'caught_up'))] == ['cli reply', 'for all']
+    assert [n['preview'] for n in notifies(recv_until(viewer, 'caught_up'))] == ['for all']
+    assert notifies(recv_until(quiet, 'caught_up')) == []
+    for ws in (owner, viewer, quiet):
+        ws.close()
+
+
+@pytest.mark.parametrize('frame, mode, ping', [
+    ({'mode': 'nope'}, None, None),
+    ({'mode': ['notify']}, None, None),
+    ({'ping_interval': 60}, None, None),
+    ({'mode': 'notify', 'ping_interval': '60'}, 'notify', 25),
+    ({'mode': 'notify', 'ping_interval': True}, 'notify', 25),
+    ({'mode': 'notify', 'ping_interval': 60.5}, 'notify', 25),
+])
+def test_unknown_resume_options_are_ignored_as_before(live, frame, mode, ping):
+    """Additive: what a revision-2 server ignored is still ignored."""
+    app = live()
+    paired = token(app)
+    ws = connect(app)
+    send(ws, type='auth', token=paired['token'])
+    recv(ws)
+    send(ws, type='resume', cursor=None, **frame)
+    frames = recv_until(ws, 'caught_up')
+    assert [f['type'] for f in frames] == ['resync_required', 'caught_up']
+    assert frames[-1].get('mode') == mode and frames[-1].get('ping_interval') == ping
+    ws.close()
+
+
+def test_ping_interval_is_for_paired_devices_only(live):
+    app = live(auth='off')
+    ws = connect(app)
+    assert recv(ws)['type'] == 'ready'
+    send(ws, type='resume', cursor=None, mode='notify', ping_interval=200)
+    assert recv_until(ws, 'caught_up')[-1]['ping_interval'] == 25
+    ws.close()
+
+
+def test_far_behind_gets_a_progress_cursor_then_4008(live, monkeypatch, ws_module):
+    from app.services import notify_backlog
+    monkeypatch.setattr(ws_module, 'MAX_NOTIFY_PAGES', 2)
+    monkeypatch.setattr(ws_module, 'NOTIFY_PAGE', 1)
+    app = live()
+    db = app.db
+    db.upsert_channel(1, '#test', 'aa' * 16)
+    start = db.event_cursor()
+    ids = [db.insert_channel_message(1, 'Kosu', f'm{i}', 1000 + i) for i in range(4)]
+    ws, paired = ready_notify(app, cursor=start)
+    frames = []
+    code = None
+    try:
+        while True:
+            frames.append(recv(ws))
+    except simple_websocket.ConnectionClosed as e:
+        code = int(e.reason)
+    except AssertionError:
+        code = close_code(ws)
+    got = [f['notify']['message'] for f in frames if f['type'] == 'notify']
+    assert got == [f'cm:{ids[0]}', f'cm:{ids[1]}']
+    assert frames[-1] == {'type': 'progress', 'cursor': frames[-2]['notify']['cursor']}
+    assert code == 4008
+    assert notify_backlog.MAX_LIMIT >= 1
+    ws, _ = ready_notify(app, cursor=frames[-1]['cursor'], paired=paired)
+    rest = recv_until(ws, 'caught_up')
+    assert [n['message'] for n in notifies(rest)] == [f'cm:{ids[2]}', f'cm:{ids[3]}']
+    ws.close()
+
+
+@pytest.mark.parametrize('asked, given', [(1, 25), (25, 25), (120, 120), (10_000, 300),
+                                          (-5, 25)])
+def test_notify_ping_interval_is_clamped(live, asked, given):
+    app = live()
+    ws, _ = ready_notify(app, ping_interval=asked)
+    assert recv_until(ws, 'caught_up')[-1]['ping_interval'] == given
+    ws.close()
+
+
+def test_a_new_notify_socket_of_the_device_replaces_the_old_one(live):
+    app = live()
+    first, paired = ready_notify(app)
+    recv_until(first, 'caught_up')
+    full, _ = ready(app, paired=paired)
+    recv_until(full, 'caught_up')
+    second, _ = ready_notify(app, paired=paired)
+    recv_until(second, 'caught_up')
+    assert close_code(first) == 4010
+    for ws in (full, second):
+        send(ws, type='ping')
+        assert recv(ws)['type'] == 'pong'
+        ws.close()
+
+
+class PingCounter(Client):
+    """Records when protocol pings arrive (simple_websocket answers them itself)."""
+
+    def __init__(self, *args, **kwargs):
+        self.pings = []
+        super().__init__(*args, **kwargs)
+
+    def _handle_events(self):
+        import wsproto.events
+        original = self.ws.events
+
+        def events():
+            for event in original():
+                if isinstance(event, wsproto.events.Ping):
+                    self.pings.append(time.monotonic())
+                yield event
+        self.ws.events = events
+        try:
+            return super()._handle_events()
+        finally:
+            del self.ws.events
+
+
+def test_the_asked_ping_interval_reaches_the_protocol_pings(live, monkeypatch, ws_module):
+    """Pins simple-websocket 1.1.0: its reader thread reads ping_interval
+    again after each ping, so setting it after resume works from then on."""
+    monkeypatch.setitem(ws_module.SERVER_OPTIONS, 'ping_interval', 1)
+    monkeypatch.setattr(ws_module, 'PING_INTERVAL', 1)
+    app = live()
+    paired = token(app)
+    runs = {}
+    for name, options in (('default', {}), ('asked', {'ping_interval': 2})):
+        ws = PingCounter.connect(app.ws_url)
+        send(ws, type='auth', token=paired['token'])
+        recv(ws)
+        send(ws, type='resume', cursor=None, mode='notify', **options)
+        assert recv_until(ws, 'caught_up')[-1]['ping_interval'] == (options.get('ping_interval') or 1)
+        t0 = time.monotonic()
+        while time.monotonic() - t0 < 5.5:
+            ws.receive(0.2)
+        runs[name] = [b - a for a, b in zip(ws.pings, ws.pings[1:])]
+        ws.close()
+    assert len(runs['default']) >= 3 and max(runs['default']) < 1.6
+    assert 1 <= len(runs['asked']) <= 2 and min(runs['asked']) > 1.6

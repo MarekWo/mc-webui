@@ -9,6 +9,11 @@ never waits; a client whose queue is full is marked for closing with 4008
 Only the client's own handler thread sends and closes its socket. Revocation,
 overflow, a radio-DB change and shutdown only set ``closing``.
 
+A notify-mode client (resume with ``mode: "notify"``) gets only positions
+from the hub, marked ``SCAN`` where an alert may follow; its handler reads
+the alerts from the event log. It gets no live ``notify``, operation or
+device-status frames.
+
 No Flask here. Event rendering and the viewer filter are injected
 (app/services/sync.py), so this module stays testable without sockets.
 """
@@ -20,6 +25,7 @@ from typing import Any, Callable, Dict, Optional, Tuple
 CLOSE_LAGGING = 4008
 CLOSE_LOG_CHANGED = 4009
 CLOSE_REVOKED = 4001
+CLOSE_REPLACED = 4010
 CLOSE_SHUTDOWN = 1001
 
 OPERATION_TOPICS = ('operation.started', 'operation.progress', 'operation.finished')
@@ -28,6 +34,13 @@ TOPICS = ('sync.event', 'device_status', NOTIFY_TOPIC) + OPERATION_TOPICS
 
 # Payload key (bool) of a notify for owners only; mirrors app.events.bus.
 _OWNER_ONLY = 'owner_only'
+
+# Queue marker for a notify-mode client: an event that may call for an alert
+# (``message.added``). Its handler reads the alerts from the event log
+# (app/services/notify_backlog.py) instead of taking the live ``notify``
+# frames, so every alert it sends has the cursor of its event.
+SCAN = object()
+SCAN_TYPES = ('message.added',)
 
 
 class WsClient:
@@ -48,6 +61,10 @@ class WsClient:
         # notify it may see (its master switch is local).
         self.notify_enabled = True
         self.notify_sound = True
+        # resume with mode "notify": only alerts (from the event log) and
+        # cursor positions, no events, operations or device status
+        self.notify_only = False
+        self.order = 0                 # set by WsHub.register: later sockets are larger
 
     def offer(self, item) -> bool:
         """Queue ``item`` (log_id, seq, frame); False when closing or full."""
@@ -97,6 +114,7 @@ class WsHub:
         self._clients: Dict[int, WsClient] = {}
         self._lock = threading.Lock()
         self._subs = []
+        self._registered = 0
 
     # -- wiring ------------------------------------------------------------
 
@@ -117,9 +135,16 @@ class WsHub:
 
     def register(self, client: WsClient) -> None:
         with self._lock:
+            self._registered += 1
+            client.order = self._registered
             self._clients[id(client)] = client
         # Read the device's switches after registering: a change committed
         # meanwhile is either read here or applied by set_notify_prefs.
+        self.load_notify_prefs(client)
+
+    def load_notify_prefs(self, client: WsClient) -> None:
+        """Read the device's switches into ``client`` (also before
+        registering: a notify-mode catch-up must follow them)."""
         if self._notify_prefs is not None:
             try:
                 prefs = self._notify_prefs(client)
@@ -127,6 +152,26 @@ class WsHub:
                 prefs = None
             if prefs:
                 client.notify_enabled, client.notify_sound = prefs['enabled'], prefs['sound']
+
+    def replace_notify(self, client: WsClient) -> int:
+        """Close the other notify-mode sockets of the same paired device
+        (4010): with a long ping interval a socket that died silently would
+        hold its connection slot for minutes, and the device's new socket
+        supersedes it. Only device tokens: browser sessions and anonymous
+        clients have no single device behind their key."""
+        if not client.key.startswith('device:') or client.closing is not None:
+            return 0
+        reason = 'replaced by a newer notify socket of this device'
+        same = [c for c in self.clients()
+                if c is not client and c.notify_only and c.key == client.key
+                and c.closing is None]
+        if any(c.order > client.order for c in same):
+            # A newer one registered meanwhile: this one is the old one
+            client.request_close(CLOSE_REPLACED, reason)
+            return 0
+        for c in same:
+            c.request_close(CLOSE_REPLACED, reason)
+        return len(same)
 
     def unregister(self, client: WsClient) -> None:
         with self._lock:
@@ -148,14 +193,19 @@ class WsHub:
         elif topic == 'device_status':
             frame = json.dumps({'type': 'device_status', 'status': payload}, default=str)
             for c in self.clients():
-                c.offer((None, None, frame))
+                if not c.notify_only:
+                    c.offer((None, None, frame))
 
     def _fan_event(self, event: dict) -> None:
         log_id, seq, public = self._render(event)
         frame = json.dumps({'type': 'event', 'event': public}, default=str)   # once
         type_ = event.get('type', '')
+        scan = SCAN if type_ in SCAN_TYPES else None
         for c in self.clients():
-            if self._visible(c.role, type_):
+            if c.notify_only:
+                # Only the position, and whether to look for alerts
+                c.offer((log_id, seq, scan))
+            elif self._visible(c.role, type_):
                 c.offer((log_id, seq, frame))
             else:
                 # Still tell the client how far it got, so its cursor advances.
@@ -170,7 +220,8 @@ class WsHub:
         txt_type (belt and braces: the read model hides those from viewers),
         except a room post (txt_type 2, reason 'room') whose flag is off: the
         room is shared (R18). CLI texts (txt_type 1, 3) never reach viewers.
-        A device with notifications off gets none.
+        A device with notifications off gets none. A notify-mode client
+        gets none of these either: it reads its alerts from the event log.
         """
         if not isinstance(payload, dict):
             return
@@ -182,6 +233,8 @@ class WsHub:
         body = {k: v for k, v in payload.items() if k != _OWNER_ONLY}
         frames = {}
         for c in self.clients():
+            if c.notify_only:
+                continue
             if owner_only and c.role != 'owner':
                 continue
             if not c.notify_enabled:
@@ -208,7 +261,7 @@ class WsHub:
 
     def _fan_operation(self, topic: str, payload: dict) -> None:
         frame = json.dumps({'type': 'operation', 'event': topic, 'operation': payload}, default=str)
-        owners = [c for c in self.clients() if c.role == 'owner']
+        owners = [c for c in self.clients() if c.role == 'owner' and not c.notify_only]
         for c in owners:
             c.offer((None, None, frame))
         if topic != 'operation.finished' or self._operations is None:

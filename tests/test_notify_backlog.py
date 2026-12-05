@@ -208,4 +208,22 @@ def test_the_body_equals_the_live_frame(make_app, device, db):
     assert len(live) == 1
     missed = NotificationBacklog(lambda: db, app.notifications).page(start)['notifications']
     expected = {k: v for k, v in live[0].items() if k != 'owner_only'}
+    # Live: the radio on the line; missed: the radio of the database (the
+    # same once it has connected)
+    assert expected['radio'] == device.dm.radio_key and missed[0]['radio'] is None
+    missed[0]['radio'] = expected['radio']
+    # The backlog adds the resume point of each alert (revision 3)
+    assert missed[0].pop('cursor') == db.event_cursor()
     assert json.loads(json.dumps(missed)) == json.loads(json.dumps([dict(expected, sound=True)]))
+
+
+def test_items_carry_the_radio_and_their_own_cursor(env):
+    """Revision 3: notify.radio and notify.cursor."""
+    env.db.set_device_info('AB' * 32, 'Me')
+    channel(env.db, 'one')
+    after_one = env.db.event_cursor()
+    channel(env.db, 'two')
+    items = env.get()['notifications']
+    assert [n['radio'] for n in items] == ['ab' * 32] * 2
+    assert [n['cursor'] for n in items] == [after_one, env.db.event_cursor()]
+    assert env.texts(since=items[0]['cursor']) == ['two']

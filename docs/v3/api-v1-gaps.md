@@ -255,6 +255,13 @@ null, and `{"password": null}` forgets a room's password.
 | **J11** OpenAPI precision | **1.0** | S | free-form objects allow null values (a real `operation.finished` event broke the decoding of a whole `/sync` page); `type: object` next to nullable `allOf`; `null` listed in nullable enums; one schema for 200 and 202 of `POST /operations`; plain types instead of single-value enums; response enums documented as open. PATCH: generated clients cannot send an explicit null, so every "clear" also needs a value (`notify_profile: ""`) |
 | **J12** v1 error shape for 411 (and the gate's other refusals) | **1.0** | S | `{"error": {code, message}}` on `/api/v1/*` |
 
+Stage 4.2 (2026-12-05), answered in API revision 3: `RepeaterSettingRead.status`
+keeps its wire value `value` (renaming it would break v1); the schema adds
+`x-enum-varnames` (`hasValue`, `unsupported`, `failed`), which openapi-generator
+uses for the constant names, so `--enum-name-mappings value=...` is no longer
+needed. Time fields name their unit (unix seconds; only `SyncEvent.ts` is in
+milliseconds).
+
 ## 5. Recommendation
 
 1. **Build J1 to J12, G1 to G8** (one M/L step per area): without them a

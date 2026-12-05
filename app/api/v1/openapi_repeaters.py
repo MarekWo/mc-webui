@@ -66,7 +66,7 @@ SCHEMAS.update({
                  'description': 'Of a repeater: admin or guest'},
         'is_admin': B, 'permissions': NI,
         'node_time': {**NN, 'description': "The node's clock at the login, unix seconds"},
-        'logged_in_at': NN, 'password_saved': B,
+        'logged_in_at': {**NN, 'description': 'Unix seconds (server clock)'}, 'password_saved': B,
         'warning': {**NS, 'description': 'not_saved: save was asked for and not done: only the guest '
                     'role of a room, or a login with another password went unanswered in the '
                     'last two minutes, so this answer may be its. Log in again later to save'},
@@ -114,8 +114,14 @@ SCHEMAS.update({
     'RepeaterSettingsReadResult': obj({'fields': {
         'type': 'object', 'additionalProperties': ref('RepeaterSettingRead')}}),
     'RepeaterSettingRead': obj({
+        # The wire value 'value' stays (v1 is additive only). It clashes with
+        # the value getter of generated enum classes (dart-dio): the
+        # x-enum-varnames below name the constants (revision 3)
         'status': {'type': 'string', 'enum': ['value', 'unsupported', 'failed'],
-                   'description': 'unsupported: this firmware or board does not have it'},
+                   'x-enum-varnames': ['hasValue', 'unsupported', 'failed'],
+                   'description': 'value: read, see value; unsupported: this firmware or board '
+                   'does not have it; failed: see error. Code generators: the wire string '
+                   'value stays; x-enum-varnames names its constant hasValue'},
         'value': {**NS, 'description': 'As the CLI writes it'},
         'error': _FIELD_ERROR,
     }),

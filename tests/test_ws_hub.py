@@ -237,3 +237,68 @@ def test_signed_dm_that_is_not_a_room_post_stays_owner_only():
     hub.register(viewer)
     hub.on_bus('notify', note(reason='dm', txt_type=2, owner_only=False))
     assert frames(viewer) == []
+
+
+def test_notify_only_client_gets_positions_and_scan_markers_only():
+    """Revision 3: a notify-mode client reads its alerts from the event log,
+    so the hub gives it positions (SCAN where an alert may follow) and none
+    of the live notify, operation or device-status frames."""
+    ops = OperationRegistry(EventBus())
+    hub = WsHub(operations=ops)
+    quiet = client(key='device:1')
+    quiet.notify_only = True
+    full = client(key='device:2')
+    hub.register(quiet)
+    hub.register(full)
+    hub.on_bus('sync.event', ev(1, 'message.added'))
+    hub.on_bus('sync.event', ev(2, 'read_marker.moved'))
+    hub.on_bus('notify', {'reason': 'dm', 'message': 'dm:1'})
+    hub.on_bus('device_status', {'connected': True})
+    hub.on_bus('operation.started', {'id': 'x', 'state': 'running'})
+    items, closing = quiet.get(0)
+    assert closing is None
+    assert [(log, seq, marker is ws_hub.SCAN, marker) for log, seq, marker in items] == [
+        ('L1', 1, True, ws_hub.SCAN), ('L1', 2, False, None)]
+    kinds = [json.loads(f)['type'] for _, _, f in full.get(0)[0] if f is not None]
+    assert kinds == ['event', 'event', 'notify', 'device_status', 'operation']
+
+
+def test_replace_notify_closes_older_notify_sockets_of_the_same_device():
+    hub = WsHub()
+    old, new, full, other = (client(key='device:1'), client(key='device:1'),
+                             client(key='device:1'), client(key='device:2'))
+    for c, notify in ((old, True), (new, True), (full, False), (other, True)):
+        c.notify_only = notify
+        hub.register(c)
+    assert hub.replace_notify(new) == 1
+    assert old.closing == (ws_hub.CLOSE_REPLACED, 'replaced by a newer notify socket of this device')
+    assert new.closing is None and full.closing is None and other.closing is None
+
+
+@pytest.mark.parametrize('key', ['anonymous', 'auth_off', 'session:0123456789abcdef'])
+def test_replace_notify_leaves_clients_without_a_device_alone(key):
+    hub = WsHub()
+    a, b = client(key=key), client(key=key)
+    for c in (a, b):
+        c.notify_only = True
+        hub.register(c)
+    assert hub.replace_notify(b) == 0 and a.closing is None
+
+
+def test_racing_notify_sockets_of_a_device_never_close_each_other():
+    """Review finding: both registered before either replaced the other."""
+    hub = WsHub()
+    old, new = client(key='device:1'), client(key='device:1')
+    for c in (old, new):
+        c.notify_only = True
+        hub.register(c)
+    assert hub.replace_notify(new) == 1        # either order of the two calls
+    assert hub.replace_notify(old) == 0
+    assert old.closing[0] == ws_hub.CLOSE_REPLACED and new.closing is None
+    old2, new2 = client(key='device:2'), client(key='device:2')
+    for c in (old2, new2):
+        c.notify_only = True
+        hub.register(c)
+    assert hub.replace_notify(old2) == 0       # the older one closes itself
+    assert old2.closing[0] == ws_hub.CLOSE_REPLACED
+    assert hub.replace_notify(new2) == 0 and new2.closing is None
