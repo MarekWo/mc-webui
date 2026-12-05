@@ -149,6 +149,30 @@ fails, the fallback inside this ADR is a small native Kotlin service for the
 socket and notifications under the Flutter UI; option B is the fallback
 beyond that.
 
+### Measurement result (2026-12-05)
+
+Run on a Galaxy S20 FE (Android 13, One UI 5.1) and an Oppo (ColorOS 13) with
+a spike app (`flutter_foreground_task` 11.0.3, `remoteMessaging`, WebSocket in
+the service isolate, client ping, `/notifications` catch-up after every
+reconnect). Condition met, with changes:
+
+- **Samsung freezes the app despite the foreground service** unless it is
+  exempt from battery optimisation (FreecessController). Without the exemption
+  every alert still arrived once, through the catch-up, but only at Doze
+  maintenance windows (up to 56 minutes late). With it: 29 of 29 live over
+  5.2 h on battery with deep Doze, at most 0.3 s late. The wrapper's Kotlin
+  service was frozen the same way, so a Kotlin service would not help.
+- On Oppo the foreground service alone protects the process.
+- A wake lock does not replace the exemption: on Samsung it got the process
+  killed.
+
+Consequences for mc-app: ask for the exemption during set-up and show when it
+is missing; reconnect as soon as the network returns; keep the catch-up;
+consider a notify-only stream for the background service to cut wake-ups
+(battery cost not pinned down, upper bound about 1.2 %/h). Whether Play
+accepts the exemption permission for this app is not checked; the settings
+screen route needs no permission.
+
 ## Consequences
 
 - A new language and toolchain (Dart, Flutter SDK, Android SDK, desktop build
