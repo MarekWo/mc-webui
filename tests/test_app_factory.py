@@ -104,7 +104,7 @@ class TestProductionWiring:
             DeviceManager, 'start',
             lambda self: record.append(('device_start', callable(self.on_device_identity))))
         monkeypatch.setattr(main, '_start_device_name_watch',
-                            lambda: record.append('device_name_watch'))
+                            lambda notifications: record.append('device_name_watch'))
         monkeypatch.setattr(archiver, 'set_flask_app', lambda a: record.append('archiver_app'))
         monkeypatch.setattr(archiver, 'start_scheduler',
                             lambda: record.append('scheduler'))
