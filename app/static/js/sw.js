@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mc-webui-v11';
+const CACHE_NAME = 'mc-webui-v13';
 const ASSETS_TO_CACHE = [
     '/',
     '/static/css/style.css',
@@ -70,6 +70,10 @@ self.addEventListener('fetch', (event) => {
                 .then((cachedResponse) => {
                     return cachedResponse || fetch(event.request)
                         .then((response) => {
+                            // Only a real file may be cached. A proxy's 401 (e.g. Basic
+                            // Auth in front of the app) or any error page would otherwise
+                            // be served forever in place of the file.
+                            if (!response.ok) return response;
                             // Cache the fetched vendor file for future use
                             return caches.open(CACHE_NAME).then((cache) => {
                                 cache.put(event.request, response.clone());
