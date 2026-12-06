@@ -539,6 +539,8 @@ def create_app(testing=False, database=None, manager=None, server_database=None,
     # After the bridge (wired above) and the hub: delivery is in subscription
     # order, so the Socket.IO new_message goes out before its notify frame.
     notifications.attach(events, getattr(device_manager, 'events', None))
+    # R6: loaded here, off the radio loop, before any message can need it
+    notifications.prime()
     app.ws_hub = ws_hub
     from app.api.v1.ws import SERVER_OPTIONS
     app.config['SOCK_SERVER_OPTIONS'] = dict(SERVER_OPTIONS)
@@ -551,8 +553,10 @@ def create_app(testing=False, database=None, manager=None, server_database=None,
 
     # Pick the database file that belongs to the connected radio before the
     # connect sequence writes anything (device row, channels) into it.
-    device_manager.on_device_identity = lambda public_key: _migrate_db_to_pubkey(
-        db, public_key, registry=server_db.radios)
+    def _on_device_identity(public_key):
+        _migrate_db_to_pubkey(db, public_key, registry=server_db.radios)
+        notifications.invalidate()      # the file may have changed: reload off the loop
+    device_manager.on_device_identity = _on_device_identity
 
     # Start device connection in background (non-blocking)
     device_manager.start()
@@ -561,7 +565,7 @@ def create_app(testing=False, database=None, manager=None, server_database=None,
     if rooms is not None:
         rooms.start_periodic(config.MC_ROOM_RELOGIN_HOURS)
 
-    _start_device_name_watch()
+    _start_device_name_watch(notifications)
 
     # Start background scheduler (contact cleanup, message retention, backup).
     # init_*_schedule and the jobs themselves call api.get_*_settings(), which
@@ -612,7 +616,7 @@ def _log_retired_settings():
                            "password instead (docs/demo-mode.md)", name)
 
 
-def _start_device_name_watch():
+def _start_device_name_watch(notifications):
     """Once the device connects: runtime name, DB rename, device row."""
     # Update runtime config when the device connects
     def _wait_for_device_name():
@@ -634,6 +638,7 @@ def _start_device_name_watch():
                 # written: the check for a swapped radio reads that row.
                 if pubkey:
                     _migrate_db_to_pubkey(db, pubkey, registry=server_db.radios)
+                    notifications.invalidate()   # reload off the loop
 
                 # Ensure device info is stored in current DB
                 if device_manager.self_info:

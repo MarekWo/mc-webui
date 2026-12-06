@@ -17,12 +17,18 @@ with app/domain/notify_rules.py, and
 that was away uses unread counts, not a backlog of alerts.
 
 Shared state (audit section 13 answer 3: profiles, the profile per channel,
-channel mute) is cached and reloaded after a ``sync.event`` that may change
-it, or when the radio database is swapped. The reload reads SQLite on the
-publisher's thread, once after such a change; the hot path does not.
+channel mute, the channels) is cached. R6: ``new_message`` is published on
+the radio loop, which never waits on SQLite, so the cache is loaded off it:
+prime() at create_app, and a reload right after each change that may make it
+stale (a ``sync.event``, delivered on the writer thread, reloads there on the
+writer's connection; a radio-database switch reloads on its own thread). On
+the loop a cold or stale cache is never read from the database: the decision
+uses the last context (or fails open, before the first load), is not
+memoized, and a reload is queued on the writer.
 
 No Flask here: create_app passes the database getter and the own-name getter.
 """
+import asyncio
 import logging
 import threading
 from collections import OrderedDict
@@ -53,9 +59,12 @@ class NotificationDispatcher:
         self._lock = threading.Lock()
         self._ctx: Optional[NotifyContext] = None
         self._channels: Dict[int, dict] = {}
-        self._ctx_db = None              # the database the cache was read from
+        self._ctx_db = None              # (database, its file) the cache was read from
+        self._stale = False              # set by invalidate(); the context is kept
+                                         # for the loop until a reload replaces it
         self._gen = 0                    # bumped by invalidate(): a load that
                                          # raced with it is not kept
+        self._reload_pending = False     # a reload is queued for the loop's sake
         self._memo: 'OrderedDict[tuple, Decision]' = OrderedDict()
         self._memo_size = memo_size
         self._subs = []
@@ -95,29 +104,87 @@ class NotificationDispatcher:
     # -- context -----------------------------------------------------------
 
     def invalidate(self) -> None:
+        """The cached context may be stale. Reloaded here unless this thread
+        runs an asyncio loop (then queued on the writer): a ``sync.event`` is
+        delivered on the writer thread, so the next message finds it current."""
         with self._lock:
-            self._ctx = None
+            self._stale = True
             self._gen += 1
             self._memo.clear()
+        if _on_loop():
+            self._schedule_reload()
+        else:
+            self._context_gen()
+
+    def prime(self) -> None:
+        """Load the context now (create_app; a radio-database switch)."""
+        if _on_loop():
+            self._schedule_reload()
+        else:
+            self._context_gen()
+
+    def _schedule_reload(self) -> None:
+        """Reload off the loop: a job on the database's writer, or a thread
+        of its own when there is none. One at a time."""
+        db = self._get_db()
+        if db is None:
+            return                      # nothing to load from yet
+        with self._lock:
+            if self._reload_pending:
+                return
+            self._reload_pending = True
+        try:
+            submit = getattr(db, 'submit', None)
+            if callable(submit):
+                submit(self._reload)
+                return
+        except Exception:
+            pass
+        threading.Thread(target=self._reload, name='notify-context', daemon=True).start()
+
+    def _reload(self) -> None:
+        with self._lock:
+            self._reload_pending = False
+        try:
+            self._context_gen()
+        except Exception as e:
+            logger.warning(f"Notification context reload failed: {e}")
 
     def _context(self):
         ctx, channels, _gen = self._context_gen()
         return ctx, channels
 
     def _context_gen(self):
-        """(ctx, channels, generation). A load that failed is used once and
-        not cached: the next message tries again (review M1)."""
+        """(ctx, channels, generation); generation None: do not memoize.
+
+        A load that failed is used once and not cached: the next message tries
+        again (review M1). On the loop nothing is loaded (R6): the last
+        context, or an empty one, and a reload is queued."""
         db = self._get_db()
+        source = (db, _db_file(db))
         with self._lock:
-            if self._ctx is not None and db is self._ctx_db:
+            current = self._ctx is not None and source == self._ctx_db
+            if current and not self._stale:
                 return self._ctx, self._channels, self._gen
             gen = self._gen
+            if _on_loop():
+                # Another radio's context would mute the wrong channels:
+                # only this database's, else fail open
+                ctx, channels = ((self._ctx, self._channels) if current
+                                 else (NotifyContext(), {}))
+                loop_fallback = True
+            else:
+                loop_fallback = False
+        if loop_fallback:
+            self._schedule_reload()
+            return ctx, channels, None
         ctx, channels, ok = self._load(db)
         with self._lock:
             if ok and gen == self._gen:
-                if db is not self._ctx_db:
+                if source != self._ctx_db:
                     self._memo.clear()
-                self._ctx, self._channels, self._ctx_db = ctx, channels, db
+                self._ctx, self._channels, self._ctx_db = ctx, channels, source
+                self._stale = False
         return ctx, channels, (gen if ok else None)
 
     @staticmethod
@@ -259,6 +326,24 @@ class NotificationDispatcher:
             # reaches viewers when the room is shared with them
             out[OWNER_ONLY] = not message.get('room_shared')
         return out
+
+
+def _on_loop() -> bool:
+    """True on a thread running an asyncio loop (the test guard_loop uses)."""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return False
+    return True
+
+
+def _db_file(db):
+    # The radio database is re-pointed in place at device connect (main.py
+    # _choose_radio_db): the same object, another file
+    try:
+        return str(db.db_path) if db is not None else None
+    except Exception:
+        return None
 
 
 def _int(v):

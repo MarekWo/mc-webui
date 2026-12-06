@@ -33,17 +33,9 @@ def dm_event(text, prefix=PREFIX, sender_timestamp=1764000000 - 10):
         'text': text})
 
 
-def warm(app):
-    """Load the notification dispatcher's context off the radio loop. A cold
-    one is loaded by the first resolved DM's new_message on the loop, which
-    the R6 guard of the suite refuses (a separate, older matter)."""
-    app.notifications._context()
-    return app
-
-
 @pytest.fixture
 def owner(make_app, device):
-    return warm(make_app(manager=device.dm, auth='off')).test_client()
+    return make_app(manager=device.dm, auth='off').test_client()
 
 
 def get(client, path, status=200, **query):
