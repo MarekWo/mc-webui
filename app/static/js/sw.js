@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mc-webui-v12';
+const CACHE_NAME = 'mc-webui-v13';
 // Pages are not precached: with auth (3.0) '/' may be the login page, and a
 // cached copy of it would outlive the session.
 const ASSETS_TO_CACHE = [
@@ -69,6 +69,10 @@ self.addEventListener('fetch', (event) => {
                 .then((cachedResponse) => {
                     return cachedResponse || fetch(event.request)
                         .then((response) => {
+                            // Only a real file may be cached. A proxy's 401 (e.g. Basic
+                            // Auth in front of the app) or any error page would otherwise
+                            // be served forever in place of the file.
+                            if (!response.ok) return response;
                             // Cache the fetched vendor file for future use
                             return caches.open(CACHE_NAME).then((cache) => {
                                 cache.put(event.request, response.clone());

@@ -615,12 +615,28 @@ function startResyncHeartbeat() {
 }
 
 /**
+ * Let the DM iframe mark what it held back, now that the app is in front again.
+ */
+function flushPendingDmFrameRead() {
+    try {
+        const frameWin = document.getElementById('dmFrame')?.contentWindow;
+        if (frameWin && typeof frameWin.flushPendingDmRead === 'function') {
+            frameWin.flushPendingDmRead();
+        }
+    } catch (e) {
+        console.warn('Could not reach the DM frame:', e);
+    }
+}
+
+/**
  * Called by the Android wrapper from onResume. The WebView is not guaranteed
  * to fire visibilitychange for an Activity coming back to the foreground, so
  * the wrapper says so itself.
  */
 window.__mcAppResumed = function() {
     notificationBacklog.clear();
+    flushPendingChannelRead();
+    flushPendingDmFrameRead();
     if (chatSocket && !chatSocket.connected) chatSocket.connect();
     resyncFromServer('app resumed');
 };
@@ -689,7 +705,9 @@ function connectChatSocket() {
             // only a passing message counts, as the next poll will report.
             const onOpenChannel = data.channel_idx === currentChannelIdx;
             const countsAsUnread = messageAttention(data) !== 'quiet';
-            if (!onOpenChannel && countsAsUnread) {
+            // The open channel counts too while nobody is looking at it
+            const unseenOnOpen = onOpenChannel && !data.is_own && !isChannelViewVisible();
+            if ((!onOpenChannel || unseenOnOpen) && countsAsUnread) {
                 unreadCounts[data.channel_idx] = (unreadCounts[data.channel_idx] || 0) + 1;
                 updateUnreadBadges();
             }
@@ -909,6 +927,9 @@ document.addEventListener('visibilitychange', function() {
     // Back in front of the user, so the pile of unseen messages behind each
     // notification tag starts again from zero
     notificationBacklog.clear();
+
+    // ...and whatever arrived on the open channel while away is being read now
+    flushPendingChannelRead();
 
     // App became visible again, force viewport recalculation
     console.log('App became visible, recalculating viewport');
@@ -1386,10 +1407,11 @@ function displayMessages(messages) {
 
     lastMessageCount = messages.length;
 
-    // Mark current channel as read (update last seen timestamp to latest message)
+    // Mark current channel as read (update last seen timestamp to latest
+    // message) - once somebody can actually see it
     if (messages.length > 0 && !currentArchiveDate) {
         const latestTimestamp = Math.max(...messages.map(m => m.timestamp));
-        markChannelAsRead(currentChannelIdx, latestTimestamp);
+        markChannelAsReadWhenVisible(currentChannelIdx, latestTimestamp);
     }
 
     // Backfill raw-resend buttons on own messages — handles the case where
@@ -1444,7 +1466,7 @@ function appendMessageFromSocket(data) {
 
     // Update last message count and read status
     lastMessageCount++;
-    markChannelAsRead(currentChannelIdx, msg.timestamp);
+    markChannelAsReadWhenVisible(currentChannelIdx, msg.timestamp);
 }
 
 // Cap on ids per /api/messages/meta request, to keep the query string short.
@@ -6194,6 +6216,51 @@ async function markChannelAsRead(channelIdx, timestamp) {
     await saveChannelReadStatus(channelIdx, timestamp);
     updateUnreadBadges();
 }
+
+/**
+ * Whether the open channel is in front of the user: the tab is not in the
+ * background and no full-screen panel (DMs, contacts, console...) covers it.
+ */
+function isChannelViewVisible() {
+    if (document.visibilityState !== 'visible') return false;
+    return !document.querySelector('.modal.show .modal-fullscreen');
+}
+
+// The newest message that arrived while nobody was looking: {channelIdx, timestamp}
+let pendingChannelRead = null;
+
+/**
+ * Mark a channel read now if it is on screen, otherwise once it comes into
+ * view. A forgotten background tab must not mark anything read: the server's
+ * unread state is what other clients (other tabs, the native app) go by.
+ */
+function markChannelAsReadWhenVisible(channelIdx, timestamp) {
+    if (isChannelViewVisible()) {
+        pendingChannelRead = null;
+        markChannelAsRead(channelIdx, timestamp);
+        return;
+    }
+    if (!pendingChannelRead || pendingChannelRead.channelIdx !== channelIdx
+            || timestamp > pendingChannelRead.timestamp) {
+        pendingChannelRead = { channelIdx, timestamp };
+    }
+}
+
+/**
+ * Called whenever the channel view may have come into sight.
+ */
+function flushPendingChannelRead() {
+    if (!pendingChannelRead || !isChannelViewVisible()) return;
+    const { channelIdx, timestamp } = pendingChannelRead;
+    pendingChannelRead = null;
+    if (channelIdx !== currentChannelIdx || currentArchiveDate) return;
+    if (timestamp > (lastSeenTimestamps[channelIdx] || 0)) {
+        markChannelAsRead(channelIdx, timestamp);
+    }
+}
+
+// Closing a full-screen panel uncovers the chat (Bootstrap modal events bubble)
+document.addEventListener('hidden.bs.modal', flushPendingChannelRead);
 
 /**
  * Mark all channels as read (bell icon click)

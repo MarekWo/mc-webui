@@ -32,7 +32,7 @@ uninstalling anything.
 |---|---|
 | **Store listing** | https://play.google.com/store/apps/details?id=it.wojtaszek.mc.wrapper |
 | **Package** | `it.wojtaszek.mc.wrapper` |
-| **App version** | 2.0 |
+| **App version** | 2.1 |
 
 Open the listing on the phone and tap **Install**. Updates then arrive on their
 own, like for any other app from the Store. Skip straight to *Step 4: Connect to
