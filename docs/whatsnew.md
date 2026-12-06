@@ -10,6 +10,10 @@ For deep technical notes, see [architecture.md](architecture.md). For the full g
 
 ## Unreleased
 
+### Fixes
+
+- **A browser left open no longer marks your messages as read behind your back.** The private-messages panel stays loaded while it is closed, and it marked every new private message from the last opened conversation as read the moment it arrived, so the unread badge vanished on this and every other device. The open channel did the same in a background tab or under a full-screen panel. Messages are now marked read only once you can see them: when you open the panel, uncover the channel or return to the tab.
+
 ---
 
 ## 2.20.2 — 2026-11-30

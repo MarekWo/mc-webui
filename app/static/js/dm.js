@@ -370,6 +370,9 @@ document.addEventListener('visibilitychange', function() {
         return;
     }
 
+    // Whatever arrived while away is being looked at now
+    flushPendingDmRead();
+
     // App became visible again, force viewport recalculation
     console.log('App became visible, recalculating viewport');
     setTimeout(() => {
@@ -1363,10 +1366,10 @@ async function loadMessages() {
                 searchInput.value = displayName(currentRecipient);
             }
 
-            // Mark as read
+            // Mark as read - but only once somebody can actually see it
             if (data.messages && data.messages.length > 0) {
                 const latestTs = Math.max(...data.messages.map(m => m.timestamp));
-                markAsRead(currentConversationId, latestTs);
+                markAsReadWhenVisible(currentConversationId, latestTs);
             }
 
             updateLastRefresh();
@@ -1963,6 +1966,76 @@ async function markAsRead(conversationId, timestamp) {
     // Update dropdown to remove unread indicator
     populateConversationSelector();
 }
+
+/**
+ * Whether the open conversation is in front of the user.
+ *
+ * In index.html this page lives in the DM modal's iframe, which stays loaded
+ * (and receives every pushed DM) while the modal is closed. An iframe reports
+ * the top page's visibilityState, so a closed modal still says 'visible' - the
+ * frame's own rendering is what tells. Opened directly (/dm) there is no frame.
+ */
+function isDmViewVisible() {
+    if (document.visibilityState !== 'visible') return false;
+    let frame = null;
+    try {
+        frame = window.frameElement;
+    } catch (e) {
+        return true;  // cross-origin embedder: page visibility is all we know
+    }
+    return !frame || frame.getClientRects().length > 0;
+}
+
+// The newest message that arrived while nobody was looking: {conversationId, timestamp}
+let pendingDmRead = null;
+
+/**
+ * Mark a conversation read now if it is on screen, otherwise once it comes
+ * into view. A hidden view must never mark read: other clients (the bell, the
+ * native app's catch-up alerts) rely on the server's unread state.
+ */
+function markAsReadWhenVisible(conversationId, timestamp) {
+    if (isDmViewVisible()) {
+        pendingDmRead = null;
+        markAsRead(conversationId, timestamp);
+        return;
+    }
+    if (!pendingDmRead || pendingDmRead.conversationId !== conversationId
+            || timestamp > pendingDmRead.timestamp) {
+        pendingDmRead = { conversationId, timestamp };
+    }
+}
+
+/**
+ * Called whenever the view may have come into sight.
+ */
+function flushPendingDmRead() {
+    if (!pendingDmRead || !isDmViewVisible()) return;
+    const { conversationId, timestamp } = pendingDmRead;
+    pendingDmRead = null;
+    if (conversationId !== currentConversationId) return;
+    if (timestamp > (dmLastSeenTimestamps[conversationId] || 0)) {
+        markAsRead(conversationId, timestamp);
+    }
+}
+window.flushPendingDmRead = flushPendingDmRead;
+
+// Opening the DM modal reloads this iframe on show.bs.modal, so messages can
+// finish loading before the modal is displayed - catch that on shown.bs.modal.
+(function watchHostModal() {
+    let modal = null;
+    try {
+        modal = window.frameElement && window.frameElement.closest('.modal');
+    } catch (e) {
+        return;
+    }
+    if (!modal) return;
+    modal.addEventListener('shown.bs.modal', flushPendingDmRead);
+    // The parent outlives this document; don't leave it a dead listener
+    window.addEventListener('pagehide', () => {
+        modal.removeEventListener('shown.bs.modal', flushPendingDmRead);
+    });
+})();
 
 /**
  * Load connection status
