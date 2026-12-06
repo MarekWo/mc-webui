@@ -3,7 +3,8 @@
 Ids a client sees (never device slots):
 
 - conversation ``c:<channel id>`` (a channel) or ``d:<public key>`` (DMs
-  with a contact, the full 64-hex key);
+  with a contact, the full 64-hex key), or ``d:<12-hex prefix>`` (revision 4,
+  owners only: incoming DMs stored without a contact, by sender key prefix);
 - message ``cm:<n>`` (channel message) or ``dm:<n>`` (direct message): two
   id spaces in two tables, so the prefix is part of the id.
 
@@ -26,16 +27,19 @@ MAX_IDS = 200
 
 _CHANNEL_ID = re.compile(r'^[kn][0-9a-f]{16}$')
 _PUBLIC_KEY = re.compile(r'^[0-9a-f]{64}$')
+_SENDER_PREFIX = re.compile(r'^[0-9a-f]{12}$')
 _MESSAGE_ID = re.compile(r'^(cm|dm):([1-9][0-9]{0,18})$')
 
 
 def parse_conversation(value) -> Tuple[str, str]:
-    """('c', channel id) | ('d', public key); LookupError when malformed."""
+    """('c', channel id) | ('d', public key or 12-hex sender prefix);
+    LookupError when malformed. A prefix conversation (d:<12 hex>) holds the
+    incoming DMs stored without a contact (owners only)."""
     if isinstance(value, str):
         kind, _, key = value.partition(':')
         if kind == 'c' and _CHANNEL_ID.match(key):
             return 'c', key
-        if kind == 'd' and _PUBLIC_KEY.match(key):
+        if kind == 'd' and (_PUBLIC_KEY.match(key) or _SENDER_PREFIX.match(key)):
             return 'd', key
     raise LookupError(f'No conversation {str(value)[:80]!r}')
 
@@ -54,6 +58,11 @@ def is_channel_id(value) -> bool:
 
 def is_public_key(value) -> bool:
     return isinstance(value, str) and bool(_PUBLIC_KEY.match(value))
+
+
+def is_prefix(value) -> bool:
+    """The key of a prefix conversation (d:<12 hex>)."""
+    return isinstance(value, str) and bool(_SENDER_PREFIX.match(value))
 
 
 def recipient_type(db, manager, key) -> Optional[int]:
@@ -105,6 +114,35 @@ def resolve_authors(db, rows: List[Dict]) -> None:
                            'name': match['name'] or None}
         else:
             r['author'] = {'prefix': prefix, 'public_key': None, 'name': None}
+
+
+class RecipientUnknown(LookupError):
+    """A prefix conversation's sender is not a contact of the radio: the
+    radio cannot address a DM to a key prefix (404 recipient_unknown)."""
+
+
+def resolve_prefix_recipient(db, manager, prefix: str) -> str:
+    """The full key of a prefix conversation's sender, for a reply. Only the
+    radio's own contacts count (a DM goes out to a contact the radio holds):
+    one match is stored as a contact and the conversation's DMs are moved to
+    it (conversation.relinked), so the reply and the earlier DMs share
+    d:<public key>. RecipientUnknown when the radio has no such contact,
+    ValueError when several of its contacts share the prefix."""
+    match = getattr(manager, '_match_contact_key', None)
+    found = match(prefix) if match is not None else []
+    found = [c for c in found if len((c.get('public_key') or '')) == 64]
+    if not found:
+        raise RecipientUnknown(
+            f'The radio does not know the full key of {prefix}, so it cannot address a DM '
+            f'to it; a reply is possible once the sender is a contact of the radio')
+    if len(found) > 1:
+        raise ValueError(f'Key prefix {prefix} matches {len(found)} contacts of the radio')
+    contact = found[0]
+    key = contact['public_key'].lower()
+    db.upsert_contact(public_key=key, name=contact.get('adv_name') or '',
+                      type=contact.get('type'), flags=contact.get('flags'), source='device')
+    db.relink_orphaned_incoming_dms([key])
+    return key
 
 
 def may_dm(role: Optional[str], contact_type: Optional[int]) -> bool:
@@ -173,15 +211,26 @@ class ConversationService:
                 n += 1
         return n
 
+    def _prefix_summaries(self, db, prefix: Optional[str] = None) -> List[Dict]:
+        """Prefix conversations: owners only (a sender of unknown type may
+        be a repeater; viewers see chat contacts only)."""
+        if self._chat_only:
+            return []
+        return db.dm_prefix_summaries(prefix)
+
     def list(self) -> List[Dict]:
         db = self._db()
-        return self._with_last(db.channel_summaries(), db.dm_summaries(chat_only=self._chat_only))
+        return self._with_last(db.channel_summaries(),
+                               db.dm_summaries(chat_only=self._chat_only)
+                               + self._prefix_summaries(db))
 
     def get(self, conversation_id: str) -> Dict:
         kind, key = parse_conversation(conversation_id)
         db = self._db()
         if kind == 'c':
             rows = self._with_last(db.channel_summaries(key), [])
+        elif is_prefix(key):
+            rows = self._with_last([], self._prefix_summaries(db, key))
         else:
             rows = self._with_last([], db.dm_summaries(key, chat_only=self._chat_only))
         if not rows:
@@ -243,7 +292,10 @@ class ConversationService:
         if space == 'cm':
             return ('c', row['channel_id']) if row.get('channel_id') else None
         pk = row.get('contact_pubkey')
-        return ('d', pk) if pk and len(pk) == 64 else None
+        if pk and len(pk) == 64:
+            return 'd', pk
+        prefix = row.get('sender_prefix')
+        return ('d', prefix) if not pk and is_prefix(prefix) else None
 
     def message(self, message_id: str) -> Tuple[str, Dict]:
         try:

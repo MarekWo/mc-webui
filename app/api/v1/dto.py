@@ -15,7 +15,8 @@ from typing import Dict, Optional
 from app.domain.contacts import device_path
 from app.domain.device import (LOCATION_POLICIES, TELEMETRY_FIELDS, TELEMETRY_MODES, mode_name,
                                signed_dbm)
-from app.domain.ids import conversation_for_channel, conversation_for_dm
+from app.domain.ids import (conversation_for_channel, conversation_for_dm, conversation_of_dm,
+                            is_sender_prefix)
 from app.geo import advert_position, sanitize_latlon
 from app.services.message_meta import path_shape
 
@@ -70,6 +71,7 @@ def channel_message(row: Dict) -> Dict:
         'text': row.get('content') or '',
         'own': bool(row.get('is_own')),
         'sender': row.get('sender') or None,
+        'sender_prefix': None,
         'txt_type': _int(row.get('txt_type')) or 0,
         'snr': _num(row.get('snr')),
         'path_len': _int(row.get('path_len')),
@@ -100,15 +102,20 @@ def direct_message(row: Dict) -> Dict:
             'route': _str(row.get('ack_route')) or None,
         }
     hops, hash_size = path_shape(row.get('path_len'))
+    # An incoming DM stored without a contact: its sender's key prefix
+    sender_prefix = row.get('sender_prefix') if not row.get('contact_pubkey') else None
+    if not is_sender_prefix(sender_prefix):
+        sender_prefix = None
     return {
         'id': f"dm:{row['id']}",
-        'conversation': conversation_for_dm(row.get('contact_pubkey')),
+        'conversation': conversation_of_dm(row.get('contact_pubkey'), sender_prefix),
         'kind': 'direct',
         'ts': _int(row.get('timestamp')) or 0,
         'sender_ts': _int(row.get('sender_timestamp')),
         'text': row.get('content') or '',
         'own': own,
         'sender': None,
+        'sender_prefix': sender_prefix,
         'txt_type': _int(row.get('txt_type')) or 0,
         'snr': _num(row.get('snr')),
         'path_len': _int(row.get('path_len')),
@@ -172,6 +179,7 @@ def conversation(item: Dict) -> Dict:
             'name': item.get('name') or '',
             'channel': item['channel_id'],
             'contact': None,
+            'contact_prefix': None,
             'read_ts': _int(item.get('read_ts')) or 0,
             'unread_count': _int(item.get('unread_count')) or 0,
             'attention_count': _int(item.get('attention_count', item.get('unread_count'))) or 0,
@@ -183,12 +191,15 @@ def conversation(item: Dict) -> Dict:
         }
     last = item.get('last')
     is_room = _int(item.get('peer_type')) == 3
+    # A prefix conversation (d:<12 hex>): the sender's full key is not known
+    prefix = item['pk'] if is_sender_prefix(item['pk']) else None
     return {
-        'id': conversation_for_dm(item['pk']),
+        'id': conversation_of_dm(None, prefix) if prefix else conversation_for_dm(item['pk']),
         'kind': 'room' if is_room else 'direct',
         'name': item.get('name') or item['pk'][:12],
         'channel': None,
-        'contact': item['pk'],
+        'contact': None if prefix else item['pk'],
+        'contact_prefix': prefix,
         'read_ts': _int(item.get('read_ts')) or 0,
         'unread_count': _int(item.get('unread_count')) or 0,
         'attention_count': _int(item.get('attention_count', item.get('unread_count'))) or 0,

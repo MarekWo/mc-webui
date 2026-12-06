@@ -17,7 +17,10 @@ if that still holds (409 radio_changed).
 A failed send raises what app/api/v1/errors.py maps: 503 not connected,
 504 radio_timeout no answer (the message may still have gone out), 504
 scope_timeout no answer to the region command before it (nothing was sent),
-502 refused by the radio, 404 an unknown recipient, 400 a bad text. A room post (R18) is 409
+502 refused by the radio, 404 an unknown recipient, 400 a bad text. A reply in a
+prefix conversation (d:<12 hex>) goes to the one contact of the radio with that
+prefix, whose conversation the earlier DMs join; 404 recipient_unknown when the
+radio has none. A room post (R18) is 409
 login_required without a session and 409 read_only for a role that cannot
 post, both before anything is sent.
 """
@@ -32,8 +35,9 @@ from app.auth.guard import client_ip, current_principal, current_role
 from app.auth.service import principal_key
 from app.domain.messages import check_text
 from app.radio.commands import NotConnected, RadioRejected, RadioTimeout
-from app.services.conversations import (DM_OWNER_ONLY, ROOM_TYPE, ConversationService, may_dm,
-                                        parse_conversation, recipient_type)
+from app.services.conversations import (DM_OWNER_ONLY, ROOM_TYPE, ConversationService, is_prefix,
+                                        may_dm, parse_conversation, recipient_type,
+                                        resolve_prefix_recipient)
 
 from app.services.messaging import FirmwareTooOld, NotResendable
 from app.services.rooms import LoginRequired, ReadOnly
@@ -107,9 +111,20 @@ def send_message(conversation_id):
     done = previous(current_app.db, caller, client_id, conversation_id, text)
     if done is not None:
         return sent_message(service, done, 200)
-    service.get(conversation_id)                       # 404 for unknown or blocked
     kind, key = parse_conversation(conversation_id)
+    if is_prefix(key) and current_role() != 'owner':
+        # Prefix conversations are owner-only: no viewer reads or writes them
+        raise LookupError(f'No conversation {conversation_id}')
+    service.get(conversation_id)                       # 404 for unknown or blocked
     manager = current_app.device_manager
+    if is_prefix(key):
+        # A reply to a sender known by its key prefix (revision 4): only to a
+        # contact the radio holds. 404 recipient_unknown otherwise, nothing sent.
+        # Asked of a connected radio only: an offline one knows no contacts,
+        # and the conversation must not move for a send that cannot go out.
+        if not getattr(manager, 'is_connected', False):
+            raise NotConnected('the radio is not connected')
+        key = resolve_prefix_recipient(current_app.db, manager, key)
     if kind == 'c':
         slot = current_app.db.slot_of_channel(key)
         if slot is None:

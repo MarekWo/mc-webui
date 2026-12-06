@@ -752,6 +752,9 @@ class Database:
     def dm_summaries(self, *args, **kwargs):
         return self.read_model.dm_summaries(*args, **kwargs)
 
+    def dm_prefix_summaries(self, *args, **kwargs):
+        return self.read_model.dm_prefix_summaries(*args, **kwargs)
+
     def dm_peers(self, *args, **kwargs):
         return self.read_model.dm_peers(*args, **kwargs)
 

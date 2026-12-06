@@ -150,6 +150,8 @@ PUBLIC_METHODS = {
     # R16: /api/v1 read model
     'channel_summaries', 'dm_summaries', 'unread_channel_texts', 'channel_page', 'dm_page',
     'channel_messages_by_ids', 'direct_messages_by_ids', 'newest_message_ts', 'slot_of_channel',
+    # revision 4: DMs of senders known by key prefix only
+    'dm_prefix_summaries',
 }
 
 

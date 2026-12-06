@@ -262,6 +262,22 @@ uses for the constant names, so `--enum-name-mappings value=...` is no longer
 needed. Time fields name their unit (unix seconds; only `SyncEvent.ts` is in
 milliseconds).
 
+Stage 4.3 (2026-12-06), answered in API revision 4 (feature `dm.sender_prefix`):
+an incoming DM stored without a contact (its sender never resolved, or the
+contact was deleted since) had `conversation: null` and nothing that named its
+sender. It now belongs to a **prefix conversation** `d:<12 hex>` (owners only;
+`Conversation.contact` null, `contact_prefix` the prefix) and carries
+`Message.sender_prefix`. When the key becomes known (the sender's next DM, a
+contact sync, a re-added contact, or a reply the radio can address) the DMs move
+to `d:<public key>`: `conversation.relinked` gains `data.moved` (`{from, to}`
+pairs), `d:<prefix>` answers 404, the read marker (`dm_pk_<prefix>`) carries
+over both ways. Deleting a contact for good emits the opposite move after
+`contact.deleted`. A reply goes to the one radio contact with that prefix
+(503 while the radio is offline); without one it is 404 `recipient_unknown`,
+nothing sent. A `client_id` repeat may use either id. No alerts for these DMs
+(as before), viewers see the ids in events only, and the 2.x web UI still does
+not list them. A sent DM whose contact was deleted keeps `conversation: null`.
+
 ## 5. Recommendation
 
 1. **Build J1 to J12, G1 to G8** (one M/L step per area): without them a

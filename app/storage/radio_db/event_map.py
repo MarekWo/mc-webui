@@ -14,7 +14,11 @@ snapshot taken in the same transaction before the write.
 from dataclasses import dataclass
 from typing import Callable, Optional
 
-from app.domain.ids import conversation_for_channel, conversation_for_dm
+from app.domain.ids import (conversation_for_channel, conversation_for_dm, conversation_of_dm,
+                            is_sender_prefix)
+from app.storage.radio_db.read_model import sender_prefix_sql
+
+_SENDER_PREFIX = sender_prefix_sql('d')
 
 # settings a client never shows (internal markers)
 INTERNAL_SETTINGS = {'analyzer_letsmesh_seeded', 'manual_add_unknown'}
@@ -64,9 +68,78 @@ def _channel_prefs(a, r, conn, b):
 
 
 def _dm_conv(conn, dm_id):
-    row = conn.execute("SELECT contact_pubkey FROM direct_messages WHERE id = ?",
-                       (dm_id,)).fetchone()
-    return conversation_for_dm(row[0]) if row else None
+    """d:<public key>, or d:<12-hex prefix> for an incoming DM stored
+    without a contact (the same expression as the read model's)."""
+    row = conn.execute(f"SELECT d.contact_pubkey, {_SENDER_PREFIX} FROM direct_messages d "
+                       f"WHERE d.id = ?", (dm_id,)).fetchone()
+    return conversation_of_dm(row[0], row[1]) if row else None
+
+
+def _orphans_before(a, conn):
+    """{dm id: sender prefix} of the incoming DMs stored without a contact,
+    before a relink (few rows: they exist only until the key is known)."""
+    rows = conn.execute(f"SELECT d.id, {_SENDER_PREFIX} FROM direct_messages d "
+                        f"WHERE d.contact_pubkey IS NULL AND {_SENDER_PREFIX} IS NOT NULL").fetchall()
+    return {r[0]: r[1] for r in rows}
+
+
+def _incoming_of(a, conn):
+    """Ids of a contact's incoming DMs, before a hard delete leaves them
+    without a contact."""
+    return [r[0] for r in conn.execute(
+        "SELECT id FROM direct_messages WHERE contact_pubkey = ? AND direction = 'in'",
+        (a['public_key'].lower(),)).fetchall()]
+
+
+def _unlinked(a, r, conn, before):
+    """{d:<prefix>: count} of a deleted contact's incoming DMs, which now
+    belong to a prefix conversation (revision 4)."""
+    out = {}
+    ids = list(before or ())
+    for i in range(0, len(ids), 500):
+        part = ids[i:i + 500]
+        marks = ','.join('?' * len(part))
+        for (prefix,) in conn.execute(
+                f"SELECT {_SENDER_PREFIX} FROM direct_messages d WHERE d.id IN ({marks})",
+                part).fetchall():
+            conv = conversation_of_dm(None, prefix)
+            if conv:
+                out[conv] = out.get(conv, 0) + 1
+    return out
+
+
+def _unlinked_entity(a, r, conn, before):
+    return a['public_key'].lower() if r and _unlinked(a, r, conn, before) else None
+
+
+def _unlinked_conversation(a, r, conn, before):
+    moved = _unlinked(a, r, conn, before)
+    return next(iter(moved)) if len(moved) == 1 else None
+
+
+def _unlinked_data(a, r, conn, before):
+    moved = _unlinked(a, r, conn, before)
+    src = conversation_for_dm(a['public_key'])
+    return {'count': sum(moved.values()),
+            'moved': [{'from': src, 'to': to} for to in sorted(moved)]}
+
+
+def _relink_data(a, r, conn, before):
+    """{count, moved: [{from: d:<prefix>, to: d:<key>}]}: which prefix
+    conversations the relink emptied into which contact's (revision 4)."""
+    moved = set()
+    if before:
+        ids = list(before)
+        for i in range(0, len(ids), 500):
+            part = ids[i:i + 500]
+            marks = ','.join('?' * len(part))
+            for dm_id, pk in conn.execute(
+                    f"SELECT id, contact_pubkey FROM direct_messages WHERE id IN ({marks}) "
+                    f"AND contact_pubkey IS NOT NULL", part).fetchall():
+                to = conversation_for_dm(pk)
+                if to:
+                    moved.add((conversation_of_dm(None, before[dm_id]), to))
+    return {'count': r, 'moved': [{'from': f, 'to': t} for f, t in sorted(moved)]}
 
 
 def _contact_row(a, conn):
@@ -128,6 +201,12 @@ def _read_marker_conversation(a, r, conn, before):
             return conversation_for_dm(pk)
         rows = conn.execute("SELECT public_key FROM contacts WHERE public_key LIKE ? LIMIT 2",
                             (pk + '%',)).fetchall()
+        # A prefix conversation with DMs is what the key marks (also when a
+        # contact with that prefix exists already but the DMs were not moved)
+        if is_sender_prefix(pk) and conn.execute(
+                f"SELECT 1 FROM direct_messages d WHERE d.contact_pubkey IS NULL "
+                f"AND d.direction = 'in' AND {_SENDER_PREFIX} = ? LIMIT 1", (pk,)).fetchone():
+            return conversation_of_dm(None, pk)
         return conversation_for_dm(rows[0][0]) if len(rows) == 1 else None
     return None
 
@@ -173,14 +252,14 @@ EVENTS = {
                                                          or f"slot:{a['channel_idx']}") if r else None,
                                      data=lambda a, r, c, b: {'slot': a['channel_idx'], 'count': r})],
     'insert_direct_message': [Spec('message.added', 'direct_message', lambda a, r, c, b: r,
-                                   conversation=lambda a, r, c, b: conversation_for_dm(a['contact_pubkey']))],
+                                   conversation=lambda a, r, c, b: _dm_conv(c, r))],
     'relink_orphaned_dms': [Spec('conversation.relinked', 'contact',
                                  lambda a, r, c, b: a['public_key'].lower() if r else None,
                                  conversation=lambda a, r, c, b: conversation_for_dm(a['public_key']),
-                                 data=lambda a, r, c, b: {'count': r})],
+                                 data=_relink_data, before=_orphans_before)],
     'relink_orphaned_incoming_dms': [Spec('conversation.relinked', 'contact',
                                           lambda a, r, c, b: '*' if r else None,
-                                          data=lambda a, r, c, b: {'count': r})],
+                                          data=_relink_data, before=_orphans_before)],
     'update_dm_delivery_info': [_dm_updated()],
     'update_dm_delivery_status': [_dm_updated()],
     'insert_ack': [Spec('message.updated', 'direct_message', _ack_dm, coalesce=True,
@@ -198,7 +277,11 @@ EVENTS = {
                                              lambda a, r, c, b: '*' if r else None,
                                              data=lambda a, r, c, b: {'count': r})],
     'hard_delete_contact': [Spec('contact.deleted', 'contact',
-                                 lambda a, r, c, b: a['public_key'].lower() if r else None)],
+                                 lambda a, r, c, b: a['public_key'].lower() if r else None),
+                            # Its incoming DMs move to d:<prefix> (revision 4)
+                            Spec('conversation.relinked', 'contact', _unlinked_entity,
+                                 conversation=_unlinked_conversation, data=_unlinked_data,
+                                 before=_incoming_of)],
     'set_contact_blocked': [Spec('contact.changed', 'contact',
                                  lambda a, r, c, b: a['public_key'].lower(), coalesce=True)],
     'set_contact_ignored': [Spec('contact.changed', 'contact',

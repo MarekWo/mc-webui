@@ -158,6 +158,17 @@ def _digest(text: str) -> str:
     return hashlib.sha256(text.encode('utf-8')).hexdigest()
 
 
+def same_conversation(stored: str, asked: str) -> bool:
+    """A prefix conversation d:<12 hex> and the contact's d:<public key> it
+    moved to are one conversation for a repeat (revision 4): a client that
+    followed conversation.relinked repeats on the new id."""
+    if stored == asked:
+        return True
+    a, b = sorted((stored or '', asked or ''), key=len)
+    return (a.startswith('d:') and b.startswith('d:') and len(a) == 14 and len(b) == 66
+            and b.startswith(a))
+
+
 def previous(db, caller: str, client_id: Optional[str], conversation: str,
              text: str) -> Optional[str]:
     """The message id of this very send when it was made before, None when it
@@ -166,7 +177,8 @@ def previous(db, caller: str, client_id: Optional[str], conversation: str,
     if client_id is None:
         return None
     row = db.get_send(caller, client_id)
-    if row is None or row['conversation'] != conversation or row['text_hash'] != _digest(text):
+    if (row is None or not same_conversation(row['conversation'], conversation)
+            or row['text_hash'] != _digest(text)):
         return None
     found = _outcome(db, (db_path(db), caller, client_id), row)
     return None if found is _FREE else found
@@ -253,7 +265,7 @@ def send_once(db, caller: str, client_id: Optional[str], conversation: str, text
                                   int(time.time()))
         if mine:
             break
-        if row['conversation'] != conversation or row['text_hash'] != digest:
+        if not same_conversation(row['conversation'], conversation) or row['text_hash'] != digest:
             raise ClientIdReused('this client_id was used for another message')
         found = _outcome(db, key, row)
         if found is not _FREE:

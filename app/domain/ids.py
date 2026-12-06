@@ -27,7 +27,30 @@ def conversation_for_channel(cid: Optional[str]) -> Optional[str]:
 
 
 def conversation_for_dm(public_key: Optional[str]) -> Optional[str]:
-    """Only a full key names a conversation; an unresolved prefix does not."""
+    """Only a full key names a contact's conversation (see conversation_of_dm
+    for a DM whose sender is known by its key prefix only)."""
     if public_key and len(public_key) == 64:
         return f'd:{public_key.lower()}'
     return None
+
+
+# A DM names its sender by the first 6 bytes of the key (12 hex)
+SENDER_PREFIX_LEN = 12
+_HEX = frozenset('0123456789abcdef')
+
+
+def is_sender_prefix(value) -> bool:
+    """12 lowercase hex: the key prefix an incoming DM names its sender by."""
+    return (isinstance(value, str) and len(value) == SENDER_PREFIX_LEN
+            and set(value) <= _HEX)
+
+
+def conversation_of_dm(contact_pubkey: Optional[str],
+                       sender_prefix: Optional[str] = None) -> Optional[str]:
+    """The conversation of a stored DM: ``d:<public key>`` of its contact, or
+    ``d:<12-hex prefix>`` for an incoming DM stored without a contact (a
+    sender the server never resolved, or a contact deleted since). Such a
+    "prefix conversation" moves to ``d:<public key>`` once the key is known
+    (conversation.relinked). None when neither is known."""
+    return conversation_for_dm(contact_pubkey) or (
+        f'd:{sender_prefix}' if not contact_pubkey and is_sender_prefix(sender_prefix) else None)

@@ -444,7 +444,7 @@ Contract: [openapi-v1.json](v3/openapi-v1.json), the snapshot of `GET /api/v1/op
 | `notifications.py` | `/notifications` (missed alerts), `/notifications/settings`, `/notification-profiles`, `PATCH /channels/<id>` |
 | `rooms.py` | `/rooms`, login, logout |
 
-Ids: conversation `c:<channel id>` or `d:<64-hex key>`; message `cm:<n>` or `dm:<n>`; never a device slot. Responses come from allow-listed DTOs (`dto.py`), and SQL names its columns, so wire bytes and secrets cannot leak through.
+Ids: conversation `c:<channel id>` or `d:<64-hex key>`; message `cm:<n>` or `dm:<n>`; never a device slot. An incoming DM stored without a contact (sender never resolved, or deleted since) belongs to the owner-only prefix conversation `d:<12-hex sender prefix>` (revision 4), read from `raw_json.pubkey_prefix` by one SQL expression (`read_model.sender_prefix_sql`, also used by the event map); relinking moves it to `d:<key>` and reports `data.moved` on `conversation.relinked`. Responses come from allow-listed DTOs (`dto.py`), and SQL names its columns, so wire bytes and secrets cannot leak through.
 
 Each area has its own `openapi_<area>.py` and `tests/v1_cases_<area>.py`.
 

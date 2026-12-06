@@ -35,7 +35,21 @@ CM_COLUMNS = """m.id, m.channel_id, m.sender, m.content, m.timestamp, m.sender_t
 ACK = ("(SELECT k.{col} FROM acks k WHERE k.dm_id = d.id "
        "ORDER BY k.received_at DESC, k.id DESC LIMIT 1)")
 
-DM_COLUMNS = """d.id, d.contact_pubkey, d.direction, d.content, d.timestamp, d.sender_timestamp,
+def sender_prefix_sql(t: str = 'd') -> str:
+    """The sender key prefix (12 hex) of an incoming DM stored without a
+    contact, from the received event in raw_json; NULL for any other row.
+    The inner CASE keeps json_extract away from text that is not JSON (one
+    such row must not break a whole list)."""
+    raw = f"{t}.raw_json"
+    value = f"json_extract({raw}, '$.pubkey_prefix')"
+    return (f"(CASE WHEN {t}.contact_pubkey IS NULL AND {t}.direction = 'in' "
+            f"AND json_valid({raw}) THEN (CASE WHEN json_type({raw}, '$.pubkey_prefix') = 'text' "
+            f"AND lower({value}) GLOB '{'[0-9a-f]' * 12}' THEN lower({value}) END) END)")
+
+
+SENDER_PREFIX = sender_prefix_sql('d')
+
+DM_COLUMNS = f"{SENDER_PREFIX} AS sender_prefix, " + """d.id, d.contact_pubkey, d.direction, d.content, d.timestamp, d.sender_timestamp,
     d.txt_type, d.snr, d.path_len, d.delivery_status, d.delivery_attempt,
     d.delivery_max_attempts, d.delivery_path, d.delivery_path_hash_size, d.author_prefix,
     """ + f"""{ACK.format(col='id')} AS ack_id, {ACK.format(col='snr')} AS ack_snr,
@@ -160,6 +174,40 @@ class ReadModelRepository:
                 ORDER BY q.pk""", args).fetchall()
             return [dict(r) for r in rows]
 
+    def dm_prefix_summaries(self, prefix: Optional[str] = None) -> List[Dict]:
+        """Prefix conversations (owners only): incoming DMs stored without a
+        contact, one conversation per sender key prefix (12 hex), in the
+        shape of dm_summaries (no name, no peer type). With ``prefix`` that
+        one, when it has messages. One pass over the rows without a contact
+        (the CTE is read once), whatever the number of prefixes.
+
+        The read marker: ``dm_pk_<prefix>`` (what marking it read writes;
+        DM_READ_TS still reads it once the DMs move to the full key) or that
+        of a full key with this prefix (a deleted contact's DMs keep the
+        marker the owner set on d:<public key>)."""
+        where, args = '', ()
+        if prefix:
+            where, args = ' WHERE o.pk = ?', (prefix,)
+        with self._connect() as conn:
+            rows = conn.execute(f"""
+                WITH o AS MATERIALIZED (
+                    SELECT d.id, d.timestamp, {SENDER_PREFIX} AS pk FROM direct_messages d
+                     WHERE d.contact_pubkey IS NULL AND d.direction = 'in'),
+                g AS (SELECT o.pk,
+                             COALESCE((SELECT MAX(rs.last_seen_ts) FROM read_status rs
+                                WHERE lower(rs.key) = 'dm_pk_' || o.pk
+                                   OR (lower(rs.key) LIKE 'dm_pk_' || o.pk || '%'
+                                       AND length(rs.key) = 70)), 0) AS read_ts
+                        FROM o{where} GROUP BY o.pk HAVING o.pk IS NOT NULL)
+                SELECT g.pk, NULL AS name, g.read_ts, NULL AS peer_type,
+                       NULL AS room_viewers, 0 AS room_muted,
+                  (SELECT COUNT(*) FROM o WHERE o.pk = g.pk AND o.timestamp > g.read_ts)
+                    AS unread_count,
+                  (SELECT o.id FROM o WHERE o.pk = g.pk
+                    ORDER BY o.timestamp DESC, o.id DESC LIMIT 1) AS last_id
+                FROM g ORDER BY g.pk""", args).fetchall()
+            return [dict(r) for r in rows]
+
     def dm_peers(self, public_keys: List[str], chat_only: bool = False) -> Dict[str, Dict]:
         """{key: name, type, read marker, room mute and last login} of those
         of the peers the caller may see (J2): what dm_summaries tells about
@@ -218,9 +266,13 @@ class ReadModelRepository:
                 after: Optional[Key] = None, limit: int = 50,
                 chat_only: bool = False) -> Tuple[List[Dict], bool]:
         only = DM_VIEWER_ONLY if chat_only else ''
+        if len(public_key) != 64:
+            # A prefix conversation (owners only: viewers never get here)
+            where = f"d.contact_pubkey IS NULL AND {SENDER_PREFIX} = ?"
+        else:
+            where = f"d.contact_pubkey = ? AND {DM_VISIBLE}{only}"
         with self._connect() as conn:
-            return self._page(conn, f"SELECT {DM_COLUMNS} FROM direct_messages d "
-                                    f"WHERE d.contact_pubkey = ? AND {DM_VISIBLE}{only}",
+            return self._page(conn, f"SELECT {DM_COLUMNS} FROM direct_messages d WHERE {where}",
                               [public_key], before, after, limit, 'd')
 
     # -- by id ---------------------------------------------------------------
@@ -298,6 +350,10 @@ class ReadModelRepository:
             if kind == 'c':
                 row = conn.execute(f"SELECT MAX(m.timestamp) FROM channel_messages m "
                                    f"WHERE m.channel_id = ? AND {CM_VISIBLE}", (key,)).fetchone()
+            elif len(key) != 64:
+                row = conn.execute(f"SELECT MAX(d.timestamp) FROM direct_messages d "
+                                   f"WHERE d.contact_pubkey IS NULL AND {SENDER_PREFIX} = ?",
+                                   (key,)).fetchone()
             else:
                 row = conn.execute("SELECT MAX(timestamp) FROM direct_messages "
                                    "WHERE contact_pubkey = ?", (key,)).fetchone()

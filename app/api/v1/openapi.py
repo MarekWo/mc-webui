@@ -222,7 +222,7 @@ SCHEMAS = {
         'type': {'type': 'string', 'description': 'e.g. message.added; ignore unknown types'},
         'kind': {'type': 'string', 'description': 'What the id names'},
         'id': S,
-        'conversation': {**NS, 'description': 'c:<channel id> | d:<public key>'},
+        'conversation': {**NS, 'description': 'c:<channel id> | d:<public key> | d:<12-hex sender prefix> (revision 4)'},
         'data': nullable(FREE),
     }, description='What changed, not the new state: re-read the resource'),
     'SyncPage': obj({
@@ -251,8 +251,11 @@ SCHEMAS = {
     }, description='Delivery of an own direct message'),
     'Message': obj({
         'id': {'type': 'string', 'description': 'cm:<n> (channel) or dm:<n> (direct)'},
-        'conversation': {**NS, 'description': 'c:<channel id> | d:<public key>; null for a '
-                         'DM whose contact is unknown'},
+        'conversation': {**NS, 'description': 'c:<channel id> | d:<public key>; '
+                         'd:<12-hex sender prefix> for an incoming DM stored without a contact '
+                         '(revision 4); null for a sent DM whose contact was deleted and an '
+                         'incoming one stored without a contact whose sender prefix is not '
+                         'readable (old rows)'},
         'kind': {'type': 'string', 'enum': ['channel', 'direct']},
         'ts': {'type': 'integer', 'description': 'Unix seconds, as received or sent'},
         'sender_ts': {**NI, 'description': 'Unix seconds on the clock of the sender (may be '
@@ -260,6 +263,10 @@ SCHEMAS = {
         'text': S,
         'own': {'type': 'boolean', 'description': 'Sent from this radio'},
         'sender': {**NS, 'description': 'Sender name (channel messages)'},
+        'sender_prefix': {**NS, 'description': 'Incoming DM stored without a contact '
+                          '(revision 4): the first 6 bytes of the sender key (12 hex), as '
+                          'the DM named it; its conversation is d:<this>. Null otherwise, '
+                          'also once the DM has moved to its contact'},
         'txt_type': I,
         'snr': NN,
         'path_len': NI,
@@ -303,12 +310,19 @@ SCHEMAS = {
         'has_older': {**B, 'description': 'Messages older than this page exist'},
     }),
     'Conversation': obj({
-        'id': {'type': 'string', 'description': 'c:<channel id> | d:<public key>'},
+        'id': {'type': 'string', 'description': 'c:<channel id> | d:<public key> | d:<12-hex sender prefix> (revision 4)'},
         'kind': {'type': 'string', 'enum': ['channel', 'direct', 'room'],
                  'description': 'room: a room server (R18); its id is still d:<public key>'},
         'name': S,
         'channel': {**NS, 'description': 'Channel id (channel conversations)'},
-        'contact': {**NS, 'description': 'Public key (direct conversations)'},
+        'contact': {**NS, 'description': 'Public key (direct conversations); null in a '
+                    'prefix conversation'},
+        'contact_prefix': {**NS, 'description': 'Prefix conversation (d:<12 hex>, revision 4, '
+                           'owners only): the sender key prefix. Its DMs came from a sender '
+                           'this server holds no contact for (never resolved, or deleted). '
+                           'name is the prefix too. When the key becomes known the DMs move '
+                           'to d:<public key> (conversation.relinked, data.moved) and this '
+                           'conversation is gone (404). Null for every other conversation'},
         'read_ts': {'type': 'integer', 'description': 'Read up to (unix seconds), 0 = never'},
         'unread_count': I,
         'attention_count': {**I, 'description': 'Unread messages that call for attention: '
@@ -562,10 +576,23 @@ op('GET', f'{V1}/sync', 'getSync', 'Events after a cursor', tag='sync', role='vi
                     'Cursor from the previous page (at most 256 characters); without it, '
                     'or with one this server cannot continue: resync_required'),
           'limit': ({'type': 'integer', 'minimum': 1, 'maximum': 1000, 'default': 500},
-                    'Events per page')})
+                    'Events per page')},
+   description='Event types this list does not name are ignored. message.added / '
+               'message.updated carry the message conversation; an incoming DM from a '
+               'sender without a contact names its prefix conversation d:<12 hex> '
+               '(revision 4). conversation.relinked: stored DMs changed conversation '
+               "(id the contact key, or '*' for several); data.count is how many. "
+               'data.moved (revision 4) lists {from, to} conversation pairs: the DMs of '
+               'from moved to to (a prefix conversation into its contact once the key is '
+               'known; a deleted contact into its prefix conversation, after contact.deleted). '
+               'Re-read both conversations and their messages (the message ids stay); '
+               'drop from when it answers 404. The read marker carries over both ways: '
+               'd:<prefix> writes dm_pk_<prefix>, which d:<public key> reads too, and '
+               'd:<prefix> reads the marker of a full key with that prefix. Viewers see '
+               'these events too (ids only); the conversations stay owner-only.')
 
 # -- read model (R16) -------------------------------------------------------------------
-CONV_ID = {'conversation_id': {'type': 'string', 'description': 'c:<channel id> | d:<public key>'}}
+CONV_ID = {'conversation_id': {'type': 'string', 'description': 'c:<channel id> | d:<public key> | d:<12-hex sender prefix> (revision 4)'}}
 op('GET', f'{V1}/conversations', 'listConversations', 'Channels and direct conversations',
    tag='conversations', role='viewer', ok=(200, 'ConversationList'))
 op('GET', f'{V1}/conversations/{{conversation_id}}', 'getConversation', 'One conversation',
@@ -658,7 +685,12 @@ op('POST', f'{V1}/conversations/{{conversation_id}}/messages', 'sendMessage',
                'message.updated events and delivery. Viewers only with viewer_can_send, '
                'and only to chat contacts and to rooms shared with viewers post (403 for '
                'repeaters, sensors and other rooms). A room post: 409 login_required '
-               'without a session, 409 read_only for the guest role, before anything is sent.')
+               'without a session, 409 read_only for the guest role, before anything is sent. '
+               'A reply in a prefix conversation d:<12 hex> (revision 4, owners only) goes to '
+               'the one contact of the radio with that key prefix; the conversation then '
+               'moves to d:<public key> (conversation.relinked) and the answer names that. '
+               '404 recipient_unknown when the radio holds no such contact (it cannot '
+               'address a DM by prefix), 400 when several share it; nothing is sent.')
 op('POST', f'{V1}/conversations/{{conversation_id}}/read', 'markConversationRead',
    'Move the read marker', tag='conversations', role='viewer_send',
    ok=(200, 'ConversationEnvelope'), errors=(400, 404), params=CONV_ID, body='ReadRequest')

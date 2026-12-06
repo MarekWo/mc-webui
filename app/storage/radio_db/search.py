@@ -13,7 +13,7 @@ import time
 from typing import Dict, List, Optional
 
 from app.storage.connection import ConnectionProvider, open_connection
-from app.storage.radio_db.read_model import CM_VISIBLE, DM_VIEWER_ONLY, DM_VISIBLE
+from app.storage.radio_db.read_model import CM_VISIBLE, DM_VIEWER_ONLY, DM_VISIBLE, SENDER_PREFIX
 
 # Matches looked at before the clock is asked, in every call
 MIN_LOOKED_AT = 1000
@@ -21,9 +21,10 @@ MIN_LOOKED_AT = 1000
 PROGRESS_STEPS = 500
 
 # Only what a conversation of this server shows: a channel that is here, a
-# contact's full key
+# contact's full key; for owners also a prefix conversation (revision 4)
 _CM = f"m.channel_id IN (SELECT channel_id FROM channels) AND {CM_VISIBLE}"
 _DM = f"length(d.contact_pubkey) = 64 AND {DM_VISIBLE}"
+_DM_PREFIX = f"d.contact_pubkey IS NULL AND {SENDER_PREFIX} IS NOT NULL"
 
 _SQL = """SELECT {t}.id AS id, {t}.timestamp AS timestamp,
     CASE WHEN {visible} THEN highlight({fts}, 0, ?, ?) END AS marked
@@ -69,6 +70,11 @@ class SearchRepository:
         else:
             fts, table, t = 'direct_messages_fts', 'direct_messages', 'd'
             visible, column = _DM + (DM_VIEWER_ONLY if chat_only else ''), 'd.contact_pubkey'
+            if key is not None and len(key) != 64:
+                # A prefix conversation (owners only; the service checked)
+                visible, column = _DM_PREFIX, SENDER_PREFIX
+            elif key is None and not chat_only:
+                visible = f"(({visible}) OR ({_DM_PREFIX}))"
         if key is not None:
             visible = f"{column} = ? AND {visible}"
             args.insert(0, key)

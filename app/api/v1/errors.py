@@ -26,6 +26,7 @@ from app.radio.commands import NotConnected, RadioError, RadioRejected, RadioTim
 from app.services.base import RadioBusy
 from app.services.channels import (ChannelChanged, ChannelExists, KeyUnknown, NoFreeSlot,
                                    ProtectedChannel)
+from app.services.conversations import RecipientUnknown
 from app.services.contact_admin import (ContactExists, ContactHidden, ContactsFull,
                                         DuplicatePath, NotOnDevice, OnDevice, OwnKey,
                                         TooManyPaths)
@@ -104,6 +105,7 @@ EXCEPTIONS = {
     WrongThread: (500, 'internal_error', 'internal error', 0),
     RadioError: (500, 'radio_error', None, 0),
     ContactNotFound: (404, 'not_found', None, 0),
+    RecipientUnknown: (404, 'recipient_unknown', None, 0),
     RegionNotFound: (404, 'not_found', None, 0),
     NoAdvertPath: (404, 'not_found', None, 0),
     # A stray KeyError / IndexError is a bug, not a missing resource.
