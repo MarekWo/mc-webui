@@ -220,6 +220,23 @@ def test_delete_takes_the_history_and_names_the_channel(api, db, radio, device):
     delete(api, CID, 404)
 
 
+def test_a_deleted_channel_answers_404_not_found_and_comes_back_empty(api, db, radio):
+    """What a client relies on after channel.messages_cleared + channel.removed
+    (mc-app 1.0.0-beta.5 stalled its sync on this 404): the conversation and
+    its messages answer the v1 not_found, the list leaves it out, and the same
+    key added again is the same conversation with no history."""
+    db.insert_channel_message(1, 'Kosu', 'bye', 1)
+    delete(api, CID)
+    for path in (f'{V1}/conversations/c:{CID}', f'{V1}/conversations/c:{CID}/messages'):
+        r = api.get(path)
+        assert r.status_code == 404 and r.get_json()['error']['code'] == 'not_found', path
+    ids = [c['id'] for c in api.get(f'{V1}/conversations').get_json()['conversations']]
+    assert f'c:{CID}' not in ids
+    db.upsert_channel(1, '#test', KEY)
+    r = api.get(f'{V1}/conversations/c:{CID}/messages')
+    assert r.status_code == 200 and r.get_json()['messages'] == []
+
+
 def test_the_2x_route_names_the_channel_too(api, db, radio):
     db.insert_channel_message(1, 'Kosu', 'bye', 1)
     start = db.event_cursor()
