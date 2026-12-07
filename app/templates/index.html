@@ -208,7 +208,7 @@
                 </button>
             </div>
             <div class="modal-body p-0">
-                <iframe id="consoleFrame" src="/console" style="width: 100%; height: 100%; border: none;"></iframe>
+                <iframe id="consoleFrame" style="width: 100%; height: 100%; border: none;"></iframe>
             </div>
         </div>
     </div>
@@ -343,13 +343,20 @@
             });
         }
 
-        // Console modal - reload iframe when opened to reset WebSocket connection
+        // Console modal - load iframe on open, clear on close. Never eagerly:
+        // /console is owner-only, and a viewer loading it got the 403 page.
         const consoleModal = document.getElementById('consoleModal');
         if (consoleModal) {
             consoleModal.addEventListener('show.bs.modal', function () {
                 const consoleFrame = document.getElementById('consoleFrame');
                 if (consoleFrame) {
                     consoleFrame.src = '/console';
+                }
+            });
+            consoleModal.addEventListener('hidden.bs.modal', function () {
+                const consoleFrame = document.getElementById('consoleFrame');
+                if (consoleFrame) {
+                    consoleFrame.src = '';  // disconnect WebSocket when closed
                 }
             });
         }

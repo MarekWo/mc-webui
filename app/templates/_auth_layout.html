@@ -10,9 +10,7 @@
     <link href="{{ url_for('static', filename='vendor/bootstrap/css/bootstrap.min.css') }}" rel="stylesheet">
     <link rel="stylesheet" href="{{ url_for('static', filename='vendor/bootstrap-icons/bootstrap-icons.css') }}">
     <script>
-        // Inside a fullscreen iframe the login page would show in a corner:
-        // take the whole window instead.
-        if (window.top !== window.self) { try { window.top.location.href = window.location.href; } catch (e) {} }
+        {% block frame_buster %}{% endblock %}
         try {
             var theme = localStorage.getItem('theme');
             if (theme === 'light') document.documentElement.setAttribute('data-bs-theme', 'light');

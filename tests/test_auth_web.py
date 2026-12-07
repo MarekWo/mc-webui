@@ -267,6 +267,34 @@ def test_demo_visitor_is_a_viewer_who_may_send(demo_app):
         assert "role: 'viewer'" in c.get('/').get_data(as_text=True)
 
 
+def test_viewer_pages_embed_no_owner_page(demo_app):
+    # 2026-12-07: index.html loaded /console into a hidden iframe on every load;
+    # for a viewer that 403 page frame-busted and threw the window to /console.
+    adapter = demo_app.url_map.bind('localhost')
+    with demo_app.test_client() as c:
+        for entry in sorted(roles.VIEWER_PAGES):
+            path = entry.split(' ', 1)[1]
+            html = c.get(path).get_data(as_text=True)
+            for src in re.findall(r'<iframe\b[^>]*\bsrc="([^"]+)"', html):
+                rule, _ = adapter.match(src.split('?')[0], return_rule=True)
+                assert 'GET ' + rule.rule not in roles.OWNER_PAGES, (path, src)
+
+
+def test_forbidden_page_stays_in_its_frame(demo_app):
+    # Only the login and setup pages take the whole window when framed; the
+    # 403 card must not navigate the top window to the owner page.
+    with demo_app.test_client() as c:
+        forbidden = c.get('/console')
+        assert forbidden.status_code == 403
+        assert 'window.top.location' not in forbidden.get_data(as_text=True)
+
+
+def test_login_and_setup_still_leave_a_frame(anon, auth_app):
+    assert 'window.top.location' in anon.get('/setup').get_data(as_text=True)
+    set_password(auth_app)
+    assert 'window.top.location' in anon.get('/login').get_data(as_text=True)
+
+
 def test_demo_visitor_polls_for_updates(demo_app):
     with demo_app.test_client() as c:
         for path in ('/api/messages/updates', '/api/dm/updates'):

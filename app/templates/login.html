@@ -1,6 +1,12 @@
 {% extends "_auth_layout.html" %}
 {% block title %}{{ t('auth.login.title') }}{% endblock %}
 {% block heading %}{{ t('auth.login.title') }}{% endblock %}
+{% block frame_buster %}
+        // Inside a fullscreen iframe (an expired session in a panel) this page
+        // would show in a corner: take the whole window instead. Only login and
+        // setup do this; the 403 page stays in its frame (2026-12-07).
+        if (window.top !== window.self) { try { window.top.location.href = window.location.href; } catch (e) {} }
+{% endblock %}
 {% block content %}
 <form method="post" action="/login" autocomplete="on">
     <input type="hidden" name="csrf" value="{{ form_csrf }}">
