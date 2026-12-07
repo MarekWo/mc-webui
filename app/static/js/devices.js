@@ -53,8 +53,8 @@
             body.innerHTML = data.devices.map((d) => `
                 <tr data-id="${d.id}">
                     <td><span class="dev-name">${esc(d.name)}</span>
-                        <small class="d-block text-muted">${esc(d.paired_via === 'code' ? t('devices.via_code') : t('devices.via_password'))}</small></td>
-                    <td><select class="form-select form-select-sm dev-role" style="max-width: 9rem">
+                        <small class="d-block text-muted">${esc(d.paired_via === 'code' ? t('devices.via_code') : d.paired_via === 'demo' ? t('devices.via_demo') : t('devices.via_password'))}</small></td>
+                    <td><select class="form-select form-select-sm dev-role" style="max-width: 9rem"${d.paired_via === 'demo' ? ' disabled' : ''}>
                         <option value="owner"${d.role === 'owner' ? ' selected' : ''}>${esc(t('devices.role_owner'))}</option>
                         <option value="viewer"${d.role === 'viewer' ? ' selected' : ''}>${esc(t('devices.role_viewer'))}</option>
                     </select></td>

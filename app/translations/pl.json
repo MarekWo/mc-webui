@@ -557,6 +557,7 @@
   "devices.saved": "Zapisano.",
   "devices.title": "Urządzenia",
   "devices.via_code": "sparowane kodem",
+  "devices.via_demo": "dołączyło do demo (usuwane po 14 dniach nieużywania)",
   "devices.via_password": "sparowane hasłem",
   "devices.viewer_can_send": "Goście mogą wysyłać wiadomości",
   "devices.viewer_can_send_demo": "W trybie demo zawsze włączone: goście mogą pisać.",

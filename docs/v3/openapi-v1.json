@@ -1077,6 +1077,46 @@
         ],
         "type": "object"
       },
+      "DemoDeviceIssued": {
+        "properties": {
+          "device_id": {
+            "type": "integer"
+          },
+          "idle_expiry_seconds": {
+            "description": "The token is dropped after this long unused (then 401 invalid_token: join again)",
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "viewer"
+            ],
+            "type": "string"
+          },
+          "token": {
+            "description": "Send as X-MC-Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "device_id",
+          "idle_expiry_seconds",
+          "name",
+          "role",
+          "token"
+        ],
+        "type": "object"
+      },
+      "DemoDeviceRequest": {
+        "properties": {
+          "device_name": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "Device": {
         "properties": {
           "created_at": {
@@ -1107,9 +1147,11 @@
             "type": "boolean"
           },
           "paired_via": {
+            "description": "demo: joined the public demo (revision 6)",
             "enum": [
               "code",
-              "password"
+              "password",
+              "demo"
             ],
             "type": "string"
           },
@@ -4258,6 +4300,7 @@
           "auth": {
             "properties": {
               "demo": {
+                "description": "The public demo (MC_DEMO): visitors are viewers. With feature auth.demo_device (revision 6) a client may join with POST /auth/demo-device",
                 "type": "boolean"
               },
               "enabled": {
@@ -4667,6 +4710,49 @@
           "conversations"
         ],
         "x-mc-role": "viewer"
+      }
+    },
+    "/api/v1/auth/demo-device": {
+      "post": {
+        "description": "Revision 6 (feature auth.demo_device, advertised only while the server runs as the public demo, MC_DEMO). Elsewhere 404 not_found. The token is a viewer: what an anonymous visitor of the demo web UI may do, with notification switches and client ids of its own (read markers are shared by everyone). A token unused for idle_expiry_seconds (14 days), the least recently used beyond 200 demo devices, and every demo token once the server leaves demo mode, are dropped: the next request is 401 invalid_token. Joins are limited per client address and in total: 429 too_many_attempts with Retry-After.",
+        "operationId": "joinDemo",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DemoDeviceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DemoDeviceIssued"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "summary": "Join the public demo: a viewer token without a pairing code",
+        "tags": [
+          "auth"
+        ],
+        "x-mc-role": "public"
       }
     },
     "/api/v1/auth/devices": {

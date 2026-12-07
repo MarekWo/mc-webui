@@ -264,6 +264,12 @@ def _some_events(ctx):
     ctx.db.mark_read('chan_1', 100)
 
 
+def _demo_on(ctx):
+    """As if started with MC_DEMO (the app is built per case)."""
+    ctx.app.auth.demo = True
+    ctx.app.auth_guard.demo = True
+
+
 def _issued_code(ctx):
     ctx.vars['code'] = ctx.app.auth.create_pairing_code('viewer', 'phone')['code']
 
@@ -406,6 +412,9 @@ CASES = [
     Case('POST', f'{V1}/auth/token', 201, 'anon', json={'password': PASSWORD, 'role': 'viewer'}),
     Case('POST', f'{V1}/auth/token', 400, 'anon', json={'password': PASSWORD, 'role': 'root'}),
     Case('POST', f'{V1}/auth/token', 401, 'anon', json={'password': 'wrong'}),
+    Case('POST', f'{V1}/auth/demo-device', 201, 'anon', setup=_demo_on,
+         json={'device_name': 'Pixel'}, check=lambda ctx, b: b['role'] == 'viewer'),
+    Case('POST', f'{V1}/auth/demo-device', 404, 'anon', json={'device_name': 'Pixel'}),
     Case('GET', f'{V1}/auth/me', 200, 'owner'),
     Case('GET', f'{V1}/auth/me', 200, 'viewer', name='viewer'),
     Case('GET', f'{V1}/auth/me', 200, 'auth_off', name='auth off'),
@@ -726,6 +735,7 @@ CASES += v1_cases_repeaters.cases(Case)
 NOT_COVERED = {
     ('pairWithCode', '429'): 'rate limit, tests/test_auth_web.py',
     ('issueToken', '429'): 'rate limit, tests/test_auth_web.py',
+    ('joinDemo', '429'): 'join limits, tests/test_auth_demo_device.py',
     ('changePassword', '429'): 'rate limit, tests/test_auth.py',
     ('startOperation', '429'): 'operation caps, tests/test_operations.py',
     ('approvePendingContacts', '429'): 'operation caps, tests/test_operations.py',

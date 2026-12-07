@@ -1,8 +1,9 @@
 """/api/v1/auth: device pairing and token management (R13, ADR-003 section 2).
 
-Public (rate limited): ``POST pair`` (one-time code from the QR) and
-``POST token`` (owner password). Everything else needs the owner, except
-``GET me``.
+Public (rate limited): ``POST pair`` (one-time code from the QR),
+``POST token`` (owner password) and, only while MC_DEMO is on,
+``POST demo-device`` (a viewer token for the public demo, revision 6).
+Everything else needs the owner, except ``GET me``.
 """
 
 import base64
@@ -33,10 +34,16 @@ def _svc():
 def _auth_must_be_on():
     """With MC_AUTH=off anyone could mint an owner token that keeps working
     once auth is switched on: pairing and token management are refused."""
+    if request.path == DEMO_DEVICE_PATH and not current_app.auth_guard.demo:
+        # Not a demo server: as if the route did not exist.
+        return error('not_found', 404, 'no such route')
     if request.path.startswith('/api/v1/auth/') and not current_app.auth_guard.enabled:
         if request.path != '/api/v1/auth/me':
             return error('auth_disabled', 409, 'authentication is off on this server (MC_AUTH=off)')
     return None
+
+
+DEMO_DEVICE_PATH = '/api/v1/auth/demo-device'
 
 
 def _body() -> dict:
@@ -82,6 +89,20 @@ def token():
         result = _svc().pair_with_password(body.get('password'), body.get('device_name'),
                                            body.get('role') or 'owner', client_ip(),
                                            request.headers.get('User-Agent'))
+    except AuthError as e:
+        return _auth_error(e)
+    return jsonify(result), 201
+
+
+@api_v1_bp.route('/auth/demo-device', methods=['POST'])
+def demo_device():
+    """A viewer token for a visitor of the public demo (MC_DEMO only): the
+    same rights as an anonymous visitor of the web UI, but a device of its
+    own (notification switches, client ids). Dropped after two weeks unused."""
+    body = _body()
+    try:
+        result = _svc().join_demo(body.get('device_name'), client_ip(),
+                                  request.headers.get('User-Agent'))
     except AuthError as e:
         return _auth_error(e)
     return jsonify(result), 201

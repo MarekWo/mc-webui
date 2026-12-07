@@ -217,7 +217,7 @@ def test_policy_unsupported_firmware(policy_api, device):
 def test_server_says_revision_5(make_app):
     with make_app().test_client() as c:
         body = c.get(f'{V1}/server').get_json()
-    assert body['api_revision'] == 5
+    assert body['api_revision'] >= 5
     assert {'ws.notify_settings', 'ws.notify_read_markers', 'contacts.changed_since',
             'contacts.policy'} <= set(body['features'])
 

@@ -71,3 +71,47 @@ class Backoff:
     def reset(self) -> None:
         with self._lock:
             self._failures.clear()
+
+
+class WindowLimit:
+    """At most ``limit`` events per key in a sliding ``window`` (seconds).
+
+    For things that succeed but must stay rare (demo devices): unlike Backoff,
+    every event counts. ``take()`` records one and returns 0, or returns the
+    seconds until the oldest one leaves the window and records nothing."""
+
+    def __init__(self, limit: int, window: float, clock: Callable[[], float] = time.monotonic,
+                 max_keys: int = 10000):
+        self.limit = limit
+        self.window = window
+        self._clock = clock
+        self._max_keys = max_keys
+        self._events: Dict[str, List[float]] = {}
+        self._lock = threading.Lock()
+
+    def take(self, key: str) -> float:
+        with self._lock:
+            now = self._clock()
+            times = [t for t in self._events.get(key, ()) if now - t < self.window]
+            if len(times) >= self.limit:
+                self._events[key] = times
+                return max(0.0, times[0] + self.window - now)
+            if key not in self._events and len(self._events) >= self._max_keys:
+                oldest = min(self._events, key=lambda k: self._events[k][-1])
+                self._events.pop(oldest, None)
+            times.append(now)
+            self._events[key] = times
+            return 0.0
+
+    def refund(self, key: str) -> None:
+        """Take back the last event (it did not happen after all)."""
+        with self._lock:
+            times = self._events.get(key)
+            if times:
+                times.pop()
+            if not times:
+                self._events.pop(key, None)
+
+    def reset(self) -> None:
+        with self._lock:
+            self._events.clear()

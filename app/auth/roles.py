@@ -31,6 +31,8 @@ PUBLIC = frozenset({
     # Native clients exchange a pairing code or the password for a token.
     'POST /api/v1/auth/pair',
     'POST /api/v1/auth/token',
+    # MC_DEMO only (a 404 otherwise): a viewer token without a code (revision 6)
+    'POST /api/v1/auth/demo-device',
     'GET /api/v1/server',
     'GET /api/v1/openapi.json',
     # The live stream authenticates in its first message (app/api/v1/ws.py)

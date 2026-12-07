@@ -10,7 +10,10 @@ Decisions (Marek, 2026-11-29; notes stage3-r13-r16-decisions.md):
   in the log and written to ``setup-code.txt``. ``MC_OWNER_PASSWORD`` sets it
   for headless installs and is re-applied at every start when it differs.
 - Device tokens never expire; they are revoked by hand. Browser sessions last
-  30 days, sliding. A password change ends the other browser sessions; app
+  30 days, sliding. Demo devices (MC_DEMO, API revision 6) are the exception:
+  viewers made without a code, dropped after DEMO_DEVICE_IDLE_SECONDS unused,
+  the least recently used dropped beyond MAX_DEMO_DEVICES, and all dropped
+  once the server is no longer in demo mode. A password change ends the other browser sessions; app
   tokens stay valid (``revoke_all_devices`` is separate).
 """
 
@@ -24,7 +27,7 @@ from typing import Callable, Dict, List, Optional
 from app.auth import passwords, tokens
 from app.auth.instance import (InstanceKeys, read_setup_code, remove_setup_code,
                                write_setup_code)
-from app.auth.ratelimit import Backoff
+from app.auth.ratelimit import Backoff, WindowLimit
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +42,18 @@ PRINCIPAL_CACHE_SECONDS = 10
 MAX_DEVICE_NAME = 64
 
 SETTING_VIEWER_CAN_SEND = 'viewer_can_send'
+
+# Demo devices (POST /api/v1/auth/demo-device). Joins are limited per client
+# address and in total; behind a tunnel without MC_TRUST_PROXY every visitor has
+# the tunnel's address, so the per-address limit is a second global one there.
+# With at most DEMO_JOINS_TOTAL new devices an hour, filling MAX_DEMO_DEVICES
+# takes over three hours: a tester who used the app in that time keeps the token.
+DEMO_DEVICE_IDLE_SECONDS = 14 * 86400
+MAX_DEMO_DEVICES = 200
+DEMO_JOIN_WINDOW = 3600
+DEMO_JOINS_PER_ADDRESS = 10
+DEMO_JOINS_TOTAL = 60
+DEMO_DEVICE_NAME = 'Demo device'
 
 
 class AuthError(Exception):
@@ -92,13 +107,18 @@ def clean_name(name, default='Device') -> str:
 class AuthService:
     def __init__(self, repo, keys: InstanceKeys, setup_code_path, *,
                  env_password: str = '', clock: Callable[[], float] = time.time,
-                 limiter_clock: Callable[[], float] = time.monotonic):
+                 limiter_clock: Callable[[], float] = time.monotonic, demo: bool = False):
         self.repo = repo
+        self.demo = demo
         self.keys = keys
         self.setup_code_path = setup_code_path
         self.env_password = env_password or ''
         self._clock = clock
         self._login_limit = Backoff(free_failures=5, clock=limiter_clock)
+        self._demo_per_address = WindowLimit(DEMO_JOINS_PER_ADDRESS, DEMO_JOIN_WINDOW,
+                                             clock=limiter_clock)
+        self._demo_total = WindowLimit(DEMO_JOINS_TOTAL, DEMO_JOIN_WINDOW, clock=limiter_clock)
+        self._demo_purged_at = time.monotonic()
         # Argon2 costs ~19 MiB and tens of ms: at most two verifies at a time,
         # the rest are told to retry, so a burst of unauthenticated requests
         # cannot exhaust memory. No global failure brake: behind a tunnel every
@@ -257,6 +277,10 @@ class AuthService:
             self.repo.purge_expired(self.now())
         except Exception:
             logger.exception("Could not purge expired auth rows")
+        try:
+            self.purge_demo_devices()
+        except Exception:
+            logger.exception("Could not purge demo devices")
 
     def ensure_setup_code(self) -> str:
         code = read_setup_code(self.setup_code_path)
@@ -410,6 +434,9 @@ class AuthService:
             return principal
         row = self.repo.device_by_token(token_hash)
         principal = None
+        if row and row['paired_via'] == 'demo' and not self._demo_alive(row):
+            self.revoke_device(row['id'])
+            row = None
         if row:
             principal = Principal(role=row['role'], kind='token', device_id=row['id'],
                                   name=row['name'])
@@ -478,6 +505,60 @@ class AuthService:
         logger.info("Device paired with the password: id=%s role=%s", device_id, role)
         return {'token': token, 'device_id': device_id, 'role': role, 'name': name}
 
+    # -- demo devices (API revision 6) ----------------------------------------
+
+    def _demo_alive(self, row) -> bool:
+        seen = row['last_seen_at'] or row['created_at']
+        return self.demo and seen >= self.now() - DEMO_DEVICE_IDLE_SECONDS
+
+    def join_demo(self, device_name=None, ip: Optional[str] = None,
+                  user_agent: Optional[str] = None) -> Dict:
+        """A viewer token for a visitor of the public demo, no code needed.
+        Raises AuthError('not_found') outside demo mode, 'too_many_attempts'
+        past the join limits."""
+        if not self.demo:
+            raise AuthError('not_found')
+        address = self._rate_key('demo', ip)
+        wait = self._demo_per_address.take(address)
+        if wait > 0:
+            raise AuthError('too_many_attempts', retry_after=wait)
+        wait = self._demo_total.take('demo')
+        if wait > 0:
+            self._demo_per_address.refund(address)
+            raise AuthError('too_many_attempts', retry_after=wait)
+        token = tokens.new_device_token()
+        name = clean_name(device_name, default=DEMO_DEVICE_NAME)
+        now = self.now()
+        device_id, dropped = self.repo.create_demo_device(
+            name, tokens.sha256_hex(token), now, now - DEMO_DEVICE_IDLE_SECONDS,
+            MAX_DEMO_DEVICES, ip, (user_agent or '')[:200] or None)
+        for old in dropped:
+            self._revoked('device', old)
+        logger.info("Demo device joined: id=%s (%d old demo device(s) dropped)",
+                    device_id, len(dropped))
+        return {'token': token, 'device_id': device_id, 'role': 'viewer', 'name': name,
+                'idle_expiry_seconds': DEMO_DEVICE_IDLE_SECONDS}
+
+    def purge_demo_devices(self) -> int:
+        """Drop the demo devices that may no longer be used: unused too long,
+        or all of them when the server is not in demo mode."""
+        idle_before = self.now() - DEMO_DEVICE_IDLE_SECONDS if self.demo else None
+        dropped = self.repo.purge_demo_devices(idle_before)
+        for old in dropped:
+            self._revoked('device', old)
+        if dropped:
+            logger.info("Dropped %d demo device(s)%s", len(dropped),
+                        '' if self.demo else ' (demo mode is off)')
+        return len(dropped)
+
+    def purge_demo_devices_now_and_then(self) -> int:
+        """From the auth sweeper (every minute): purge at most every ten."""
+        now = time.monotonic()
+        if now - self._demo_purged_at < 600:
+            return 0
+        self._demo_purged_at = now
+        return self.purge_demo_devices()
+
     def list_devices(self) -> List[Dict]:
         return [self._device_dict(row) for row in self.repo.list_devices()]
 
@@ -512,6 +593,10 @@ class AuthService:
     def update_device(self, device_id: int, name=None, role=None) -> bool:
         if role is not None and role not in ROLES:
             raise AuthError('invalid_role')
+        if role == 'owner':
+            row = self.repo.get_device(device_id)
+            if row and row['paired_via'] == 'demo':
+                raise AuthError('invalid_role')       # a demo device stays a viewer
         if name is not None:
             name = clean_name(name)
         ok = self.repo.update_device(device_id, name, role)

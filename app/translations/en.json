@@ -535,6 +535,7 @@
   "devices.saved": "Saved.",
   "devices.title": "Devices",
   "devices.via_code": "paired with a code",
+  "devices.via_demo": "joined the demo (dropped after 14 days unused)",
   "devices.via_password": "paired with the password",
   "devices.viewer_can_send": "Viewers may send messages",
   "devices.viewer_can_send_demo": "Always on in demo mode: visitors may chat.",

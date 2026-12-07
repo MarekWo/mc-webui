@@ -109,7 +109,9 @@ SCHEMAS = {
         'auth': obj({
             'enabled': B,
             'setup_required': {'type': 'boolean', 'description': 'No owner password yet'},
-            'demo': B,
+            'demo': {**B, 'description': 'The public demo (MC_DEMO): visitors are viewers. '
+                     'With feature auth.demo_device (revision 6) a client may join with '
+                     'POST /auth/demo-device'},
             'methods': {**array({'type': 'string', 'enum': ['pairing_code', 'password']}),
                         'description': 'How a native client obtains a token'},
             'token_header': {'type': 'string', 'description': f'{TOKEN_HEADER}'},
@@ -122,6 +124,15 @@ SCHEMAS = {
     'TokenRequest': obj({'password': S, 'device_name': S, 'role': ROLE}, required=['password']),
     'TokenIssued': obj({'token': {'type': 'string', 'description': f'Send as {TOKEN_HEADER}'},
                         'device_id': I, 'role': ROLE, 'name': S}),
+    'DemoDeviceRequest': obj({'device_name': S}, required=[]),
+    'DemoDeviceIssued': obj({
+        'token': {'type': 'string', 'description': f'Send as {TOKEN_HEADER}'},
+        'device_id': I,
+        'role': {'type': 'string', 'enum': ['viewer']},
+        'name': S,
+        'idle_expiry_seconds': {'type': 'integer', 'description': 'The token is dropped '
+                                'after this long unused (then 401 invalid_token: join again)'},
+    }),
     'Me': obj({
         'role': ROLE,
         'kind': {'type': 'string', 'enum': ['session', 'token', 'anonymous', 'auth_off']},
@@ -131,7 +142,8 @@ SCHEMAS = {
     }),
     'Device': obj({
         'id': I, 'name': S, 'role': ROLE,
-        'paired_via': {'type': 'string', 'enum': ['code', 'password']},
+        'paired_via': {'type': 'string', 'enum': ['code', 'password', 'demo'],
+                       'description': 'demo: joined the public demo (revision 6)'},
         'created_at': {'type': 'integer', 'description': 'Unix seconds'},
         'last_seen_at': {**NI, 'description': 'Unix seconds (updated at most every few minutes)'},
         'last_seen_ip': NS, 'user_agent': NS,
@@ -545,6 +557,18 @@ op('POST', f'{V1}/auth/pair', 'pairWithCode', 'Exchange a one-time pairing code 
 op('POST', f'{V1}/auth/token', 'issueToken', 'Exchange the owner password for a token',
    tag='auth', role='public', ok=(201, 'TokenIssued'), errors=(400, 401, AUTH_OFF, 429),
    body='TokenRequest')
+op('POST', f'{V1}/auth/demo-device', 'joinDemo',
+   'Join the public demo: a viewer token without a pairing code',
+   tag='auth', role='public', ok=(201, 'DemoDeviceIssued'), errors=(404, 429),
+   body='DemoDeviceRequest',
+   description='Revision 6 (feature auth.demo_device, advertised only while the server runs '
+               'as the public demo, MC_DEMO). Elsewhere 404 not_found. The token is a viewer: '
+               'what an anonymous visitor of the demo web UI may do, with notification '
+               'switches and client ids of its own (read markers are shared by everyone). '
+               'A token unused for idle_expiry_seconds (14 days), the least recently used '
+               'beyond 200 demo devices, and every demo token once the server leaves demo '
+               'mode, are dropped: the next request is 401 invalid_token. Joins are limited '
+               'per client address and in total: 429 too_many_attempts with Retry-After.')
 op('GET', f'{V1}/auth/me', 'getMe', 'Who the caller is', tag='auth', role='viewer',
    ok=(200, 'Me'))
 op('GET', f'{V1}/auth/devices', 'listDevices', 'Paired app tokens', tag='auth', role='owner',

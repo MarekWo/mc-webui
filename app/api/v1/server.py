@@ -14,7 +14,7 @@ from app.auth.guard import TOKEN_HEADER
 API_VERSION = 1
 # Grows with every additive change of v1 (J4). Clients still test features;
 # the revision is for messages ("update the server") and support.
-API_REVISION = 5
+API_REVISION = 6
 # Oldest app release this server still serves, or None: the server's half of
 # "which side must be updated". Set only when v1 drops something an app needs.
 MIN_APP = None
@@ -36,6 +36,8 @@ FEATURES = ['auth', 'pairing', 'openapi', 'sync', 'conversations', 'contacts', '
             # revision 5
             'ws.notify_settings', 'ws.notify_read_markers', 'contacts.changed_since',
             'contacts.policy']
+# Revision 6, only while MC_DEMO is on: POST /api/v1/auth/demo-device
+DEMO_FEATURES = ['auth.demo_device']
 
 
 @api_v1_bp.route('/server', methods=['GET'])
@@ -50,7 +52,7 @@ def get_server():
         'api_revision': API_REVISION,
         'min_app': MIN_APP,
         'instance': current_app.instance_keys.instance_id,
-        'features': list(FEATURES),
+        'features': list(FEATURES) + (list(DEMO_FEATURES) if guard.demo else []),
         'auth': {
             'enabled': enabled,
             'setup_required': enabled and not current_app.auth.has_password(),

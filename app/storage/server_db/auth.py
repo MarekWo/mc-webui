@@ -141,6 +141,55 @@ class AuthRepository:
         with self._provider.transaction() as conn:
             return self._insert_device(conn, name, role, token_hash, paired_via, at, ip, ua)
 
+    # -- demo devices (m0004) -------------------------------------------------
+
+    def create_demo_device(self, name: str, token_hash: str, at: int, idle_before: int,
+                           cap: int, ip: Optional[str] = None,
+                           user_agent: Optional[str] = None):
+        """Drop demo devices unused since ``idle_before``, make room under
+        ``cap`` by dropping the least recently used, then add a viewer, all in
+        one writer job. Returns (device_id, ids dropped)."""
+        return self._write(self._create_demo_device, name, token_hash, at, idle_before,
+                           cap, ip, user_agent)
+
+    def _create_demo_device(self, name, token_hash, at, idle_before, cap, ip, ua):
+        with self._provider.transaction() as conn:
+            dropped = self._drop_demo(conn, idle_before)
+            count = conn.execute(
+                "SELECT COUNT(*) FROM devices WHERE paired_via = 'demo'").fetchone()[0]
+            if count >= cap:
+                rows = conn.execute(
+                    "SELECT id FROM devices WHERE paired_via = 'demo' "
+                    "ORDER BY COALESCE(last_seen_at, created_at), id LIMIT ?",
+                    (count - cap + 1,)).fetchall()
+                for (device_id,) in rows:
+                    conn.execute("DELETE FROM devices WHERE id = ?", (device_id,))
+                    dropped.append(device_id)
+            device_id = self._insert_device(conn, name, 'viewer', token_hash, 'demo', at, ip, ua)
+            return device_id, dropped
+
+    def purge_demo_devices(self, idle_before: Optional[int] = None) -> List[int]:
+        """Delete demo devices unused since ``idle_before`` (None: all of them).
+        Returns their ids."""
+        return self._write(self._purge_demo, idle_before)
+
+    def _purge_demo(self, idle_before):
+        with self._provider.transaction() as conn:
+            return self._drop_demo(conn, idle_before)
+
+    @staticmethod
+    def _drop_demo(conn, idle_before) -> List[int]:
+        if idle_before is None:
+            sql, args = "SELECT id FROM devices WHERE paired_via = 'demo'", ()
+        else:
+            sql = ("SELECT id FROM devices WHERE paired_via = 'demo' "
+                   "AND COALESCE(last_seen_at, created_at) < ?")
+            args = (idle_before,)
+        ids = [r[0] for r in conn.execute(sql, args).fetchall()]
+        for device_id in ids:
+            conn.execute("DELETE FROM devices WHERE id = ?", (device_id,))
+        return ids
+
     def device_by_token(self, token_hash: str) -> Optional[Dict]:
         return self._one("SELECT * FROM devices WHERE token_hash = ?", (token_hash,))
 
