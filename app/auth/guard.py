@@ -398,6 +398,10 @@ class AuthGuard:
                 device = self.service.repo.get_device(p.device_id)
                 if device is None or device['role'] != p.role:
                     dead.add(sid)
+                else:
+                    # An open socket is use: an app that only listens (notify
+                    # mode) must not look idle (demo devices expire unused).
+                    self.service.touch_live_device(device)
         if dead:
             self._disconnect_sids(dead)
         return len(dead)

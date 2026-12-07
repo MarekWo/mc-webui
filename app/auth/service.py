@@ -446,6 +446,13 @@ class AuthService:
         self._store('t:' + token_hash, principal, gen)
         return principal
 
+    def touch_live_device(self, row) -> None:
+        """Last seen now, for a device with an open socket (written at most
+        every DEVICE_TOUCH_EVERY seconds, keeps its last address)."""
+        now = self.now()
+        if not row['last_seen_at'] or now - row['last_seen_at'] >= DEVICE_TOUCH_EVERY:
+            self.repo.touch_device(row['id'], now, row['last_seen_ip'])
+
     def create_pairing_code(self, role: str = 'owner', device_name: Optional[str] = None,
                             ttl: int = PAIRING_CODE_SECONDS) -> Dict:
         if role not in ROLES:

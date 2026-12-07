@@ -451,3 +451,25 @@ def test_demo_token_ws_role_is_viewer(demo_app):
     with demo_app.test_request_context('/api/v1/ws'):
         principal, _, reason = demo_app.auth_guard.authenticate_ws({}, joined['token'], None)
     assert reason == '' and principal.role == 'viewer' and principal.kind == 'token'
+
+
+def test_an_open_socket_keeps_a_demo_device_alive(demo_app):
+    """An app that only listens (notify-mode /api/v1/ws, Socket.IO) makes no
+    HTTP requests: the sweep counts its open socket as use."""
+    from app.main import socketio
+    joined = join(demo_app).get_json()
+    clock = Clock(demo_app.auth.now())
+    demo_app.auth._clock = clock
+    with demo_app.test_client() as c:
+        sc = socketio.test_client(demo_app, namespace='/chat', flask_test_client=c,
+                                  auth={'token': joined['token']})
+        assert sc.is_connected('/chat')
+        for _ in range(3):                         # 3 x 10 days with the socket open
+            clock.t += 10 * 86400
+            assert demo_app.auth_guard.revalidate_sockets() == 0
+        demo_app.auth.repo._write(lambda: None)    # the touches are queued: drain the writer
+        sc.disconnect(namespace='/chat')
+    demo_app.auth.invalidate_cache()
+    row = demo_app.auth.repo.get_device(joined['device_id'])
+    assert row['last_seen_at'] >= clock.t - 60
+    assert demo_app.auth.resolve_token(joined['token']) is not None
