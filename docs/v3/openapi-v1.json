@@ -1090,7 +1090,9 @@
             "type": "string"
           },
           "role": {
+            "description": "Always viewer",
             "enum": [
+              "owner",
               "viewer"
             ],
             "type": "string"

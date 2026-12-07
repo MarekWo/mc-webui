@@ -128,7 +128,7 @@ SCHEMAS = {
     'DemoDeviceIssued': obj({
         'token': {'type': 'string', 'description': f'Send as {TOKEN_HEADER}'},
         'device_id': I,
-        'role': {'type': 'string', 'enum': ['viewer']},
+        'role': {**ROLE, 'description': 'Always viewer'},
         'name': S,
         'idle_expiry_seconds': {'type': 'integer', 'description': 'The token is dropped '
                                 'after this long unused (then 401 invalid_token: join again)'},
