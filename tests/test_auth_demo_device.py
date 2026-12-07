@@ -133,6 +133,8 @@ def test_owner_devices_are_never_pruned_by_the_cap(sdb, tmp_path, monkeypatch):
 
 
 def test_join_limit_per_address_and_in_total(sdb, tmp_path, monkeypatch):
+    # Small per-address limit, so the three addresses below stay under the total.
+    monkeypatch.setattr(auth_service, 'DEMO_JOINS_PER_ADDRESS', 10)
     limiter = Clock(0.0)
     svc = make_svc(sdb, tmp_path, limiter=limiter)
     for _ in range(auth_service.DEMO_JOINS_PER_ADDRESS):

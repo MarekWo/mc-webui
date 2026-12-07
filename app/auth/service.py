@@ -45,13 +45,14 @@ SETTING_VIEWER_CAN_SEND = 'viewer_can_send'
 
 # Demo devices (POST /api/v1/auth/demo-device). Joins are limited per client
 # address and in total; behind a tunnel without MC_TRUST_PROXY every visitor has
-# the tunnel's address, so the per-address limit is a second global one there.
+# the tunnel's address, so the per-address limit is a second global one there:
+# 30 an hour lets a wave of testers (and a Play reviewer) in after an announcement.
 # With at most DEMO_JOINS_TOTAL new devices an hour, filling MAX_DEMO_DEVICES
 # takes over three hours: a tester who used the app in that time keeps the token.
 DEMO_DEVICE_IDLE_SECONDS = 14 * 86400
 MAX_DEMO_DEVICES = 200
 DEMO_JOIN_WINDOW = 3600
-DEMO_JOINS_PER_ADDRESS = 10
+DEMO_JOINS_PER_ADDRESS = 30
 DEMO_JOINS_TOTAL = 60
 DEMO_DEVICE_NAME = 'Demo device'
 
