@@ -152,6 +152,8 @@ PUBLIC_METHODS = {
     'channel_messages_by_ids', 'direct_messages_by_ids', 'newest_message_ts', 'slot_of_channel',
     # revision 4: DMs of senders known by key prefix only
     'dm_prefix_summaries',
+    # revision 5: contacts changed since
+    'get_contacts_changed_since',
 }
 
 

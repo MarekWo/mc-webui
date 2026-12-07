@@ -500,7 +500,8 @@ def test_notify_mode_catches_up_then_sends_alerts_only(live):
         f'cm:{missed}', 'missed', 1000, None)
     assert alert['cursor'] == frames[1]['cursor'] == db.event_cursor()
     assert frames[1] == {'type': 'caught_up', 'cursor': db.event_cursor(), 'mode': 'notify',
-                         'ping_interval': 25}
+                         'ping_interval': 25,
+                         'notify_settings': {'enabled': True, 'sound': True}}
     # No events, no live-only notify frames from the bus
     db.mark_read('chan_9', 1)
     app.device_manager.events.publish('new_message', {
@@ -719,3 +720,129 @@ def test_the_asked_ping_interval_reaches_the_protocol_pings(live, monkeypatch, w
         ws.close()
     assert len(runs['default']) >= 3 and max(runs['default']) < 1.6
     assert 1 <= len(runs['asked']) <= 2 and min(runs['asked']) > 1.6
+
+
+# -- revision 5: the device switch and read markers in notify mode ---------------------------
+
+def _device_client(app, paired):
+    c = app.test_client()
+    c.environ_base['HTTP_X_MC_TOKEN'] = paired['token']
+    return c
+
+
+def test_caught_up_says_the_device_switch_and_a_change_is_sent(live):
+    app = live()
+    paired = token(app)
+    phone = _device_client(app, paired)
+    assert phone.patch('/api/v1/notifications/settings', json={'enabled': False}).status_code == 200
+    ws, _ = ready_notify(app, cursor=app.db.event_cursor(), paired=paired)
+    full, _ = ready(app, cursor=app.db.event_cursor(), paired=paired)
+    recv_until(full, 'caught_up')
+    assert recv_until(ws, 'caught_up')[-1]['notify_settings'] == {'enabled': False, 'sound': True}
+    assert phone.patch('/api/v1/notifications/settings', json={'enabled': True}).status_code == 200
+    assert recv(ws) == {'type': 'notify_settings',
+                        'notify_settings': {'enabled': True, 'sound': True}}
+    # The same value again is no change; the owner's device page changes it too
+    assert phone.patch('/api/v1/notifications/settings', json={'enabled': True}).status_code == 200
+    no_frame(ws)
+    owner = _device_client(app, token(app))
+    assert owner.patch(f"/api/v1/auth/devices/{paired['device_id']}",
+                       json={'notify_sound': False}).status_code == 200
+    assert recv(ws)['notify_settings'] == {'enabled': True, 'sound': False}
+    # The full stream of the same device gets no such frame
+    send(full, type='ping')
+    assert recv(full) == {'type': 'pong'}
+    for s in (ws, full):
+        s.close()
+
+
+def test_a_client_without_device_switches_is_always_on(live):
+    app = live(auth='off')
+    ws = connect(app)
+    assert recv(ws)['type'] == 'ready'
+    send(ws, type='resume', cursor=None, mode='notify')
+    assert recv_until(ws, 'caught_up')[-1]['notify_settings'] == {'enabled': True, 'sound': True}
+    ws.close()
+
+
+def test_read_markers_only_when_asked(live):
+    app = live()
+    db = app.db
+    db.upsert_channel(1, '#test', 'aa' * 16)
+    ws, _ = ready_notify(app, cursor=db.event_cursor())
+    assert 'read_markers' not in recv_until(ws, 'caught_up')[-1]
+    db.mark_read('chan_1', 5)
+    no_frame(ws)
+    ws.close()
+    full, _ = ready(app, cursor=db.event_cursor())
+    full.close()
+    # read_markers outside notify mode, or not true: ignored
+    for options in ({'read_markers': 'yes'}, {'read_markers': 1}):
+        ws, _ = ready_notify(app, cursor=db.event_cursor(), **options)
+        assert 'read_markers' not in recv_until(ws, 'caught_up')[-1]
+        ws.close()
+
+
+def test_read_markers_catch_up_and_live_in_log_order_once(live):
+    app = live()
+    db = app.db
+    db.upsert_channel(1, '#test', 'aa' * 16)
+    start = db.event_cursor()
+    db.insert_channel_message(1, 'Kosu', 'first', 1000)
+    db.mark_read('chan_1', 1000)             # read elsewhere: no alert for it
+    db.insert_channel_message(1, 'Kosu', 'second', 1001)
+    ws, paired = ready_notify(app, cursor=start, read_markers=True)
+    frames = recv_until(ws, 'caught_up')
+    assert [f['type'] for f in frames] == ['read', 'notify', 'caught_up']
+    read, alert, caught_up = frames
+    assert caught_up['read_markers'] is True
+    assert (read['conversation'], read['ts']) == (alert['notify']['conversation'], 1000)
+    assert read['cursor'] < alert['notify']['cursor'] == caught_up['cursor']
+    # Live: a marker moved by any client, each with its cursor
+    db.mark_read('chan_1', 1001)
+    live_read = recv(ws)
+    assert live_read == {'type': 'read', 'conversation': read['conversation'], 'ts': 1001,
+                         'cursor': db.event_cursor()}
+    db.insert_channel_message(1, 'Kosu', 'third', 1002)
+    assert recv(ws)['notify']['preview'] == 'third'
+    send(ws, type='ping')
+    assert recv(ws) == {'type': 'pong', 'cursor': db.event_cursor()}
+    ws.close()
+    # Resume from the last cursor: nothing again, and 'third', read while
+    # away, comes as the read marker that clears it
+    db.mark_read('chan_1', 1002)
+    ws, _ = ready_notify(app, cursor=live_read['cursor'], paired=paired, read_markers=True)
+    frames = recv_until(ws, 'caught_up')
+    assert [f['type'] for f in frames] == ['read', 'caught_up']
+    assert frames[0]['ts'] == 1002
+    ws.close()
+
+
+def test_read_markers_reach_viewers_only_where_they_may_read(live):
+    app = live()
+    db = app.db
+    chat, rpt = 'c1' * 32, 'c2' * 32
+    db.upsert_channel(1, '#test', 'aa' * 16)
+    db.upsert_contact(chat, 'Anna', type=1)
+    db.upsert_contact(rpt, 'Rpt', type=2)
+    db.insert_direct_message(chat, 'in', 'hi', 1000)
+    db.insert_direct_message(rpt, 'in', 'cli', 1000, txt_type=1)
+    start = db.event_cursor()
+    db.mark_read(f'dm_pk_{rpt}', 1000)
+    db.mark_read(f'dm_pk_{chat}', 1000)
+    db.mark_read('chan_1', 7)
+    owner, _ = ready_notify(app, cursor=start, read_markers=True)
+    viewer, _ = ready_notify(app, cursor=start, role='viewer', read_markers=True)
+    seen = {}
+    for name, ws in (('owner', owner), ('viewer', viewer)):
+        seen[name] = [f['conversation'] for f in recv_until(ws, 'caught_up') if f['type'] == 'read']
+    assert seen['owner'][:2] == [f'd:{rpt}', f'd:{chat}'] and len(seen['owner']) == 3
+    assert seen['viewer'] == seen['owner'][1:]
+    db.mark_read(f'dm_pk_{rpt}', 1001)
+    db.mark_read(f'dm_pk_{chat}', 1001)
+    assert recv(owner)['conversation'] == f'd:{rpt}'
+    assert recv(owner)['conversation'] == f'd:{chat}'
+    assert recv(viewer)['conversation'] == f'd:{chat}'
+    no_frame(viewer)
+    for ws in (owner, viewer):
+        ws.close()

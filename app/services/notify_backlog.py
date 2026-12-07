@@ -25,6 +25,7 @@ MAX_LIMIT = 200
 SCAN_PAGE = 500
 LATE_POST_SEC = 900        # a post this old on arrival is backlog, not news
 MAX_SCAN_PAGES = 4         # events looked at per request; ``more`` says go on
+READ_MARKER_MOVED = 'read_marker.moved'
 
 
 class NotificationBacklog:
@@ -37,19 +38,27 @@ class NotificationBacklog:
     # of the channel messages, the DMs, their peers and their authors.
 
     def page(self, since, limit: int = DEFAULT_LIMIT, enabled: bool = True,
-             sound: bool = True) -> dict:
+             sound: bool = True, read_markers: bool = False) -> dict:
+        """``read_markers`` (a notify-mode /ws that asked for them, API
+        revision 5): the read markers that moved after ``since`` as well, in
+        ``frames`` together with the alerts, in log order; they count
+        toward ``limit``. Never part of GET /notifications."""
         if not 1 <= int(limit) <= MAX_LIMIT:
             raise ValueError(f'limit must be between 1 and {MAX_LIMIT}')
         db = self._db()
         cursor = parse_cursor(since)
-        out, more, channels = [], False, {}
+        out, frames, more, channels = [], [], False, {}
         radio = radio_of(db)
         for scanned in range(MAX_SCAN_PAGES):
             page = db.read_events(cursor, SCAN_PAGE)
             if page.resync_required:
-                return self._answer(radio, [], page.cursor, False, page.reason)
+                return self._answer(radio, [], page.cursor, False, page.reason,
+                                    [] if read_markers else None)
             added = [e for e in page.events if e['type'] == 'message.added']
             found = self._notifications(db, added, channels, radio) if enabled else {}
+            if read_markers:
+                found.update(self._reads(db, [e for e in page.events
+                                              if e['type'] == READ_MARKER_MOVED]))
             for e in page.events:
                 body = found.get(e['seq'])
                 if body is None:
@@ -57,20 +66,60 @@ class NotificationBacklog:
                 cursor = cursor_of(e)
                 # Resume point right after this alert (since of a next call,
                 # the cursor of a notify-mode /ws resume)
-                out.append(dict(body, sound=sound, cursor=make_cursor(cursor)))
-                if len(out) >= limit:
+                if body.get('type') == 'read':
+                    frames.append(dict(body, cursor=make_cursor(cursor)))
+                else:
+                    item = dict(body, sound=sound, cursor=make_cursor(cursor))
+                    out.append(item)
+                    frames.append({'type': 'notify', 'notify': item})
+                if len(frames) >= limit:
                     return self._answer(radio, out, cursor, cursor != page.cursor or page.more,
-                                        None)
+                                        None, frames if read_markers else None)
             cursor, more = page.cursor, page.more
             if not more:
                 break
-        return self._answer(radio, out, cursor, more, None)
+        return self._answer(radio, out, cursor, more, None, frames if read_markers else None)
 
     @staticmethod
-    def _answer(radio, items, cursor, more, reason) -> dict:
-        return {'notifications': items, 'cursor': make_cursor(cursor), 'more': more,
-                'resync_required': reason is not None, 'resync_reason': reason,
-                'radio': radio}
+    def _answer(radio, items, cursor, more, reason, frames=None) -> dict:
+        answer = {'notifications': items, 'cursor': make_cursor(cursor), 'more': more,
+                  'resync_required': reason is not None, 'resync_reason': reason,
+                  'radio': radio}
+        if frames is not None:
+            answer['frames'] = frames
+        return answer
+
+    # -- read markers (notify-mode /ws, API revision 5) --------------------------
+
+    def _reads(self, db, events) -> Dict[int, dict]:
+        """{event seq: read frame} of the read markers the caller may see.
+
+        Read markers are the server's (one per conversation, shared by all
+        clients). An owner gets every one that names a conversation; a
+        viewer only those of conversations it may read: channels, and DMs
+        with the contacts GET /conversations lists for it (chat contacts
+        and shared rooms). Prefix conversations are owners' only."""
+        out, wanted = {}, {}
+        for e in events:
+            conversation = e.get('conversation')
+            ts = (e.get('data') or {}).get('ts')
+            if not isinstance(conversation, str) or isinstance(ts, bool) or not isinstance(ts, int):
+                continue
+            out[e['seq']] = {'type': 'read', 'conversation': conversation, 'ts': ts}
+            if not self._owner and conversation.startswith('d:'):
+                wanted.setdefault(conversation[2:], []).append(e['seq'])
+        if self._owner:
+            return out
+        for seq, frame in list(out.items()):
+            if not frame['conversation'].startswith(('c:', 'd:')):
+                out.pop(seq)
+        keys = [k for k in wanted if len(k) == 64]
+        visible = db.dm_peers(keys, chat_only=True) if keys else {}
+        for key, seqs in wanted.items():
+            if key not in visible:
+                for seq in seqs:
+                    out.pop(seq, None)
+        return out
 
     # -- one page of events ------------------------------------------------------
 

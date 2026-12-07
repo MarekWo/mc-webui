@@ -371,7 +371,7 @@
             "type": "boolean"
           },
           "last_advert": {
-            "description": "Unix seconds",
+            "description": "Unix seconds on the clock of the node, from its last advert (may be far off, even years ahead: compare with last_seen, never with the server time)",
             "nullable": true,
             "type": "integer"
           },
@@ -447,6 +447,52 @@
           "public_key",
           "source",
           "type"
+        ],
+        "type": "object"
+      },
+      "ContactAutoAdd": {
+        "properties": {
+          "hop_limit": {
+            "description": "Adverts from further away are not added; null: no limit, 0: direct neighbours only",
+            "maximum": 63,
+            "minimum": 0,
+            "nullable": true,
+            "type": "integer"
+          },
+          "overwrite_oldest": {
+            "description": "When the radio is full, a new contact replaces the oldest one",
+            "nullable": true,
+            "type": "boolean"
+          },
+          "supported": {
+            "description": "False: the firmware has no auto-add config (before 1.18); the other fields are null then",
+            "type": "boolean"
+          },
+          "types": {
+            "description": "Types the radio adds by itself while manual approval is on",
+            "nullable": true,
+            "properties": {
+              "chat": {
+                "type": "boolean"
+              },
+              "repeater": {
+                "type": "boolean"
+              },
+              "room": {
+                "type": "boolean"
+              },
+              "sensor": {
+                "type": "boolean"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "hop_limit",
+          "overwrite_oldest",
+          "supported",
+          "types"
         ],
         "type": "object"
       },
@@ -568,6 +614,10 @@
       },
       "ContactList": {
         "properties": {
+          "as_of": {
+            "description": "Revision 5 (feature contacts.changed_since), only with changed_since: unix seconds (server clock), the changed_since of the next call. A little before this answer was read, so a contact may come twice; none is missed. When paging (limit, after) keep the as_of of the first page",
+            "type": "integer"
+          },
           "contacts": {
             "items": {
               "$ref": "#/components/schemas/Contact"
@@ -613,6 +663,91 @@
         "required": [
           "outcomes"
         ],
+        "type": "object"
+      },
+      "ContactPolicy": {
+        "properties": {
+          "auto_add": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ContactAutoAdd"
+              }
+            ],
+            "description": "The auto-add config of the firmware (the operation device.autoadd); null: the radio is not connected or did not answer",
+            "nullable": true,
+            "type": "object"
+          },
+          "auto_ignore_new_adverts": {
+            "description": "With manual approval: adverts of unknown nodes are marked ignored, none waits. Stored here. Same as PATCH /settings contacts.auto_ignore_new_adverts",
+            "type": "boolean"
+          },
+          "manual_approval": {
+            "description": "New contacts wait for approval (GET /contacts/pending). The value of the radio when it answered, else the stored one. Same as PATCH /settings contacts.manual_approval",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "auto_add",
+          "auto_ignore_new_adverts",
+          "manual_approval"
+        ],
+        "type": "object"
+      },
+      "ContactPolicyEnvelope": {
+        "properties": {
+          "policy": {
+            "$ref": "#/components/schemas/ContactPolicy"
+          }
+        },
+        "required": [
+          "policy"
+        ],
+        "type": "object"
+      },
+      "ContactPolicyUpdate": {
+        "description": "Any of the fields; absent: unchanged",
+        "properties": {
+          "auto_add": {
+            "description": "Any of its fields; absent: unchanged",
+            "properties": {
+              "hop_limit": {
+                "description": "null: no limit",
+                "maximum": 63,
+                "minimum": 0,
+                "nullable": true,
+                "type": "integer"
+              },
+              "overwrite_oldest": {
+                "type": "boolean"
+              },
+              "types": {
+                "description": "Types the radio adds by itself while manual approval is on",
+                "properties": {
+                  "chat": {
+                    "type": "boolean"
+                  },
+                  "repeater": {
+                    "type": "boolean"
+                  },
+                  "room": {
+                    "type": "boolean"
+                  },
+                  "sensor": {
+                    "type": "boolean"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "type": "object"
+          },
+          "auto_ignore_new_adverts": {
+            "type": "boolean"
+          },
+          "manual_approval": {
+            "type": "boolean"
+          }
+        },
         "type": "object"
       },
       "ContactUpdate": {
@@ -2181,7 +2316,7 @@
       "PendingContact": {
         "properties": {
           "last_advert": {
-            "description": "Unix seconds",
+            "description": "Unix seconds on the clock of the node (may be far off, even years ahead)",
             "nullable": true,
             "type": "integer"
           },
@@ -5599,6 +5734,7 @@
     },
     "/api/v1/contacts": {
       "get": {
+        "description": "Revision 5: a client that keeps the contacts reads them once and then only changed_since=<as_of>. On the test server (6243 contacts) the full list is about 3 MB of JSON; the contacts heard in an hour were about 100 (50 kB).",
         "operationId": "listContacts",
         "parameters": [
           {
@@ -5637,6 +5773,16 @@
             "required": false,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "description": "Revision 5 (feature contacts.changed_since): only the contacts whose stored row changed at or after this time, unix seconds on the server clock: pass the as_of of an earlier answer, never a client clock. Covers what is no event (last_seen, last_advert: heard again) and the row changes that are (contact.changed). Not covered, follow the events: hard deletes (contact.deleted), ignored and blocked (contact.changed, blocklist.changed), on_device and pending (contact.changed, contact.pending_changed). After resync_required or a radio change, read everything again. Combines with the other parameters",
+            "in": "query",
+            "name": "changed_since",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
             }
           }
         ],
@@ -5884,6 +6030,104 @@
           }
         },
         "summary": "Take contacts off the pending list",
+        "tags": [
+          "contacts"
+        ],
+        "x-mc-role": "owner"
+      }
+    },
+    "/api/v1/contacts/policy": {
+      "get": {
+        "description": "Revision 5 (feature contacts.policy): one resource for manual approval, auto-ignore of new adverts and the auto-add config of the firmware, which are also in PATCH /settings (contacts.*) and the operations device.autoadd(.set); those stay. Asks the radio when it is connected.",
+        "operationId": "getContactPolicy",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContactPolicyEnvelope"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "How new contacts are handled",
+        "tags": [
+          "contacts"
+        ],
+        "x-mc-role": "owner"
+      },
+      "patch": {
+        "description": "Revision 5. Everything is checked first (400 changes nothing). Then in this order: auto_add on the radio (503 when it is not connected), manual_approval on the radio and stored, auto_ignore_new_adverts stored. A failure stops there and leaves what came before it changed: read GET again. Answers the policy after the change. manual_approval and auto_ignore_new_adverts give the setting.changed of PATCH /settings; the auto-add config of the radio has no event.",
+        "operationId": "updateContactPolicy",
+        "parameters": [
+          {
+            "description": "Public key of the radio this write is meant for; another radio: 409 radio_changed, nothing is done",
+            "in": "header",
+            "name": "X-MC-Radio",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ContactPolicyUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContactPolicyEnvelope"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          },
+          "504": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Change how new contacts are handled",
         "tags": [
           "contacts"
         ],
@@ -9181,7 +9425,7 @@
     },
     "/api/v1/ws": {
       "get": {
-        "description": "A WebSocket (JSON text frames). Not callable as plain HTTP (400).\n\n1. Connect to ws(s)://<server>/api/v1/ws. Past a connection limit it closes\n   1013 (retry later): sockets before their auth frame 8 in all and 4 per\n   address, 8 per address in all, and the long-lived limit of the server,\n   of which viewers get half. For a handshake that carries a valid X-MC-Token\n   (recommended for apps) or session cookie only the last one applies; the\n   auth frame is needed all the same. A browser page of another origin is closed 1008.\n2. With auth on, send within 3 s {\"type\": \"auth\", \"token\": \"<device token>\"}\n   (apps) or {\"type\": \"auth\", \"csrf\": \"<CSRF value>\"} (a browser page; the\n   session cookie travels with the handshake). Anything else, a bad\n   credential or nothing in time: close 4001. With auth off nothing is\n   needed (an auth frame is ignored). The server answers\n   {\"type\": \"ready\", \"role\": \"owner|viewer\", \"auth\": \"on|off\", \"ping_interval\": 25,\n   \"radio\": \"<public key>|null\"}.\n3. Within 10 s (else 1008) send {\"type\": \"resume\", \"cursor\": \"<cursor>\"} with the cursor of /sync or\n   of the last event received. The server replays the events after it as\n   {\"type\": \"event\", \"event\": <SyncEvent>} and then sends\n   {\"type\": \"caught_up\", \"cursor\": \"<cursor>\"}. Without a usable cursor it\n   sends {\"type\": \"resync_required\", \"cursor\": \"<head>\", \"reason\", \"radio\"} first\n   (as in /sync): keep that cursor, re-read the resources. Nothing is lost or repeated between the\n   replay and the live events. A replay longer than 20 pages of /sync is\n   cut with 4008: catch up with /sync, then resume.\n   Optional fields of resume (revision 3; features ws.notify_mode and\n   ws.ping_interval): \"mode\": \"all\" (the default, everything below) or\n   \"notify\", and, with \"notify\" only, \"ping_interval\": <integer seconds>.\n   As on an older server, an unknown mode gives the full stream and a\n   ping_interval that is not an integer, or outside notify mode, is\n   ignored. An older server ignores both fields and streams everything:\n   check the features, or that caught_up says \"mode\": \"notify\".\n3a. Notify mode, for a background service that only shows alerts. Use a\n   notification cursor here, not the cursor of the app's /sync cache: the\n   one of the last alert or caught_up/pong of a notify socket, or the\n   cursor of GET /notifications. The server sends the alerts after the\n   cursor as {\"type\": \"notify\", \"notify\": <NotifyFrame>} (the items of GET\n   /notifications?since=<cursor>, same rules and device switches; each\n   with its cursor), then {\"type\": \"caught_up\", \"cursor\", \"mode\": \"notify\",\n   \"ping_interval\": <s>}. Live: one notify frame per alert, sent once the\n   message is stored (each with its cursor), and nothing else unasked: no\n   event, operation, operation.result or device_status frames. A ping is\n   answered {\"type\": \"pong\", \"cursor\": <cursor>}: the position the alerts\n   have been sent up to, so a quiet socket keeps a fresh resume point.\n   Resuming from the newest cursor received gives every alert exactly once\n   (an alert read meanwhile elsewhere is not sent; de-duplicating by\n   (radio, message) costs nothing). Without a usable cursor:\n   resync_required (as above, no alerts replayed) and caught_up; continue\n   from that cursor. Far behind (more than about 20000 events to scan): the\n   alerts of the first 20000 or so, then {\"type\": \"progress\", \"cursor\"} (how\n   far they were sent) and close 4008: resume from that cursor (or page\n   GET /notifications from it). Rules of the alerts are those of GET\n   /notifications: a room's re-sent backlog counts as old when it was more\n   than 15 minutes old on arrival (live frames of the full stream use the\n   room login time). ping_interval is honoured for paired devices (device\n   tokens) only, others get 25; it is clamped\n   to 25..300 s and takes effect after the next server ping; the server\n   then closes 1008 when a ping stays unanswered for that long, so a dead\n   peer is noticed within twice it. Behind a proxy with an idle timeout\n   (nginx's default is 60 s) keep your own ping frames shorter than that\n   timeout. A new notify socket of the same paired device closes the older\n   one with 4010.\n4. Live frames: event (as above; viewers do not get owner-only types, see\n   /sync), and for owners {\"type\": \"operation\", \"event\":\n   \"operation.started|operation.progress|operation.finished\", \"operation\":\n   <Operation>} (<OperationProgress> in operation.progress: with info); the client that started an operation also gets\n   {\"type\": \"operation.result\", \"operation\": <OperationWithResult>} (never for\n   sensitive kinds: read those with GET /operations/{id});\n   {\"type\": \"device_status\", \"status\": {\"connected\": <bool>}};\n   {\"type\": \"notify\", \"notify\": <NotifyFrame>} for an incoming message that\n   calls for attention (R17: decided on the server from the channel's mute\n   and notification profile; every DM; room posts unless the room is muted\n   or the post is part of the backlog a room re-sends after a login). Live only: not in /sync, no cursor,\n   nothing replayed after a reconnect (GET /notifications?since=). Viewers get only\n   what they may read; a paired device with notifications off gets none.\n   {\"type\": \"ping\"} is answered {\"type\": \"pong\"}; unexpected frames get\n   {\"type\": \"error\", \"code\", \"message\"}. The server pings at protocol level\n   every 25 s and closes 1008 without a pong. Client frames are at most 4096\n   bytes (1009); one that keeps sending without reading is closed 1008.\n\nClose codes: 1001 server shutting down; 1008 origin or missing pong; 1009\nframe too big; 1011 internal error; 1013 busy; 4001 authentication failed\nor the credential was revoked (do not retry with it); 4008 lagging (the\nclient did not keep up or stopped reading for 10 s: catch up with /sync from\nthe last cursor and resume); 4009 the\nevent log changed (radio swapped or restored: resync); 4010 replaced by a newer\nnotify-mode socket of the same paired device (do not reconnect this one).",
+        "description": "A WebSocket (JSON text frames). Not callable as plain HTTP (400).\n\n1. Connect to ws(s)://<server>/api/v1/ws. Past a connection limit it closes\n   1013 (retry later): sockets before their auth frame 8 in all and 4 per\n   address, 8 per address in all, and the long-lived limit of the server,\n   of which viewers get half. For a handshake that carries a valid X-MC-Token\n   (recommended for apps) or session cookie only the last one applies; the\n   auth frame is needed all the same. A browser page of another origin is closed 1008.\n2. With auth on, send within 3 s {\"type\": \"auth\", \"token\": \"<device token>\"}\n   (apps) or {\"type\": \"auth\", \"csrf\": \"<CSRF value>\"} (a browser page; the\n   session cookie travels with the handshake). Anything else, a bad\n   credential or nothing in time: close 4001. With auth off nothing is\n   needed (an auth frame is ignored). The server answers\n   {\"type\": \"ready\", \"role\": \"owner|viewer\", \"auth\": \"on|off\", \"ping_interval\": 25,\n   \"radio\": \"<public key>|null\"}.\n3. Within 10 s (else 1008) send {\"type\": \"resume\", \"cursor\": \"<cursor>\"} with the cursor of /sync or\n   of the last event received. The server replays the events after it as\n   {\"type\": \"event\", \"event\": <SyncEvent>} and then sends\n   {\"type\": \"caught_up\", \"cursor\": \"<cursor>\"}. Without a usable cursor it\n   sends {\"type\": \"resync_required\", \"cursor\": \"<head>\", \"reason\", \"radio\"} first\n   (as in /sync): keep that cursor, re-read the resources. Nothing is lost or repeated between the\n   replay and the live events. A replay longer than 20 pages of /sync is\n   cut with 4008: catch up with /sync, then resume.\n   Optional fields of resume (revision 3; features ws.notify_mode and\n   ws.ping_interval): \"mode\": \"all\" (the default, everything below) or\n   \"notify\", and, with \"notify\" only, \"ping_interval\": <integer seconds>.\n   As on an older server, an unknown mode gives the full stream and a\n   ping_interval that is not an integer, or outside notify mode, is\n   ignored. An older server ignores both fields and streams everything:\n   check the features, or that caught_up says \"mode\": \"notify\".\n   Revision 5 (feature ws.notify_read_markers), with \"notify\" only:\n   \"read_markers\": true (anything else counts as absent).\n3a. Notify mode, for a background service that only shows alerts. Use a\n   notification cursor here, not the cursor of the app's /sync cache: the\n   one of the last alert or caught_up/pong of a notify socket, or the\n   cursor of GET /notifications. The server sends the alerts after the\n   cursor as {\"type\": \"notify\", \"notify\": <NotifyFrame>} (the items of GET\n   /notifications?since=<cursor>, same rules and device switches; each\n   with its cursor), then {\"type\": \"caught_up\", \"cursor\", \"mode\": \"notify\",\n   \"ping_interval\": <s>}. Live: one notify frame per alert, sent once the\n   message is stored (each with its cursor), and nothing else unasked: no\n   event, operation, operation.result or device_status frames. A ping is\n   answered {\"type\": \"pong\", \"cursor\": <cursor>}: the position the alerts\n   have been sent up to, so a quiet socket keeps a fresh resume point.\n   Resuming from the newest cursor received gives every alert exactly once\n   (an alert read meanwhile elsewhere is not sent; de-duplicating by\n   (radio, message) costs nothing). Without a usable cursor:\n   resync_required (as above, no alerts replayed) and caught_up; continue\n   from that cursor. Far behind (more than about 20000 events to scan): the\n   alerts of the first 20000 or so, then {\"type\": \"progress\", \"cursor\"} (how\n   far they were sent) and close 4008: resume from that cursor (or page\n   GET /notifications from it). Rules of the alerts are those of GET\n   /notifications: a room's re-sent backlog counts as old when it was more\n   than 15 minutes old on arrival (live frames of the full stream use the\n   room login time). ping_interval is honoured for paired devices (device\n   tokens) only, others get 25; it is clamped\n   to 25..300 s and takes effect after the next server ping; the server\n   then closes 1008 when a ping stays unanswered for that long, so a dead\n   peer is noticed within twice it. Behind a proxy with an idle timeout\n   (nginx's default is 60 s) keep your own ping frames shorter than that\n   timeout. A new notify socket of the same paired device closes the older\n   one with 4010.\n   Revision 5 (feature ws.notify_settings): caught_up also carries\n   \"notify_settings\": {\"enabled\": <bool>, \"sound\": <bool>}, the switches the\n   alerts follow (a paired device's own, PATCH /notifications/settings;\n   other clients always true). With enabled false no alert is sent, and\n   the ones of that time are not sent later either: the cursor moves on.\n   While connected, a change sends {\"type\": \"notify_settings\",\n   \"notify_settings\": {\"enabled\", \"sound\"}} (the state when sent).\n   Revision 5 (feature ws.notify_read_markers), when the resume asked for\n   read_markers: caught_up says \"read_markers\": true, and each read marker\n   that moves comes as {\"type\": \"read\", \"conversation\": \"<id>\", \"ts\":\n   <unix seconds>, \"cursor\": \"<cursor>\"}: the missed ones on resume, then\n   live, in log order with the alerts, each with its cursor (a notification\n   cursor, as an alert's). Read markers are the server's, one per\n   conversation for all clients: one moved by any client (the web page, the\n   app) is sent. Clear the alerts of that conversation whose ts is at or\n   before it. A viewer gets those of conversations it may read only:\n   channels, and DMs with chat contacts and shared rooms (not prefix\n   conversations). Keep the highest ts per conversation: the same or a\n   lower one can come again (a marker set twice, or the one kept under\n   the sender's key prefix of a DM).\n4. Live frames: event (as above; viewers do not get owner-only types, see\n   /sync), and for owners {\"type\": \"operation\", \"event\":\n   \"operation.started|operation.progress|operation.finished\", \"operation\":\n   <Operation>} (<OperationProgress> in operation.progress: with info); the client that started an operation also gets\n   {\"type\": \"operation.result\", \"operation\": <OperationWithResult>} (never for\n   sensitive kinds: read those with GET /operations/{id});\n   {\"type\": \"device_status\", \"status\": {\"connected\": <bool>}};\n   {\"type\": \"notify\", \"notify\": <NotifyFrame>} for an incoming message that\n   calls for attention (R17: decided on the server from the channel's mute\n   and notification profile; every DM; room posts unless the room is muted\n   or the post is part of the backlog a room re-sends after a login). Live only: not in /sync, no cursor,\n   nothing replayed after a reconnect (GET /notifications?since=). Viewers get only\n   what they may read; a paired device with notifications off gets none.\n   {\"type\": \"ping\"} is answered {\"type\": \"pong\"}; unexpected frames get\n   {\"type\": \"error\", \"code\", \"message\"}. The server pings at protocol level\n   every 25 s and closes 1008 without a pong. Client frames are at most 4096\n   bytes (1009); one that keeps sending without reading is closed 1008.\n\nClose codes: 1001 server shutting down; 1008 origin or missing pong; 1009\nframe too big; 1011 internal error; 1013 busy; 4001 authentication failed\nor the credential was revoked (do not retry with it); 4008 lagging (the\nclient did not keep up or stopped reading for 10 s: catch up with /sync from\nthe last cursor and resume); 4009 the\nevent log changed (radio swapped or restored: resync); 4010 replaced by a newer\nnotify-mode socket of the same paired device (do not reconnect this one).",
         "operationId": "openEventStream",
         "responses": {
           "101": {

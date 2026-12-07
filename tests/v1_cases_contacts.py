@@ -114,6 +114,23 @@ def _blocked(ctx):
     ctx.db.set_name_blocked('Spam / bot', True)
 
 
+def _autoadd(*send):
+    """Firmware with the auto-add config (repeaters, no hop limit); ``send``:
+    replies to the write of it."""
+    def setup(ctx):
+        _contacts(ctx)
+        ctx.device.commands.default('get_autoadd_config',
+                                    Event(EventType.AUTOADD_CONFIG, {'config': 0x04, 'max_hops': 0}))
+        if send:
+            ctx.device.commands.reply('send', *send)
+    return setup
+
+
+def _policy_sent(ctx, b):
+    frame = ctx.device.commands.called('send')[-1].args[0]
+    return frame == bytes([0x3A, 0x04, 3]) and b['policy']['auto_ignore_new_adverts'] is True
+
+
 def code(value, **extra):
     return lambda ctx, b: b['error']['code'] == value and all(
         b['error'].get(k) == v for k, v in extra.items())
@@ -126,6 +143,7 @@ def cases(Case):
     kosu, cached, guarded = (f'{V1}/contacts/{{{k}}}' for k in ('pk', 'cached', 'guarded'))
     missing = f'{V1}/contacts/' + '99' * 32
     pending = f'{V1}/contacts/pending'
+    policy, room = f'{V1}/contacts/policy', {'auto_add': {'types': {'room': True}}}
     new = {'public_key': 'ab' * 32, 'name': 'Anna'}
 
     def radio_errors(method, path, url, command, json=None):
@@ -305,4 +323,28 @@ def cases(Case):
         Case('POST', f'{V1}/blocklist/names/remove', 200, 'owner', setup=_blocked,
              json={'name': 'Spam / bot'}, check=lambda ctx, b: b['names'] == []),
         Case('POST', f'{V1}/blocklist/names/remove', 400, 'owner', json={'name': ''}),
+        # -- the policy for new contacts (revision 5) ------------------------------------
+        Case('GET', policy, 200, 'owner', radio=True, setup=_autoadd(),
+             check=lambda ctx, b: b['policy'] == {
+                 'manual_approval': False, 'auto_ignore_new_adverts': False,
+                 'auto_add': {'supported': True, 'overwrite_oldest': False, 'hop_limit': None,
+                              'types': {'chat': False, 'repeater': True, 'room': False,
+                                        'sensor': False}}}),
+        Case('GET', policy, 200, 'owner', name='no radio',
+             check=lambda ctx, b: b['policy']['auto_add'] is None),
+        Case('PATCH', policy, 200, 'owner', radio=True, setup=_autoadd(OK),
+             json={'auto_add': {'hop_limit': 2}, 'auto_ignore_new_adverts': True},
+             check=_policy_sent),
+        Case('PATCH', policy, 200, 'owner', name='no radio needed',
+             json={'auto_ignore_new_adverts': True},
+             check=lambda ctx, b: b['policy']['auto_ignore_new_adverts'] is True
+             and b['policy']['auto_add'] is None),
+        Case('PATCH', policy, 400, 'owner', json={'auto_add': {'hop_limit': 64}}),
+        Case('PATCH', policy, 400, 'owner', name='unknown field', json={'manual': True}),
+        Case('PATCH', policy, 400, 'owner', name='nothing', json={}),
+        Case('PATCH', policy, 502, 'owner', radio=True, setup=_autoadd(BUSY), json=room,
+             check=code('radio_rejected')),
+        Case('PATCH', policy, 503, 'owner', json=room),
+        Case('PATCH', policy, 504, 'owner', radio=True, setup=_autoadd(LOST), json=room,
+             check=code('radio_timeout')),
     ]

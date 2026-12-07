@@ -10,9 +10,10 @@ Only the client's own handler thread sends and closes its socket. Revocation,
 overflow, a radio-DB change and shutdown only set ``closing``.
 
 A notify-mode client (resume with ``mode: "notify"``) gets only positions
-from the hub, marked ``SCAN`` where an alert may follow; its handler reads
-the alerts from the event log. It gets no live ``notify``, operation or
-device-status frames.
+from the hub, marked ``SCAN`` where an alert (or, when it asked for them, a
+read marker) may follow; its handler reads them from the event log. It gets
+no live ``notify``, operation or device-status frames; only a
+``notify_settings`` frame when its device's switches change (revision 5).
 
 No Flask here. Event rendering and the viewer filter are injected
 (app/services/sync.py), so this module stays testable without sockets.
@@ -41,6 +42,9 @@ _OWNER_ONLY = 'owner_only'
 # frames, so every alert it sends has the cursor of its event.
 SCAN = object()
 SCAN_TYPES = ('message.added',)
+READ_MARKER_TYPE = 'read_marker.moved'
+# Queue marker for a notify-mode client: its device's switches changed
+SETTINGS = object()
 
 
 class WsClient:
@@ -64,6 +68,9 @@ class WsClient:
         # resume with mode "notify": only alerts (from the event log) and
         # cursor positions, no events, operations or device status
         self.notify_only = False
+        # notify mode, resume with ``read_markers: true`` (revision 5): read
+        # markers that move are read from the log as well
+        self.read_markers = False
         self.order = 0                 # set by WsHub.register: later sockets are larger
 
     def offer(self, item) -> bool:
@@ -94,6 +101,16 @@ class WsClient:
             if self.closing is None:
                 self.closing = (code, reason)
             self._cond.notify_all()
+
+
+def notify_settings(client: 'WsClient') -> dict:
+    """The device switches a client's alerts follow (``enabled`` false:
+    no alerts reach it at all, not even later)."""
+    return {'enabled': bool(client.notify_enabled), 'sound': bool(client.notify_sound)}
+
+
+def notify_settings_frame(client: 'WsClient') -> dict:
+    return {'type': 'notify_settings', 'notify_settings': notify_settings(client)}
 
 
 def _default_render(event: dict) -> Tuple[Optional[str], Optional[int], dict]:
@@ -203,8 +220,10 @@ class WsHub:
         scan = SCAN if type_ in SCAN_TYPES else None
         for c in self.clients():
             if c.notify_only:
-                # Only the position, and whether to look for alerts
-                c.offer((log_id, seq, scan))
+                # Only the position, and whether to look for alerts (and
+                # read markers, when asked for)
+                look = scan or (SCAN if c.read_markers and type_ == READ_MARKER_TYPE else None)
+                c.offer((log_id, seq, look))
             elif self._visible(c.role, type_):
                 c.offer((log_id, seq, frame))
             else:
@@ -247,15 +266,22 @@ class WsHub:
 
     def set_notify_prefs(self, key: str, enabled: Optional[bool] = None,
                          sound: Optional[bool] = None) -> int:
-        """Apply a device's changed switches to its live sockets."""
+        """Apply a device's changed switches to its live sockets. A
+        notify-mode socket is told when they changed (revision 5): it tells
+        "alerts off" from "no alerts"."""
         n = 0
         for c in self.clients():
             if c.key != key:
                 continue
+            before = (c.notify_enabled, c.notify_sound)
             if enabled is not None:
                 c.notify_enabled = bool(enabled)
             if sound is not None:
                 c.notify_sound = bool(sound)
+            if c.notify_only and (c.notify_enabled, c.notify_sound) != before:
+                # Rendered by its handler when sent: the state then, so two
+                # changes racing here never leave a stale frame last
+                c.offer((None, None, SETTINGS))
             n += 1
         return n
 

@@ -489,9 +489,10 @@ class ContactsService(RadioService):
                 **autoadd_from_config(payload.get('config', 0), payload.get('max_hops'))}
 
     def set_auto_add_policy(self, manual=None, types=None, overwrite_oldest=None,
-                            hop_limit='unchanged') -> dict:
+                            hop_limit='unchanged', read_back: bool = True) -> dict:
         """Change any of manual approval, the auto-added types, overwrite of
-        the oldest contact when full, the hop limit (None = no limit)."""
+        the oldest contact when full, the hop limit (None = no limit).
+        ``read_back`` False: the caller reads the policy itself (None)."""
         from app.domain.contacts import autoadd_to_config
         from app.radio.raw import send_expect_ok
         if manual is not None and not isinstance(manual, bool):
@@ -513,7 +514,7 @@ class ContactsService(RadioService):
                 kind = result.get('error_kind')
                 raise {'timeout': RadioTimeout, 'not_sent': RadioTimeout, 'not_connected': NotConnected}.get(
                     kind, RadioRejected)(text)
-        return self.auto_add_policy()
+        return self.auto_add_policy() if read_back else None
 
     def manual_add_setting(self) -> bool:
         """The stored manual-approval setting (also in self_info since

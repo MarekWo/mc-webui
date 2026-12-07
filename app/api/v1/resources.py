@@ -73,11 +73,31 @@ def get_message(message_id):
 
 @api_v1_bp.route('/contacts', methods=['GET'])
 def list_contacts():
-    rows, more = _contact_page(current_app.db.get_contacts())
-    return jsonify({'contacts': contacts_dto(rows), 'has_more': more})
+    since = _changed_since()
+    if since is None:
+        rows, as_of = current_app.db.get_contacts(), None
+    else:
+        rows, as_of = current_app.db.get_contacts_changed_since(since)
+    rows, more = _contact_page(rows)
+    answer = {'contacts': contacts_dto(rows), 'has_more': more}
+    if as_of is not None:
+        answer['as_of'] = as_of
+    return jsonify(answer)
 
 
 MAX_CONTACTS = 1000
+MAX_UNIX = 2 ** 33          # far past any real time, still an SQLite integer
+
+
+def _changed_since():
+    """``changed_since`` (API revision 5): unix seconds, server clock (the
+    ``as_of`` of an earlier answer), or None."""
+    raw = request.args.get('changed_since')
+    if raw in (None, ''):
+        return None
+    if not raw.isdigit() or len(raw) > 11 or int(raw) > MAX_UNIX:
+        raise ValueError('changed_since must be unix seconds (the as_of of an earlier answer)')
+    return int(raw)
 
 
 def _contact_page(rows):

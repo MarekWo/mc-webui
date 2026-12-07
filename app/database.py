@@ -220,6 +220,9 @@ class Database:
     def get_contacts(self, *args, **kwargs):
         return self.contact_repo.get_contacts(*args, **kwargs)
 
+    def get_contacts_changed_since(self, *args, **kwargs):
+        return self.contact_repo.get_contacts_changed_since(*args, **kwargs)
+
     def get_contact(self, *args, **kwargs):
         return self.contact_repo.get_contact(*args, **kwargs)
 

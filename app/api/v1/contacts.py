@@ -13,11 +13,14 @@ from app.api.v1.errors import error, status_for
 from app.api.v1.radio_guard import expected
 from app.auth.guard import current_principal
 from app.auth.service import principal_key
-from app.radio.commands import NotConnected
+from concurrent.futures import TimeoutError as FuturesTimeoutError
+
+from app.radio.commands import NotConnected, RadioError, RadioTimeout
 from app.services.capabilities import CAPABILITIES
 from app.services.contact_admin import (MAX_ID, ContactAdmin, FlagsStored, check_blocked_name,
                                         check_keys, check_listed_name)
 from app.services.conversations import is_public_key
+from app.services.sends import RadioChanged, live_radio
 
 STATE_FIELDS = ('protected', 'ignored', 'blocked', 'no_auto_flood')
 
@@ -154,6 +157,97 @@ def reject_contacts():
     result = _admin().reject(check_keys(_body().get('public_keys')), expect=expected())
     return jsonify({'outcomes': [{'public_key': o['public_key'], 'outcome': o['outcome']}
                                  for o in result['outcomes']]})
+
+
+# -- the policy for new contacts (API revision 5) ----------------------------------------
+#
+# One resource for what was split between the operations device.autoadd(.set)
+# and PATCH /settings contacts.*: both stay. Manual approval and auto-ignore
+# go through SettingsService (same stored keys, same setting.changed event),
+# the firmware's auto-add config through the operation's own service call.
+
+AUTO_ADD_FIELDS = ('types', 'overwrite_oldest', 'hop_limit')
+POLICY_FIELDS = ('manual_approval', 'auto_ignore_new_adverts', 'auto_add')
+
+
+def _settings_service():
+    from app.services.settings import SettingsService
+    return SettingsService(current_app.device_manager, lambda: current_app.db)
+
+
+def _contact_policy() -> dict:
+    """Stored values, and what the radio says when it is connected
+    (``auto_add`` null when it is not or did not answer)."""
+    stored = _settings_service().get()['contacts']
+    manual, auto_add = stored['manual_approval'], None
+    manager = current_app.device_manager
+    if getattr(manager, 'is_connected', False):
+        try:
+            policy = manager.contacts.auto_add_policy()
+        except (RadioError, FuturesTimeoutError):     # the radio's queue did not answer in time
+            policy = None
+        if policy is not None:
+            manual = bool(policy.get('manual', manual))
+            supported = bool(policy.get('supported'))
+            auto_add = {'supported': supported,
+                        'types': policy.get('types') if supported else None,
+                        'overwrite_oldest': policy.get('overwrite_oldest') if supported else None,
+                        'hop_limit': policy.get('hop_limit') if supported else None}
+    return {'manual_approval': manual,
+            'auto_ignore_new_adverts': stored['auto_ignore_new_adverts'],
+            'auto_add': auto_add}
+
+
+@api_v1_bp.route('/contacts/policy', methods=['GET'])
+def get_contact_policy():
+    return jsonify({'policy': _contact_policy()})
+
+
+@api_v1_bp.route('/contacts/policy', methods=['PATCH'])
+def update_contact_policy():
+    from app.domain.contacts import autoadd_to_config
+    body = _body()
+    unknown = [k for k in body if k not in POLICY_FIELDS]
+    if unknown:
+        raise ValueError(f'unknown field {str(unknown[0])[:80]} '
+                         f"({', '.join(POLICY_FIELDS)})")
+    auto_add = body.get('auto_add')
+    if 'auto_add' in body:
+        if not isinstance(auto_add, dict) or not auto_add:
+            raise ValueError(f"auto_add must be an object with any of {', '.join(AUTO_ADD_FIELDS)}")
+        bad = [k for k in auto_add if k not in AUTO_ADD_FIELDS]
+        if bad:
+            raise ValueError(f'unknown field auto_add.{str(bad[0])[:80]}')
+        if 'types' in auto_add and not isinstance(auto_add['types'], dict):
+            raise ValueError('auto_add.types must be an object')
+        autoadd_to_config(0, 0, types=auto_add.get('types'),
+                          overwrite_oldest=auto_add.get('overwrite_oldest'),
+                          hop_limit=auto_add.get('hop_limit', 'unchanged'))      # validates
+    settings = {k: body[k] for k in ('manual_approval', 'auto_ignore_new_adverts') if k in body}
+    if not settings and not auto_add:
+        raise ValueError(f"nothing to change: send any of {', '.join(POLICY_FIELDS)}")
+    service = _settings_service()
+    if settings:
+        service.check({'contacts': settings})                              # 400 before the radio
+    expect = expected()
+    if auto_add:
+        manager = current_app.device_manager
+        if not getattr(manager, 'is_connected', False):
+            raise NotConnected('the radio is not connected')
+        if expect.radio and live_radio(manager) not in ('', expect.radio):
+            raise RadioChanged('the radio changed meanwhile')
+        # The radio first, in the order of the fields: a failure leaves what
+        # came before it changed (GET tells). No read-back here: the answer
+        # reads the policy once, and a slow read must not hide a done write
+        try:
+            manager.contacts.set_auto_add_policy(
+                types=auto_add.get('types'), overwrite_oldest=auto_add.get('overwrite_oldest'),
+                hop_limit=auto_add.get('hop_limit', 'unchanged'), read_back=False)
+        except FuturesTimeoutError:
+            raise RadioTimeout('the radio did not answer: the auto-add config may be changed')                 from None
+    if settings:
+        service.change({'contacts': settings}, expect=expect)
+    return jsonify({'policy': _contact_policy()})
 
 
 # -- saved paths and the path on the radio -----------------------------------------------

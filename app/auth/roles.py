@@ -159,6 +159,7 @@ OWNER_READ = frozenset({
     'GET /api/v1/auth/settings',
     # R16: operations transmit or change the radio; results may hold CLI replies
     'GET /api/v1/settings',            # server policy
+    'GET /api/v1/contacts/policy',     # asks the radio; owner settings (revision 5)
     'GET /api/v1/operations',
     'GET /api/v1/operations/<op_id>',
     'GET /api/v1/capabilities',

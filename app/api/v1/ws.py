@@ -30,6 +30,13 @@ Protocol (also in the OpenAPI document):
    ping. A newer notify socket of the same paired device closes the older
    one (4010). Far behind: ``{"type": "progress", "cursor"}``, then 4008.
    Unknown modes and bad ping intervals are ignored, as an older server would.
+   Revision 5, notify mode: ``caught_up`` carries ``notify_settings``
+   (``{"enabled", "sound"}``, the device's switches the alerts follow) and a
+   ``{"type": "notify_settings", "notify_settings"}`` frame follows each
+   change. ``"read_markers": true`` in the resume frame adds
+   ``{"type": "read", "conversation", "ts", "cursor"}`` frames for the read
+   markers that move (missed ones on resume, then live), in log order with
+   the alerts; ``caught_up`` then says ``"read_markers": true``.
 4. Live: ``event`` frames; for owners ``{"type": "operation", "event":
    "operation.started|progress|finished", "operation"}`` and, for the client
    that started it, ``{"type": "operation.result", "operation"}`` (never
@@ -59,7 +66,8 @@ from app.auth.service import principal_key
 from app.services.notify_backlog import MAX_LIMIT as NOTIFY_PAGE, NotificationBacklog
 from app.services.sync import MAX_LIMIT, SyncService, make_cursor, radio_of
 from app.web import connections, sockets
-from app.web.ws_hub import CLOSE_LAGGING, CLOSE_LOG_CHANGED, CLOSE_REVOKED, SCAN, WsClient
+from app.web.ws_hub import (CLOSE_LAGGING, CLOSE_LOG_CHANGED, CLOSE_REVOKED, SCAN, SETTINGS,
+                             WsClient, notify_settings, notify_settings_frame)
 
 logger = logging.getLogger(__name__)
 
@@ -253,8 +261,9 @@ def _serve(ws, held: _Held):
         resume = _wait_for_resume(ws, client)
         if resume is False:
             return
-        cursor, mode, ping = resume
+        cursor, mode, ping, reads = resume
         if mode == MODE_NOTIFY:
+            client.read_markers = reads
             _serve_notify(ws, app, hub, client, cursor, ping)
             return
         position = _replay(ws, app.db, hub, client, cursor)
@@ -275,22 +284,24 @@ def _closed_by_server(ws, client: WsClient) -> bool:
 
 
 def _resume_options(msg: dict):
-    """(mode, ping interval or None) of a resume frame. Additive: what an
-    older server ignored is ignored here too (an unknown mode is the full
-    stream, a ping_interval outside notify mode or not an integer is
-    dropped); caught_up tells the client what it got."""
+    """(mode, ping interval or None, read markers) of a resume frame.
+    Additive: what an older server ignored is ignored here too (an unknown
+    mode is the full stream, a ping_interval outside notify mode or not an
+    integer is dropped, read_markers counts only as ``true`` in notify mode);
+    caught_up tells the client what it got."""
     mode = msg.get('mode')
     if not isinstance(mode, str) or mode not in MODES:
         mode = MODE_ALL
+    reads = mode == MODE_NOTIFY and msg.get('read_markers') is True
     ping = msg.get('ping_interval')
     if mode != MODE_NOTIFY or isinstance(ping, bool) or not isinstance(ping, int):
-        return mode, None
-    return mode, min(max(ping, PING_INTERVAL), MAX_PING_INTERVAL)
+        return mode, None, reads
+    return mode, min(max(ping, PING_INTERVAL), MAX_PING_INTERVAL), reads
 
 
 def _wait_for_resume(ws, client: WsClient):
-    """(cursor or None, mode, ping interval or None) of the resume frame, or
-    False when closed."""
+    """(cursor or None, mode, ping interval or None, read markers) of the
+    resume frame, or False when closed."""
     deadline = time.monotonic() + RESUME_TIMEOUT
     while True:
         if _closed_by_server(ws, client):
@@ -308,7 +319,7 @@ def _wait_for_resume(ws, client: WsClient):
         if kind == 'resume':
             options = _resume_options(msg)
             cursor = msg.get('cursor')
-            return (cursor if isinstance(cursor, str) else None), options[0], options[1]
+            return (cursor if isinstance(cursor, str) else None), *options
         if kind == 'ping':
             _send(ws, {'type': 'pong'})
         elif kind != 'auth':
@@ -429,8 +440,7 @@ def _serve_notify(ws, app, hub, client: WsClient, cursor, ping) -> None:
         ping = None
     hub.load_notify_prefs(client)       # the catch-up follows the device's switches
     backlog = NotificationBacklog(lambda: app.db, app.notifications, client.role)
-    first = backlog.page(cursor, NOTIFY_PAGE, enabled=client.notify_enabled,
-                         sound=client.notify_sound)
+    first = _page(backlog, cursor, client)
     if first['resync_required']:
         hub.register(client)
         head = app.db.event_cursor()        # read after registering: nothing falls between
@@ -450,15 +460,26 @@ def _serve_notify(ws, app, hub, client: WsClient, cursor, ping) -> None:
         return
     position = _split(last)
     items, closing = client.get(timeout=0)
-    position = _deliver_notify(ws, backlog, client, items, closing, position)
+    # caught_up carries the switches as they are: no notify_settings before it
+    position = _deliver_notify(ws, backlog, client, items, closing, position, settings=False)
     if position is None:
         return
     if ping is not None:
         # simple-websocket reads it again after each ping: from the next one on
         ws.ping_interval = ping
-    _send(ws, {'type': 'caught_up', 'cursor': _cursor(position), 'mode': MODE_NOTIFY,
-               'ping_interval': ping or PING_INTERVAL})
+    caught_up = {'type': 'caught_up', 'cursor': _cursor(position), 'mode': MODE_NOTIFY,
+                 'ping_interval': ping or PING_INTERVAL,
+                 # the switches now: a notify_settings frame follows a change
+                 'notify_settings': notify_settings(client)}
+    if client.read_markers:
+        caught_up['read_markers'] = True
+    _send(ws, caught_up)
     _live_notify(ws, backlog, client, position)
+
+
+def _page(backlog, cursor, client: WsClient) -> dict:
+    return backlog.page(cursor, NOTIFY_PAGE, enabled=client.notify_enabled,
+                        sound=client.notify_sound, read_markers=client.read_markers)
 
 
 def _cursor(position) -> str:
@@ -486,23 +507,24 @@ def _send_alerts(ws, backlog, page, client: WsClient):
         if page['resync_required']:         # the log changed under us
             _close(ws, CLOSE_LOG_CHANGED, 'log changed')
             return None
-        for item in page['notifications']:
-            _send(ws, {'type': 'notify', 'notify': item})
+        frames = page['frames'] if 'frames' in page else [
+            {'type': 'notify', 'notify': item} for item in page['notifications']]
+        for frame in frames:
+            _send(ws, frame)
         done = page['cursor']
         if not page['more']:
             return done
-        page = backlog.page(page['cursor'], NOTIFY_PAGE, enabled=client.notify_enabled,
-                            sound=client.notify_sound)
+        page = _page(backlog, page['cursor'], client)
 
 
 def _scan(ws, backlog, cursor: str, client: WsClient):
     """The alerts after ``cursor`` up to the head of the log."""
-    page = backlog.page(cursor, NOTIFY_PAGE, enabled=client.notify_enabled,
-                        sound=client.notify_sound)
+    page = _page(backlog, cursor, client)
     return _send_alerts(ws, backlog, page, client)
 
 
-def _deliver_notify(ws, backlog, client: WsClient, items, closing, position):
+def _deliver_notify(ws, backlog, client: WsClient, items, closing, position,
+                    settings: bool = True):
     """Advance past queued positions; read the log for alerts where an event
     may call for one. None when the socket was closed."""
     if closing is not None:
@@ -511,6 +533,8 @@ def _deliver_notify(ws, backlog, client: WsClient, items, closing, position):
     log_id, seq = position
     for item_log, item_seq, marker in items:
         if item_log is None or item_seq is None:
+            if marker is SETTINGS and settings:     # the device's switches changed
+                _send(ws, notify_settings_frame(client))
             continue                        # nothing else is queued for this client
         if item_log != log_id:
             _close(ws, CLOSE_LOG_CHANGED, 'log changed')

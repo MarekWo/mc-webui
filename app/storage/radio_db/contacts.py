@@ -6,7 +6,7 @@ app/database.py in stage 3 R4. Database delegates to it.
 
 import json
 import logging
-from typing import Optional, List, Dict
+from typing import Optional, List, Dict, Tuple
 
 from app.geo import is_valid_contact_type, sanitize_contact_latlon
 
@@ -100,6 +100,20 @@ class ContactRepository:
                 "SELECT * FROM contacts ORDER BY last_seen DESC"
             ).fetchall()
             return [dict(r) for r in rows]
+
+    def get_contacts_changed_since(self, since: int, margin: int = 5) -> Tuple[List[Dict], int]:
+        """(rows whose ``lastmod`` is at ``since`` or later, the ``since`` of
+        the next call), in the order of get_contacts(). Every write of a row
+        sets ``lastmod`` (an advert or a DM heard, a sync, a flag). One-second
+        resolution and writes committed a moment after their statement: the
+        next ``since`` is this read's time less ``margin`` seconds, so a row
+        may come twice but is never missed."""
+        with self._connect() as conn:
+            now = conn.execute("SELECT CAST(strftime('%s', 'now') AS INTEGER)").fetchone()[0]
+            rows = conn.execute(
+                "SELECT * FROM contacts WHERE lastmod >= datetime(?, 'unixepoch') "
+                "ORDER BY last_seen DESC", (int(since),)).fetchall()
+            return [dict(r) for r in rows], max(0, now - margin)
 
     def get_contact(self, public_key: str) -> Optional[Dict]:
         with self._connect() as conn:

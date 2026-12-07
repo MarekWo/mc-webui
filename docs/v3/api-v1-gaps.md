@@ -278,6 +278,36 @@ nothing sent. A `client_id` repeat may use either id. No alerts for these DMs
 (as before), viewers see the ids in events only, and the 2.x web UI still does
 not list them. A sent DM whose contact was deleted keeps `conversation: null`.
 
+Stage 4.4 (2026-12-07), answered in API revision 5:
+- **`ws.notify_settings`**: a notify-mode `caught_up` carries
+  `notify_settings: {enabled, sound}` (the paired device's switches, always on
+  for other clients), and a `{"type": "notify_settings", ...}` frame follows each
+  change while connected, so "no alerts" and "alerts off" differ.
+- **`ws.notify_read_markers`**: `resume` with `read_markers: true` (notify mode
+  only) adds `{"type": "read", "conversation", "ts", "cursor"}` frames for the
+  read markers that move, from the event log in order with the alerts (missed
+  ones on resume, then live; each with its notification cursor). Read markers
+  are the server's, shared by all clients. Viewers get those of channels and of
+  DMs with chat contacts and shared rooms only. Opt-in, because every mark-read
+  of the web UI would otherwise wake a phone.
+- **`contacts.changed_since`**: `GET /contacts?changed_since=<as_of>` answers
+  the contacts whose row changed since then (`lastmod`, set by every write,
+  adverts and DMs heard included) and `as_of` for the next call (5 s of overlap:
+  a contact may come twice, none is missed). Measured on a copy of the test
+  server's database (6243 contacts): the full list is 3.0 MB of JSON (533 kB
+  gzip), the contacts changed in an hour 103 (50 kB, 9 kB gzip), in a day 523
+  (255 kB); the filter scans the table in under a millisecond. A
+  `contacts.heard` digest event was the other design: it would add writes to
+  the log and wake every full-stream client for what only the contact list
+  needs, so the query won.
+- **`contacts.policy`**: `GET`/`PATCH /contacts/policy` (owners) joins manual
+  approval, `auto_ignore_new_adverts` and the firmware's auto-add config
+  (`auto_add`, null without the radio). `PATCH /settings contacts.*` and the
+  operations `device.autoadd(.set)` stay; the resource writes the same stored
+  keys and emits the same `setting.changed`.
+- `Contact.last_advert` and `PendingContact.last_advert` are documented as the
+  node's own clock (may be years off), like `Message.sender_ts`.
+
 ## 5. Recommendation
 
 1. **Build J1 to J12, G1 to G8** (one M/L step per area): without them a

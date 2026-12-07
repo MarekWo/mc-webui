@@ -351,7 +351,9 @@ SCHEMAS = {
         'public_key': S, 'name': S,
         'type': {'type': 'integer', 'description': '1 chat, 2 repeater, 3 room, 4 sensor'},
         'flags': I, 'lat': NN, 'lon': NN,
-        'last_advert': {**NI, 'description': 'Unix seconds'},
+        'last_advert': {**NI, 'description': 'Unix seconds on the clock of the node, from its '
+                        'last advert (may be far off, even years ahead: compare with last_seen, '
+                        'never with the server time)'},
         'first_seen': {**NI, 'description': 'Unix seconds (server clock)'},
         'last_seen': {**NI, 'description': 'Unix seconds (server clock)'},
         'source': NS, 'out_path_len': NI,
@@ -365,7 +367,12 @@ SCHEMAS = {
     }),
     'ContactEnvelope': obj({'contact': ref('Contact')}),
     'ContactList': obj({'contacts': array(ref('Contact')), 'has_more': {
-        'type': 'boolean', 'description': 'More follow after the last key (with limit)'}}),
+        'type': 'boolean', 'description': 'More follow after the last key (with limit)'},
+        'as_of': {'type': 'integer', 'description': 'Revision 5 (feature contacts.changed_since), '
+                  'only with changed_since: unix seconds (server clock), the changed_since of the '
+                  'next call. A little before this answer was read, so a contact may come twice; '
+                  'none is missed. When paging (limit, after) keep the as_of of the first page'}},
+        required=['contacts', 'has_more']),
     'Radio': obj({
         'public_key': NS, 'name': NS,
         'connected': B,
@@ -626,7 +633,20 @@ op('GET', f'{V1}/contacts', 'listContacts', 'Known contacts', tag='contacts', ro
                     'thousands)'),
           'after': ({'type': 'string'}, 'The last public key of the page before'),
           'type': ({'type': 'integer'}, 'Only this node type'),
-          'source': ({'type': 'string'}, 'Only this source, e.g. device')})
+          'source': ({'type': 'string'}, 'Only this source, e.g. device'),
+          'changed_since': ({'type': 'integer', 'minimum': 0},
+                            'Revision 5 (feature contacts.changed_since): only the contacts whose '
+                            'stored row changed at or after this time, unix seconds on the server '
+                            'clock: pass the as_of of an earlier answer, never a client clock. '
+                            'Covers what is no event (last_seen, last_advert: heard again) and the '
+                            'row changes that are (contact.changed). Not covered, follow the events: '
+                            'hard deletes (contact.deleted), ignored and blocked (contact.changed, '
+                            'blocklist.changed), on_device and pending (contact.changed, '
+                            'contact.pending_changed). After resync_required or a radio change, read '
+                            'everything again. Combines with the other parameters')},
+   description='Revision 5: a client that keeps the contacts reads them once and then only '
+               'changed_since=<as_of>. On the test server (6243 contacts) the full list is about '
+               '3 MB of JSON; the contacts heard in an hour were about 100 (50 kB).')
 op('GET', f'{V1}/contacts/{{public_key}}', 'getContact', 'One contact', tag='contacts',
    role='viewer', ok=(200, 'ContactEnvelope'), errors=(404,),
    params={'public_key': {'type': 'string', 'description': '64 hex'}})
@@ -774,6 +794,8 @@ WS_PROTOCOL = '''A WebSocket (JSON text frames). Not callable as plain HTTP (400
    ping_interval that is not an integer, or outside notify mode, is
    ignored. An older server ignores both fields and streams everything:
    check the features, or that caught_up says "mode": "notify".
+   Revision 5 (feature ws.notify_read_markers), with "notify" only:
+   "read_markers": true (anything else counts as absent).
 3a. Notify mode, for a background service that only shows alerts. Use a
    notification cursor here, not the cursor of the app's /sync cache: the
    one of the last alert or caught_up/pong of a notify socket, or the
@@ -804,6 +826,26 @@ WS_PROTOCOL = '''A WebSocket (JSON text frames). Not callable as plain HTTP (400
    (nginx's default is 60 s) keep your own ping frames shorter than that
    timeout. A new notify socket of the same paired device closes the older
    one with 4010.
+   Revision 5 (feature ws.notify_settings): caught_up also carries
+   "notify_settings": {"enabled": <bool>, "sound": <bool>}, the switches the
+   alerts follow (a paired device's own, PATCH /notifications/settings;
+   other clients always true). With enabled false no alert is sent, and
+   the ones of that time are not sent later either: the cursor moves on.
+   While connected, a change sends {"type": "notify_settings",
+   "notify_settings": {"enabled", "sound"}} (the state when sent).
+   Revision 5 (feature ws.notify_read_markers), when the resume asked for
+   read_markers: caught_up says "read_markers": true, and each read marker
+   that moves comes as {"type": "read", "conversation": "<id>", "ts":
+   <unix seconds>, "cursor": "<cursor>"}: the missed ones on resume, then
+   live, in log order with the alerts, each with its cursor (a notification
+   cursor, as an alert's). Read markers are the server's, one per
+   conversation for all clients: one moved by any client (the web page, the
+   app) is sent. Clear the alerts of that conversation whose ts is at or
+   before it. A viewer gets those of conversations it may read only:
+   channels, and DMs with chat contacts and shared rooms (not prefix
+   conversations). Keep the highest ts per conversation: the same or a
+   lower one can come again (a marker set twice, or the one kept under
+   the sender's key prefix of a DM).
 4. Live frames: event (as above; viewers do not get owner-only types, see
    /sync), and for owners {"type": "operation", "event":
    "operation.started|operation.progress|operation.finished", "operation":

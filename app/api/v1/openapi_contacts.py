@@ -43,7 +43,8 @@ SCHEMAS.update({
     }),
     'PendingContact': obj({
         'public_key': S, 'name': S, 'type': I, 'lat': NN, 'lon': NN,
-        'last_advert': {**NI, 'description': 'Unix seconds'},
+        'last_advert': {**NI, 'description': 'Unix seconds on the clock of the node (may be '
+                        'far off, even years ahead)'},
     }),
     'PendingList': obj({'contacts': {**array(ref('PendingContact')), 'description': 'At most 500, '
                                      'the newest adverts first'}}),
@@ -143,6 +144,57 @@ op('POST', f'{ONE}/share', 'shareContact', 'Send the last advert of a contact to
 op('GET', f'{ONE}/uri', 'getContactUri', 'A contact as a link', tag='contacts', role='viewer',
    ok=(200, 'ContactUri'), errors=(404,), params=PK,
    description='From what is stored here; the radio is not asked.')
+
+_TYPES = obj({t: B for t in ('chat', 'repeater', 'room', 'sensor')}, required=[],
+             description='Types the radio adds by itself while manual approval is on')
+_HOP_LIMIT = {**NI, 'minimum': 0, 'maximum': 63,
+              'description': 'Adverts from further away are not added; null: no limit, 0: '
+                             'direct neighbours only'}
+SCHEMAS.update({
+    'ContactPolicy': obj({
+        'manual_approval': {**B, 'description': 'New contacts wait for approval (GET '
+                            '/contacts/pending). The value of the radio when it answered, else the '
+                            'stored one. Same as PATCH /settings contacts.manual_approval'},
+        'auto_ignore_new_adverts': {**B, 'description': 'With manual approval: adverts of '
+                                    'unknown nodes are marked ignored, none waits. Stored here. '
+                                    'Same as PATCH /settings contacts.auto_ignore_new_adverts'},
+        'auto_add': {**nullable(ref('ContactAutoAdd')),
+                     'description': 'The auto-add config of the firmware (the operation '
+                     'device.autoadd); null: the radio is not connected or did not answer'},
+    }),
+    'ContactAutoAdd': obj({
+        'supported': {**B, 'description': 'False: the firmware has no auto-add config '
+                      '(before 1.18); the other fields are null then'},
+        'types': nullable(_TYPES),
+        'overwrite_oldest': {**nullable(B), 'description': 'When the radio is full, a new '
+                             'contact replaces the oldest one'},
+        'hop_limit': _HOP_LIMIT,
+    }),
+    'ContactPolicyEnvelope': obj({'policy': ref('ContactPolicy')}),
+    'ContactPolicyUpdate': obj({
+        'manual_approval': B,
+        'auto_ignore_new_adverts': B,
+        'auto_add': obj({'types': _TYPES, 'overwrite_oldest': B,
+                         'hop_limit': {**_HOP_LIMIT, 'description': 'null: no limit'}},
+                        required=[], description='Any of its fields; absent: unchanged'),
+    }, required=[], description='Any of the fields; absent: unchanged'),
+})
+
+op('GET', f'{V1}/contacts/policy', 'getContactPolicy', 'How new contacts are handled',
+   tag='contacts', role='owner', ok=(200, 'ContactPolicyEnvelope'),
+   description='Revision 5 (feature contacts.policy): one resource for manual approval, '
+               'auto-ignore of new adverts and the auto-add config of the firmware, which are also '
+               'in PATCH /settings (contacts.*) and the operations device.autoadd(.set); those '
+               'stay. Asks the radio when it is connected.')
+op('PATCH', f'{V1}/contacts/policy', 'updateContactPolicy', 'Change how new contacts are handled',
+   tag='contacts', role='owner', ok=(200, 'ContactPolicyEnvelope'),
+   errors=(400, 409, *RADIO), body='ContactPolicyUpdate',
+   description='Revision 5. Everything is checked first (400 changes nothing). Then in this '
+               'order: auto_add on the radio (503 when it is not connected), manual_approval on '
+               'the radio and stored, auto_ignore_new_adverts stored. A failure stops there and '
+               'leaves what came before it changed: read GET again. Answers the policy after '
+               'the change. manual_approval and auto_ignore_new_adverts give the setting.changed '
+               'of PATCH /settings; the auto-add config of the radio has no event.')
 
 op('GET', f'{V1}/contacts/pending', 'listPendingContacts', 'Contacts waiting for approval',
    tag='contacts', role='viewer', ok=(200, 'PendingList'),
