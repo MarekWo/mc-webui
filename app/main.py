@@ -554,8 +554,12 @@ def create_app(testing=False, database=None, manager=None, server_database=None,
     # Pick the database file that belongs to the connected radio before the
     # connect sequence writes anything (device row, channels) into it.
     def _on_device_identity(public_key):
-        _migrate_db_to_pubkey(db, public_key, registry=server_db.radios)
-        notifications.invalidate()      # the file may have changed: reload off the loop
+        try:
+            _migrate_db_to_pubkey(db, public_key, registry=server_db.radios)
+        finally:
+            # The file may have changed, also when the switch failed after
+            # re-pointing it: reload off the loop
+            notifications.invalidate()
     device_manager.on_device_identity = _on_device_identity
 
     # Start device connection in background (non-blocking)

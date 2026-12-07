@@ -31,6 +31,7 @@ No Flask here: create_app passes the database getter and the own-name getter.
 import asyncio
 import logging
 import threading
+import time
 from collections import OrderedDict
 from typing import Any, Callable, Dict, Optional
 
@@ -46,6 +47,8 @@ PREVIEW_MAX = 120
 
 # sync.event types after which the cached context may be stale
 _STALE_TYPES = ('channel.', 'setting.changed')
+# A failing context load is retried from the loop at most this often (seconds)
+RELOAD_RETRY_SEC = 30
 
 
 class NotificationDispatcher:
@@ -65,6 +68,7 @@ class NotificationDispatcher:
         self._gen = 0                    # bumped by invalidate(): a load that
                                          # raced with it is not kept
         self._reload_pending = False     # a reload is queued for the loop's sake
+        self._failed_at: Optional[float] = None   # monotonic time of the last failed load
         self._memo: 'OrderedDict[tuple, Decision]' = OrderedDict()
         self._memo_size = memo_size
         self._subs = []
@@ -132,6 +136,11 @@ class NotificationDispatcher:
         with self._lock:
             if self._reload_pending:
                 return
+            # A load that keeps failing is retried at most every RELOAD_RETRY_SEC,
+            # not once per message from the loop
+            if self._failed_at is not None and \
+                    time.monotonic() - self._failed_at < RELOAD_RETRY_SEC:
+                return
             self._reload_pending = True
         try:
             submit = getattr(db, 'submit', None)
@@ -172,6 +181,10 @@ class NotificationDispatcher:
                 # only this database's, else fail open
                 ctx, channels = ((self._ctx, self._channels) if current
                                  else (NotifyContext(), {}))
+                if not current:
+                    # Decisions memoized for another file: its message ids
+                    # (per-file autoincrement) would hit them
+                    self._memo.clear()
                 loop_fallback = True
             else:
                 loop_fallback = False
@@ -180,6 +193,7 @@ class NotificationDispatcher:
             return ctx, channels, None
         ctx, channels, ok = self._load(db)
         with self._lock:
+            self._failed_at = None if ok else time.monotonic()
             if ok and gen == self._gen:
                 if source != self._ctx_db:
                     self._memo.clear()

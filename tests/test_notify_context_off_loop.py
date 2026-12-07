@@ -166,3 +166,51 @@ def test_prime_loads_the_context(db):
 def test_create_app_primes_the_dispatcher(make_app):
     app = make_app()
     assert app.notifications._ctx is not None
+
+
+def test_memo_of_another_file_is_not_used_on_the_loop(db, tmp_path):
+    """Message ids are per file: a decision memoized for the old file must
+    not answer for the same id in the new one (review of 330ee34)."""
+    other = Database(tmp_path / 'other.db')
+
+    class Repointed:
+        current = db
+
+        @property
+        def db_path(self):
+            return self.current.db_path
+
+        def __getattr__(self, name):
+            return getattr(self.current, name)
+    radio_db = Repointed()
+    dispatcher = NotificationDispatcher(get_db=lambda: radio_db)
+    dispatcher.prime()
+    assert on_loop(dispatcher.decide, chan(2, msg_id=7)).attention == 'muted'   # memoized
+    Repointed.current = other
+    assert on_loop(dispatcher.decide, chan(2, msg_id=7)).attention == 'all'     # not the memo
+    flush(other)
+
+
+def test_a_failing_load_is_not_retried_per_message(db, monkeypatch):
+    dispatcher = NotificationDispatcher(get_db=lambda: db)
+    calls = []
+    from app.domain.notify_rules import NotifyContext
+    monkeypatch.setattr(dispatcher, '_load', lambda d: (calls.append(1), (NotifyContext(), {}, False))[1])
+    for i in range(5):
+        assert on_loop(dispatcher.decide, chan(2, msg_id=i)).attention == 'all'   # fail open
+        flush(db)
+    assert calls == [1]          # one reload, then RELOAD_RETRY_SEC before the next
+    dispatcher._failed_at -= 3600
+    on_loop(dispatcher.decide, chan(2, msg_id=9))
+    flush(db)
+    assert calls == [1, 1]
+
+
+def test_identity_switch_invalidates_even_when_it_fails(make_app, monkeypatch):
+    """create_app wires on_device_identity only outside testing; check the
+    hook's shape directly: invalidate() runs in a finally."""
+    import inspect
+    from app import main
+    src = inspect.getsource(main.create_app)
+    hook = src[src.index('def _on_device_identity'):src.index('device_manager.on_device_identity =')]
+    assert 'finally:' in hook and 'notifications.invalidate()' in hook.split('finally:')[1]
