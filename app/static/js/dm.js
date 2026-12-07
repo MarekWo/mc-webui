@@ -579,10 +579,14 @@ let _dmSharePosition = null;       // { lat, lon } or null
 
 async function loadDmShareEnvironment() {
     try {
+        // /api/device/config (the raw own position) is owner-only: a viewer
+        // asking for it only logs a 403, so skip it and share no position.
+        const auth = window.MC_AUTH || {};
+        const mayReadConfig = !(auth.mode === 'on' && auth.role === 'viewer');
         const [cachedResp, channelsResp, configResp] = await Promise.all([
             fetch('/api/contacts/cached?format=full'),
             fetch('/api/channels'),
-            fetch('/api/device/config')
+            mayReadConfig ? fetch('/api/device/config') : Promise.resolve(null)
         ]);
 
         const cachedData = await cachedResp.json();
@@ -598,7 +602,7 @@ async function loadDmShareEnvironment() {
         _dmShareChannels = (channelsData.success && channelsData.channels) || [];
 
         // /api/device/config exposes the advertised coords as plain lat/lon.
-        const configData = await configResp.json();
+        const configData = configResp ? await configResp.json() : {};
         const cfg = (configData.success && configData.config) || {};
         _dmSharePosition = MCShare.isValidLatLon(cfg.lat, cfg.lon)
             ? { lat: cfg.lat, lon: cfg.lon } : null;
