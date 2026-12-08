@@ -743,7 +743,10 @@ op('POST', f'{V1}/conversations/{{conversation_id}}/messages', 'sendMessage',
                'address a DM by prefix), 400 when several share it; nothing is sent.')
 op('POST', f'{V1}/conversations/{{conversation_id}}/read', 'markConversationRead',
    'Move the read marker', tag='conversations', role='viewer_send',
-   ok=(200, 'ConversationEnvelope'), errors=(400, 404), params=CONV_ID, body='ReadRequest')
+   ok=(200, 'ConversationEnvelope'), errors=(400, 404), params=CONV_ID, body='ReadRequest',
+   description='There is one read marker per conversation on the server, shared by everyone '
+               'who reads: the web UI, owner and viewer apps, and on a demo server every demo '
+               'device and anonymous visitor too (Marek, 2026-12-08: kept so).')
 
 # -- operations (R16) ----------------------------------------------------------------------
 OP_ID = {'op_id': {'type': 'string'}}

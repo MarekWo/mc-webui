@@ -7632,6 +7632,7 @@
     },
     "/api/v1/conversations/{conversation_id}/read": {
       "post": {
+        "description": "There is one read marker per conversation on the server, shared by everyone who reads: the web UI, owner and viewer apps, and on a demo server every demo device and anonymous visitor too (Marek, 2026-12-08: kept so).",
         "operationId": "markConversationRead",
         "parameters": [
           {
