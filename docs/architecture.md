@@ -528,6 +528,7 @@ Environment variables, read in `app/config.py` unless noted. `.env.example` docu
 | `MC_AUTH`, `MC_OWNER_PASSWORD` | on | authentication; headless owner password |
 | `MC_PUBLIC_URL`, `MC_TLS_FINGERPRINT` | | pairing QR; origin check |
 | `MC_DEMO`, `MC_TRUST_PROXY` | false | demo mode; one trusted proxy hop |
+| `MC_DEMO_PROXIES`, `MC_DEMO_CLIENT_IP_HEADER` | | demo-join limit per client behind a proxy |
 | `MC_ROOM_RELOGIN_HOURS` | 3 | room auto re-login |
 | `MC_BACKUP_ENABLED`, `MC_BACKUP_HOUR`, `MC_BACKUP_RETENTION_DAYS` | true, 2, 7 | nightly backup |
 | `MC_DIAG_UPLOAD_HOSTS` | | extra capture upload hosts |

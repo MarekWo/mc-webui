@@ -746,7 +746,7 @@ op('POST', f'{V1}/conversations/{{conversation_id}}/read', 'markConversationRead
    ok=(200, 'ConversationEnvelope'), errors=(400, 404), params=CONV_ID, body='ReadRequest',
    description='There is one read marker per conversation on the server, shared by everyone '
                'who reads: the web UI, owner and viewer apps, and on a demo server every demo '
-               'device and anonymous visitor too (Marek, 2026-12-08: kept so).')
+               'device and anonymous visitor too.')
 
 # -- operations (R16) ----------------------------------------------------------------------
 OP_ID = {'op_id': {'type': 'string'}}

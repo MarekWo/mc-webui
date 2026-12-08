@@ -100,6 +100,15 @@ Without it (or behind a tunnel that does not pass the client address on) all cli
 share the proxy's address, and with it the per-address limits: failed logins of a
 stranger then delay your own login (open sessions and paired apps are not affected).
 
+On a demo server (`MC_DEMO=true`) "Try the demo" in the app is limited to 30 joins per
+client address and 60 in total an hour. Behind a proxy all visitors share one allowance.
+`MC_DEMO_PROXIES` (addresses or networks of the proxy, comma separated) and
+`MC_DEMO_CLIENT_IP_HEADER` (the header it puts the client address in, e.g.
+`CF-Connecting-IP` behind Cloudflare, or `X-Forwarded-For`, whose last entry counts) give
+each visitor their own. The header is believed only from those addresses and only for this
+limit; logins and connection limits never read it. Whoever reaches the proxy by another way
+may still set it, so the total of 60 an hour is what really holds.
+
 The proxy should read the whole request before passing it on (nginx and Nginx Proxy
 Manager do), limit connections and the rate of `/login`, `/setup` and
 `/api/v1/auth/*` per client, and time out slow clients.
