@@ -82,7 +82,12 @@ function checkEmojiOnlyContent(text) {
     // Check if remaining is only emoji (using Unicode Extended_Pictographic)
     // Matches emoji, modifiers, skin tones, ZWJ sequences, variation selectors, and whitespace
     const emojiRegex = /^[\p{Extended_Pictographic}\p{Emoji_Modifier}\p{Emoji_Modifier_Base}\p{Emoji_Component}\uFE0F\u200D\s]+$/u;
-    const isEmojiOnly = emojiRegex.test(withoutMentions);
+    // Digits, # and * are emoji components too, so "73" passed the class above:
+    // they count only inside a keycap (1️⃣), and at least one real emoji
+    // (pictograph, flag letter or keycap) must be there.
+    const loneDigit = /[0-9#*]/.test(withoutMentions.replace(/[0-9#*]️?⃣/gu, ''));
+    const hasEmoji = /[\p{Extended_Pictographic}\p{Regional_Indicator}⃣]/u.test(withoutMentions);
+    const isEmojiOnly = !loneDigit && hasEmoji && emojiRegex.test(withoutMentions);
 
     return { isEmojiOnly, hasMention };
 }
