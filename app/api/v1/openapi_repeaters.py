@@ -43,6 +43,14 @@ SCHEMAS.update({
         'last_login_role': nullable({'type': 'string', 'enum': ['admin', 'guest']}),
         'session': ref('RepeaterSession'),
     }),
+    'RepeaterSessionInfo': obj({
+        'public_key': S, 'name': S,
+        'type': {'type': 'integer', 'enum': [2, 3], 'description': '2 repeater, 3 room server'},
+        'saved': {**B, 'description': 'In the list of GET /repeaters'},
+        'session': ref('RepeaterSession'),
+    }, description='Revision 7: the session with a repeater or room server, in the list or not'),
+    'RepeaterSessionList': obj({'sessions': {**array(ref('RepeaterSessionInfo')),
+                                             'description': 'Open sessions only, by key'}}),
     'RepeaterEnvelope': obj({'repeater': ref('Repeater')}),
     'RepeaterList': obj({'repeaters': {**array(ref('Repeater')), 'description': 'Oldest first'}}),
     'RepeaterCreate': obj({'public_key': _KEY, 'password': _PASSWORD}, required=['public_key']),
@@ -210,6 +218,18 @@ op('GET', f'{V1}/repeaters', 'listRepeaters', 'Repeaters and rooms the owner adm
    description='The stored list and the sessions in memory; nothing is sent. Changes: '
                'repeater.changed (also at a login and a logout) and repeater.removed. A session '
                'that ends with the connection or a restart has no event.')
+op('GET', f'{V1}/repeaters/sessions', 'listRepeaterSessions',
+   'Every open session (revision 7)', tag='repeaters', role='owner',
+   ok=(200, 'RepeaterSessionList'),
+   description='Feature repeaters.sessions. The repeaters and room servers this radio is logged '
+               'in to, saved in the list or not (a login without save is not in GET /repeaters). '
+               'In memory, nothing is sent.')
+op('GET', f'{V1}/repeaters/{{public_key}}/session', 'getRepeaterSession',
+   'The session with any repeater (revision 7)', tag='repeaters', role='owner',
+   ok=(200, 'RepeaterSessionInfo'), errors=(404,), params=_PK,
+   description='Feature repeaters.sessions. Any repeater or room server known as a contact, '
+               'saved in the list or not; logged_in false when there is no session. 404: no such '
+               'contact, or one of another type.')
 op('GET', f'{V1}/repeaters/{{public_key}}', 'getRepeater', 'One of them', tag='repeaters',
    role='owner', ok=(200, 'RepeaterEnvelope'), errors=(404,), params=_PK)
 op('POST', f'{V1}/repeaters', 'addRepeater', 'Add a repeater or room server contact',

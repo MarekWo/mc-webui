@@ -68,6 +68,41 @@ def list_repeaters():
     return jsonify({'repeaters': [_repeater(r) for r in current_app.db.repeater_summaries()]})
 
 
+def _session_of(key: str, contact=None, saved=None) -> dict:
+    admin = _admin()
+    contact = contact if contact is not None else admin.node(key)
+    if saved is None:
+        saved = bool(current_app.db.repeater_summaries(key))
+    return {
+        'public_key': key,
+        'name': contact.get('name') or key[:12],
+        'type': contact['type'],
+        'saved': saved,
+        'session': admin.session_state(key),
+    }
+
+
+@api_v1_bp.route('/repeaters/sessions', methods=['GET'])
+def list_repeater_sessions():
+    """Revision 7: every repeater or room server this radio is logged in to,
+    in the list or not (a login without save leaves it out of /repeaters)."""
+    admin, db = _admin(), current_app.db
+    saved = {r['public_key'] for r in db.repeater_summaries()}
+    out = []
+    for key in admin.open_sessions():
+        contact = db.get_contact(key)
+        if contact is not None and contact.get('type') in TYPES:
+            out.append(_session_of(key, contact, key in saved))
+    return jsonify({'sessions': out})
+
+
+@api_v1_bp.route('/repeaters/<public_key>/session', methods=['GET'])
+def get_repeater_session(public_key):
+    """Revision 7: the session with any repeater or room server known as a
+    contact, saved in the list or not."""
+    return jsonify(_session_of(_key(public_key)))
+
+
 @api_v1_bp.route('/repeaters/<public_key>', methods=['GET'])
 def get_repeater(public_key):
     return _answer(_key(public_key))

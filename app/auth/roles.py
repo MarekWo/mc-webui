@@ -124,6 +124,7 @@ VIEWER_READ = frozenset({
     'GET /api/v1/regions',             # names only, never the scope keys
     'GET /api/v1/device',
     'GET /api/v1/device/stats',        # as 2.x: the last known, nothing is sent
+    'GET /api/v1/settings/chat',       # as 2.x GET /api/chat/settings (revision 7)
     # R17: the caller's own notification switches; the shared profiles
     'GET /api/v1/notifications/settings',
     'GET /api/v1/notifications',
@@ -167,6 +168,8 @@ OWNER_READ = frozenset({
     'GET /api/v1/capabilities',
     'GET /api/v1/repeaters',           # what the owner's admin sessions are
     'GET /api/v1/repeaters/<public_key>',
+    'GET /api/v1/repeaters/sessions',              # revision 7
+    'GET /api/v1/repeaters/<public_key>/session',  # revision 7
 }) | OWNER_PAGES
 
 # Reads too long for a query string (one read marker per conversation).

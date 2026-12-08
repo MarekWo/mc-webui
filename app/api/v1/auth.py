@@ -14,7 +14,7 @@ from flask import current_app, g, jsonify, request
 
 from app.api.v1 import api_v1_bp
 from app.api.v1.errors import error
-from app.auth.guard import client_ip
+from app.auth.guard import client_ip, demo_join_ip
 from app.auth.service import AuthError
 from app.config import config
 from app.qr import qr_png
@@ -101,7 +101,7 @@ def demo_device():
     own (notification switches, client ids). Dropped after two weeks unused."""
     body = _body()
     try:
-        result = _svc().join_demo(body.get('device_name'), client_ip(),
+        result = _svc().join_demo(body.get('device_name'), demo_join_ip(),
                                   request.headers.get('User-Agent'))
     except AuthError as e:
         return _auth_error(e)

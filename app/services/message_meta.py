@@ -188,16 +188,19 @@ class _Keys:
 
 
 def attach(db, rows: List[Dict]) -> None:
-    """Put ``hops``, ``hash_size``, ``region``, ``packet_hash``, ``can_resend``
-    and ``echo_count`` (J7) on channel message rows of the read model: four
-    reads for all the rows. A value that cannot be told stays None."""
+    """Put ``hops``, ``hash_size``, ``region``, ``packet_hash``, ``can_resend``,
+    ``echo_count`` (J7) and, on own ones, ``echo_repeaters`` (revision 7) on
+    channel message rows of the read model: four reads for all the rows. A
+    value that cannot be told stays None."""
     rows = [r for r in rows if r is not None]
     if not rows:
         return
     full = db.get_channel_messages_by_ids(sorted({r['id'] for r in rows}))
     keys = _Keys(db)
     payloads = {i: keys.payload(row) for i, row in full.items()}
-    heard = db.echo_summaries(sorted({p for p in payloads.values() if p}))
+    own = {payloads.get(r['id']) for r in rows if (full.get(r['id']) or {}).get('is_own')}
+    heard = db.echo_summaries(sorted({p for p in payloads.values() if p}),
+                              first_hops_for=sorted(p for p in own if p))
     regions = db.list_regions()
     for r in rows:
         row, payload = full.get(r['id']) or {}, payloads.get(r['id'])
@@ -215,6 +218,8 @@ def attach(db, rows: List[Dict]) -> None:
         r['packet_hash'] = packet_hash
         r['can_resend'] = bool(row.get('is_own') and row.get('raw_packet'))
         r['echo_count'] = echoes['count']
+        # Own messages: the repeaters that repeated it (distinct first hops)
+        r['echo_repeaters'] = (echoes.get('first_hops') or []) if row.get('is_own') else None
 
 
 def echoes_of(db, message_id: int, limit: int = MAX_ECHOES) -> tuple:

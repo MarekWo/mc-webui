@@ -2,7 +2,7 @@
 document. Imported at the end of openapi.py."""
 
 from app.api.v1.openapi import B, I, NS, S, SCHEMAS, V1, array, nullable, obj, op, ref
-from app.services.settings import DM_RETRY_MAX
+from app.services.settings import CHAT_MAX, DM_RETRY_MAX
 
 _RETRY_TEXT = {
     'direct_max_retries': 'Retries on the direct path before switching to flood',
@@ -65,6 +65,21 @@ SCHEMAS.update({
         'contacts': obj({'manual_approval': {**B, 'description': _MANUAL},
                          'auto_ignore_new_adverts': {**B, 'description': _IGNORE}}, required=[]),
     }, required=[]),
+    # revision 7: what the web UI's Settings -> Chat stores
+    'ChatSettings': obj({
+        'quote_max_bytes': {**I, 'minimum': 1, 'description': 'A shortened quote keeps at '
+                            'most this many UTF-8 bytes (default 20)'},
+        'path_popup_timeout_sec': {**I, 'minimum': 1, 'maximum': 60, 'description': 'The web '
+                                   'UI closes its route popup after this (default 8)'},
+        'path_popup_no_autoclose': {**B, 'description': 'The web UI keeps its route popup open '
+                                    'until a click outside (default false)'},
+    }, description='Defaults filled in. More fields may follow'),
+    'ChatSettingsEnvelope': obj({'chat': ref('ChatSettings')}),
+    'ChatSettingsUpdate': obj({
+        'quote_max_bytes': {**I, 'minimum': 1, 'maximum': CHAT_MAX['quote_max_bytes']},
+        'path_popup_timeout_sec': {**I, 'minimum': 1, 'maximum': CHAT_MAX['path_popup_timeout_sec']},
+        'path_popup_no_autoclose': B,
+    }, required=[]),
 })
 
 PROFILE_ID = {'profile_id': {'type': 'string'}}
@@ -106,3 +121,13 @@ op('PATCH', f'{V1}/settings', 'updateSettings', 'Change settings of this server'
                'the radio: 503 not connected; 502 refused; 504 no answer, then the radio may have '
                'taken it: send it again, or read contacts.manual_approval after the next connection '
                'or read of the radio, which it follows then. One setting.changed per group.')
+op('GET', f'{V1}/settings/chat', 'getChatSettings', 'Chat settings (revision 7)',
+   tag='settings', role='viewer', ok=(200, 'ChatSettingsEnvelope'),
+   description='Feature settings.chat. What the web UI uses when quoting and showing routes, '
+               'for clients that want to do the same. A change is a setting.changed with the id '
+               'chat.')
+op('PATCH', f'{V1}/settings/chat', 'updateChatSettings', 'Change the chat settings (revision 7)',
+   tag='settings', role='owner', ok=(200, 'ChatSettingsEnvelope'), errors=(400, 409),
+   body='ChatSettingsUpdate',
+   description='What is absent stays; an unknown field or a bad value changes nothing (400). '
+               'The web UI sees the change at its next start.')

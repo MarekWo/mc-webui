@@ -51,5 +51,6 @@ op('POST', f'{V1}/messages/{{message_id}}/resend', 'resendMessage',
                'as for sendMessage.')['requestBody']['required'] = False
 op('GET', f'{V1}/analyzers', 'listAnalyzers', 'Packet analyzer links', tag='conversations',
    role='viewer', ok=(200, 'AnalyzerList'),
-   description='Owners learn of changes from analyzer.* events; viewers read it again when '
+   description='Enabled ones only: an analyzer switched off in the web UI is not listed. '
+               'Owners learn of changes from analyzer.* events; viewers read it again when '
                'needed.')

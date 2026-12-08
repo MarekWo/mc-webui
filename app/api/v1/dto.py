@@ -10,7 +10,7 @@ import calendar
 import json
 import math
 import time
-from typing import Dict, Optional
+from typing import Dict, List, Optional
 
 from app.domain.contacts import device_path
 from app.domain.device import (LOCATION_POLICIES, TELEMETRY_FIELDS, TELEMETRY_MODES, mode_name,
@@ -61,6 +61,11 @@ def _unix(value) -> Optional[int]:
 
 # -- messages -------------------------------------------------------------------
 
+def _repeaters(row: Dict) -> List[str]:
+    hops = row.get('echo_repeaters')
+    return [h for h in hops if isinstance(h, str)] if isinstance(hops, list) else []
+
+
 def channel_message(row: Dict) -> Dict:
     return {
         'id': f"cm:{row['id']}",
@@ -76,6 +81,7 @@ def channel_message(row: Dict) -> Dict:
         'snr': _num(row.get('snr')),
         'path_len': _int(row.get('path_len')),
         'echoes': _int(row.get('echo_count')) or 0,
+        'repeaters': _repeaters(row) if row.get('is_own') else None,
         'delivery': None,
         'author': None,
         'hops': _int(row.get('hops')),
@@ -120,6 +126,7 @@ def direct_message(row: Dict) -> Dict:
         'snr': _num(row.get('snr')),
         'path_len': _int(row.get('path_len')),
         'echoes': None,
+        'repeaters': None,
         'delivery': delivery,
         'author': _author(row.get('author')),
         'hops': hops,

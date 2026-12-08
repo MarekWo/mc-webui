@@ -109,3 +109,78 @@ class SettingsService:
             except DatabaseSwapped:
                 raise RadioChanged('the radio changed meanwhile') from None
         return self.get()
+
+
+# -- chat settings (revision 7) ----------------------------------------------------------
+# What the web UI's Settings -> Chat stores, and /api/v1/settings/chat serves to
+# every signed-in caller: a client quotes and shows routes as the web UI does.
+
+CHAT_KEY = 'chat_settings'
+CHAT_DEFAULTS = {
+    'quote_max_bytes': 20,              # max UTF-8 bytes of a shortened quote
+    'path_popup_timeout_sec': 8,        # the route popup closes after this (channel + DM)
+    'path_popup_no_autoclose': False,   # True: the route popup stays until a click outside
+}
+CHAT_BOOL_KEYS = frozenset({'path_popup_no_autoclose'})
+CHAT_MAX = {'quote_max_bytes': 1000, 'path_popup_timeout_sec': 60}
+
+
+def chat_settings(db) -> Dict:
+    """The stored values over the defaults; a stored value of the wrong type
+    reads as the default."""
+    stored = db.get_setting_json(CHAT_KEY, {}) if db else {}
+    stored = stored if isinstance(stored, dict) else {}
+    out = {}
+    for name, default in CHAT_DEFAULTS.items():
+        value = stored.get(name)
+        if name in CHAT_BOOL_KEYS:
+            out[name] = value if isinstance(value, bool) else default
+        else:
+            usable = isinstance(value, (int, float)) and not isinstance(value, bool) and value >= 1
+            out[name] = int(value) if usable else default
+    return out
+
+
+def check_chat(body, strict: bool = True) -> Dict:
+    """The chat settings in ``body`` (only those), checked; ValueError naming
+    the first bad one. ``strict`` (/api/v1): integers only, unknown keys and
+    the 2.x route's open-ended numbers refused. 2.x ignores unknown keys and
+    takes any number from 1 (path popup at most 60 s), as it always did."""
+    if not isinstance(body, dict):
+        raise ValueError('The body must be a JSON object')
+    if strict:
+        for name in body:
+            if name not in CHAT_DEFAULTS:
+                raise ValueError(f'unknown setting {str(name)[:80]}')
+    out = {}
+    for name in CHAT_DEFAULTS:
+        if name not in body:
+            continue
+        value = body[name]
+        if name in CHAT_BOOL_KEYS:
+            if not isinstance(value, bool):
+                raise ValueError(f'Invalid value for {name}')
+            out[name] = value
+            continue
+        number = (int,) if strict else (int, float)
+        if isinstance(value, bool) or not isinstance(value, number) or value < 1:
+            raise ValueError(f'Invalid value for {name}')
+        top = CHAT_MAX[name] if strict else CHAT_MAX.get(name) if name == 'path_popup_timeout_sec' \
+            else None
+        if top is not None and value > top:
+            raise ValueError(f'Invalid value for {name}' if not strict
+                             else f'{name} must be an integer from 1 to {top}')
+        out[name] = int(value)
+    if not out:
+        raise ValueError('nothing to change: send ' + ', '.join(CHAT_DEFAULTS)
+                         if strict else 'No valid settings provided')
+    return out
+
+
+def change_chat(db, values: Dict) -> Dict:
+    """Merge checked ``values`` into the stored chat settings (2.x replaced
+    them, so a partial change reset the others); returns them all."""
+    stored = db.get_setting_json(CHAT_KEY, {})
+    stored = stored if isinstance(stored, dict) else {}
+    db.set_setting_json(CHAT_KEY, {**stored, **values})
+    return chat_settings(db)

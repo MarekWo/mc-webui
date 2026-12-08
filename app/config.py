@@ -74,6 +74,16 @@ class Config:
         # Any truthy spelling: MC_DEMO=1 on a public box must not mean "off".
         self.MC_DEMO = env.get('MC_DEMO', 'false').strip().lower() in ('true', '1', 'yes', 'on')
 
+        # Demo joins (POST /api/v1/auth/demo-device) are limited per client address.
+        # Behind a proxy every visitor has the proxy's address. When the request
+        # comes from one of MC_DEMO_PROXIES (addresses or networks, comma separated),
+        # the address in header MC_DEMO_CLIENT_IP_HEADER (e.g. CF-Connecting-IP, or
+        # X-Forwarded-For: its last entry) counts instead. Used for that limit only:
+        # never for logins or any trust decision, since whoever reaches the proxy by
+        # another way may set the header (the global join limit still holds).
+        self.MC_DEMO_PROXIES = env.get('MC_DEMO_PROXIES', '')
+        self.MC_DEMO_CLIENT_IP_HEADER = env.get('MC_DEMO_CLIENT_IP_HEADER', '').strip()
+
         # Retired in 3.0 (R13): read only to warn that they are ignored.
         self.MC_DEMO_TRUSTED_NETS = env.get('MC_DEMO_TRUSTED_NETS', '')
         self.MC_DEMO_UNLOCK_CODE = env.get('MC_DEMO_UNLOCK_CODE', '')

@@ -39,10 +39,11 @@ def nullable(schema: dict) -> dict:
     return {**schema, 'nullable': True}
 
 
-def obj(props: dict, required=None, description: str = None) -> dict:
-    """An object; every property is required unless ``required`` says otherwise."""
+def obj(props: dict, required=None, description: str = None, optional=()) -> dict:
+    """An object; every property is required unless ``required`` says otherwise,
+    but those in ``optional`` (keys added later, absent from older servers)."""
     schema = {'type': 'object', 'properties': props,
-              'required': sorted(props if required is None else required)}
+              'required': sorted(set(props if required is None else required) - set(optional))}
     if not schema['required']:
         del schema['required']
     if description:
@@ -284,6 +285,11 @@ SCHEMAS = {
         'path_len': NI,
         'echoes': {**NI, 'description': 'Copies heard (channel messages); the list: '
                    'GET /messages/{id}/echoes'},
+        'repeaters': {**nullable(array(S)), 'description': 'Own channel messages '
+                      '(revision 7): the repeaters that repeated it, as the distinct first '
+                      'hops of the copies heard, upper-case hex cut to the hash size of the '
+                      'first copy, in the order heard (the web UI echo badge counts them). '
+                      'Null for anything else; absent from servers before revision 7'},
         'delivery': nullable(ref('Delivery')),
         'author': {**nullable(ref('MessageAuthor')),
                    'description': 'Who wrote a room post (R18); null for anything else'},
@@ -295,7 +301,7 @@ SCHEMAS = {
                         'when the packet is not known'},
         'can_resend': {**B, 'description': 'An own channel message whose packet is stored '
                        '(the firmware is checked by the resend)'},
-    }),
+    }, optional=['repeaters']),
     'MessageAuthor': obj({
         'prefix': {'type': 'string', 'description': 'First 4 bytes of the author key (8 hex)'},
         'public_key': {**NS, 'description': 'The one contact with that prefix (the room itself '

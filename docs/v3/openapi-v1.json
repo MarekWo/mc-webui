@@ -346,6 +346,61 @@
         },
         "type": "object"
       },
+      "ChatSettings": {
+        "description": "Defaults filled in. More fields may follow",
+        "properties": {
+          "path_popup_no_autoclose": {
+            "description": "The web UI keeps its route popup open until a click outside (default false)",
+            "type": "boolean"
+          },
+          "path_popup_timeout_sec": {
+            "description": "The web UI closes its route popup after this (default 8)",
+            "maximum": 60,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "quote_max_bytes": {
+            "description": "A shortened quote keeps at most this many UTF-8 bytes (default 20)",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "path_popup_no_autoclose",
+          "path_popup_timeout_sec",
+          "quote_max_bytes"
+        ],
+        "type": "object"
+      },
+      "ChatSettingsEnvelope": {
+        "properties": {
+          "chat": {
+            "$ref": "#/components/schemas/ChatSettings"
+          }
+        },
+        "required": [
+          "chat"
+        ],
+        "type": "object"
+      },
+      "ChatSettingsUpdate": {
+        "properties": {
+          "path_popup_no_autoclose": {
+            "type": "boolean"
+          },
+          "path_popup_timeout_sec": {
+            "maximum": 60,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "quote_max_bytes": {
+            "maximum": 1000,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
       "Contact": {
         "properties": {
           "blocked": {
@@ -1487,6 +1542,14 @@
             "description": "Region the packet was sent to, when it is one of the regions of this server (channel messages)",
             "nullable": true,
             "type": "string"
+          },
+          "repeaters": {
+            "description": "Own channel messages (revision 7): the repeaters that repeated it, as the distinct first hops of the copies heard, upper-case hex cut to the hash size of the first copy, in the order heard (the web UI echo badge counts them). Null for anything else; absent from servers before revision 7",
+            "items": {
+              "type": "string"
+            },
+            "nullable": true,
+            "type": "array"
           },
           "sender": {
             "description": "Sender name (channel messages)",
@@ -3517,6 +3580,55 @@
         ],
         "type": "object"
       },
+      "RepeaterSessionInfo": {
+        "description": "Revision 7: the session with a repeater or room server, in the list or not",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "public_key": {
+            "type": "string"
+          },
+          "saved": {
+            "description": "In the list of GET /repeaters",
+            "type": "boolean"
+          },
+          "session": {
+            "$ref": "#/components/schemas/RepeaterSession"
+          },
+          "type": {
+            "description": "2 repeater, 3 room server",
+            "enum": [
+              2,
+              3
+            ],
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "public_key",
+          "saved",
+          "session",
+          "type"
+        ],
+        "type": "object"
+      },
+      "RepeaterSessionList": {
+        "properties": {
+          "sessions": {
+            "description": "Open sessions only, by key",
+            "items": {
+              "$ref": "#/components/schemas/RepeaterSessionInfo"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "sessions"
+        ],
+        "type": "object"
+      },
       "RepeaterSettingRead": {
         "properties": {
           "error": {
@@ -4687,7 +4799,7 @@
   "paths": {
     "/api/v1/analyzers": {
       "get": {
-        "description": "Owners learn of changes from analyzer.* events; viewers read it again when needed.",
+        "description": "Enabled ones only: an analyzer switched off in the web UI is not listed. Owners learn of changes from analyzer.* events; viewers read it again when needed.",
         "operationId": "listAnalyzers",
         "responses": {
           "200": {
@@ -8806,6 +8918,38 @@
         "x-mc-role": "owner"
       }
     },
+    "/api/v1/repeaters/sessions": {
+      "get": {
+        "description": "Feature repeaters.sessions. The repeaters and room servers this radio is logged in to, saved in the list or not (a login without save is not in GET /repeaters). In memory, nothing is sent.",
+        "operationId": "listRepeaterSessions",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepeaterSessionList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Every open session (revision 7)",
+        "tags": [
+          "repeaters"
+        ],
+        "x-mc-role": "owner"
+      }
+    },
     "/api/v1/repeaters/{public_key}": {
       "delete": {
         "description": "The contact and the session stay.",
@@ -8969,6 +9113,52 @@
           }
         },
         "summary": "Save or forget the password",
+        "tags": [
+          "repeaters"
+        ],
+        "x-mc-role": "owner"
+      }
+    },
+    "/api/v1/repeaters/{public_key}/session": {
+      "get": {
+        "description": "Feature repeaters.sessions. Any repeater or room server known as a contact, saved in the list or not; logged_in false when there is no session. 404: no such contact, or one of another type.",
+        "operationId": "getRepeaterSession",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "public_key",
+            "required": true,
+            "schema": {
+              "description": "64 hex",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepeaterSessionInfo"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "The session with any repeater (revision 7)",
         "tags": [
           "repeaters"
         ],
@@ -9450,6 +9640,92 @@
           }
         },
         "summary": "Change settings of this server",
+        "tags": [
+          "settings"
+        ],
+        "x-mc-role": "owner"
+      }
+    },
+    "/api/v1/settings/chat": {
+      "get": {
+        "description": "Feature settings.chat. What the web UI uses when quoting and showing routes, for clients that want to do the same. A change is a setting.changed with the id chat.",
+        "operationId": "getChatSettings",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatSettingsEnvelope"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Chat settings (revision 7)",
+        "tags": [
+          "settings"
+        ],
+        "x-mc-role": "viewer"
+      },
+      "patch": {
+        "description": "What is absent stays; an unknown field or a bad value changes nothing (400). The web UI sees the change at its next start.",
+        "operationId": "updateChatSettings",
+        "parameters": [
+          {
+            "description": "Public key of the radio this write is meant for; another radio: 409 radio_changed, nothing is done",
+            "in": "header",
+            "name": "X-MC-Radio",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatSettingsUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatSettingsEnvelope"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Change the chat settings (revision 7)",
         "tags": [
           "settings"
         ],

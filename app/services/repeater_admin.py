@@ -125,6 +125,19 @@ class RepeaterAdmin:
                 'logged_in_at': session.get('logged_in_at'),
                 'stale': self._repeaters.is_stale(key)}
 
+    def open_sessions(self) -> List[str]:
+        """Keys of the repeaters and room servers this radio has a session
+        with, saved on the server or not (revision 7)."""
+        return sorted(k for k in list(self._repeaters.sessions) if self._repeaters.session(k))
+
+    def node(self, key: str) -> Dict:
+        """The stored contact of a repeater or room server, whether it is
+        saved in the list or not: LookupError for anything else."""
+        contact = self._db().get_contact(key)
+        if contact is None or contact.get('type') not in TYPES:
+            raise LookupError(f'No repeater {key}')
+        return contact
+
     # -- before anything is sent ---------------------------------------------------------
 
     def contact(self, key: str) -> Dict:

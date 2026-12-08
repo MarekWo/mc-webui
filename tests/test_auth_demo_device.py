@@ -287,7 +287,7 @@ def test_server_advertises_the_feature_only_in_demo_mode(demo_app, private_app):
     for app, on in ((demo_app, True), (private_app, False)):
         with app.test_client() as c:
             body = c.get('/api/v1/server').get_json()
-        assert body['api_revision'] == 6
+        assert body['api_revision'] >= 6
         assert ('auth.demo_device' in body['features']) is on
         assert body['auth']['demo'] is on
         assert body['auth']['methods'] == ['pairing_code', 'password']

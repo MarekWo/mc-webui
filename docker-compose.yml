@@ -36,6 +36,9 @@ services:
       - FLASK_DEBUG=${FLASK_DEBUG:-false}
       - MC_TRUST_PROXY=${MC_TRUST_PROXY:-false}
       - MC_DEMO=${MC_DEMO:-false}
+      # Demo joins counted per client address behind a proxy (see .env.example)
+      - MC_DEMO_PROXIES=${MC_DEMO_PROXIES:-}
+      - MC_DEMO_CLIENT_IP_HEADER=${MC_DEMO_CLIENT_IP_HEADER:-}
       # Retired in 3.0, passed through only so the app can warn when they are still set
       - MC_DEMO_TRUSTED_NETS=${MC_DEMO_TRUSTED_NETS:-}
       - MC_DEMO_UNLOCK_CODE=${MC_DEMO_UNLOCK_CODE:-}

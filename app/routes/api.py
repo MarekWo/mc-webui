@@ -28,6 +28,7 @@ from app.domain.repeater_cli import (
     REPEATER_SETTINGS_WRITABLE as _REPEATER_SETTINGS_WRITABLE,
 )
 from app.config import config, runtime_config
+from app.services.settings import change_chat, chat_settings, check_chat
 from app.domain.packets import (
     compute_packet_hash,
     compute_pkt_payload,      # noqa: F401  (imported from here by tests)
@@ -471,14 +472,7 @@ def save_retention_settings(retention_settings: dict) -> bool:
 
 # DM_RETRY_DEFAULTS: app/services/settings.py
 
-CHAT_SETTINGS_DEFAULTS = {
-    'quote_max_bytes': 20,              # max UTF-8 bytes for truncated quote
-    'path_popup_timeout_sec': 8,        # auto-close timeout for route popup (channel + DM)
-    'path_popup_no_autoclose': False,   # when True, route popup stays open until click-outside
-}
-
-# Keys in chat_settings that carry a boolean value
-CHAT_SETTINGS_BOOL_KEYS = {'path_popup_no_autoclose'}
+# Chat settings: CHAT_DEFAULTS and their checks in app/services/settings.py
 
 # =============================================================================
 # UI Settings (app-wide interface behavior — toast notifications, etc.)
@@ -517,24 +511,7 @@ def save_dm_retry_settings(settings: dict) -> bool:
 
 def get_chat_settings() -> dict:
     """Get chat settings from database."""
-    db = _get_db()
-    if db:
-        saved = db.get_setting_json('chat_settings', {})
-        return {**CHAT_SETTINGS_DEFAULTS, **saved}
-    return dict(CHAT_SETTINGS_DEFAULTS)
-
-
-def save_chat_settings(settings: dict) -> bool:
-    """Save chat settings to database."""
-    db = _get_db()
-    if not db:
-        return False
-    try:
-        db.set_setting_json('chat_settings', settings)
-        return True
-    except Exception as e:
-        logger.error(f"Failed to save chat settings: {e}")
-        return False
+    return chat_settings(_get_db())
 
 
 def get_ui_settings() -> dict:
@@ -3155,27 +3132,13 @@ def set_chat_config():
         if not data:
             return jsonify({'success': False, 'error': 'Missing JSON body'}), 400
 
-        valid_keys = set(CHAT_SETTINGS_DEFAULTS.keys())
-        settings = {}
-        for key in valid_keys:
-            if key not in data:
-                continue
-            val = data[key]
-            if key in CHAT_SETTINGS_BOOL_KEYS:
-                if not isinstance(val, bool):
-                    return jsonify({'success': False, 'error': f'Invalid value for {key}'}), 400
-                settings[key] = val
-            else:
-                if isinstance(val, bool) or not isinstance(val, (int, float)) or val < 1:
-                    return jsonify({'success': False, 'error': f'Invalid value for {key}'}), 400
-                if key == 'path_popup_timeout_sec' and val > 60:
-                    return jsonify({'success': False, 'error': f'Invalid value for {key}'}), 400
-                settings[key] = int(val)
-
-        if not settings:
-            return jsonify({'success': False, 'error': 'No valid settings provided'}), 400
-
-        if save_chat_settings(settings):
+        try:
+            settings = check_chat(data, strict=False)
+        except ValueError as e:
+            return jsonify({'success': False, 'error': str(e)}), 400
+        db = _get_db()
+        if db:
+            change_chat(db, settings)
             return jsonify({**get_chat_settings(), 'success': True}), 200
         return jsonify({'success': False, 'error': 'Failed to save settings'}), 500
     except Exception as e:

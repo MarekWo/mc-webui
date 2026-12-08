@@ -17,6 +17,7 @@ A 401 never carries ``WWW-Authenticate``: the Android wrapper would open a
 Basic-auth dialog on it.
 """
 
+import ipaddress
 import logging
 import threading
 from dataclasses import dataclass
@@ -41,6 +42,71 @@ PUBLIC_BODY_MAX = 16 * 1024         # body of a POST that needs no credential
 
 def client_ip() -> Optional[str]:
     return request.remote_addr
+
+
+def parse_proxies(raw: str) -> list:
+    """MC_DEMO_PROXIES as networks; ValueError names a bad entry."""
+    nets = []
+    for part in (raw or '').split(','):
+        part = part.strip()
+        if part:
+            try:
+                nets.append(ipaddress.ip_network(part, strict=False))
+            except ValueError:
+                raise ValueError(f'MC_DEMO_PROXIES: not an address or network: {part[:60]}')                     from None
+    return nets
+
+
+def forwarded_client(peer: Optional[str], headers, proxies: list,
+                     header: str) -> Optional[str]:
+    """The client address a configured proxy put in ``header``, else ``peer``.
+
+    Only a request from one of ``proxies`` is believed; of a list
+    (X-Forwarded-For) only the last entry, the one the proxy itself added or
+    passed on. Anything that is not an address falls back to ``peer``."""
+    if not header or not proxies or not peer:
+        return peer
+    try:
+        addr = ipaddress.ip_address(peer)
+    except ValueError:
+        return peer
+    if getattr(addr, 'ipv4_mapped', None):
+        addr = addr.ipv4_mapped
+    if not any(addr.version == n.version and addr in n for n in proxies):
+        return peer
+    raw = headers.get(header)
+    if not raw:
+        return peer
+    last = raw.split(',')[-1].strip()
+    if last.startswith('[') and ']' in last:            # [v6]:port
+        last = last[1:last.index(']')]
+    elif last.count(':') == 1:                           # v4:port
+        last = last.split(':')[0]
+    try:
+        return str(ipaddress.ip_address(last))
+    except ValueError:
+        return peer
+
+
+_PROXIES_CACHE: dict = {}
+
+
+def demo_join_ip() -> Optional[str]:
+    """The address the demo-join limit counts (MC_DEMO_PROXIES and
+    MC_DEMO_CLIENT_IP_HEADER, app/config.py). With MC_TRUST_PROXY ProxyFix has
+    already put the client in remote_addr."""
+    from app.config import config
+    if config.MC_TRUST_PROXY:
+        return request.remote_addr
+    raw = config.MC_DEMO_PROXIES
+    if raw not in _PROXIES_CACHE:
+        try:
+            _PROXIES_CACHE[raw] = parse_proxies(raw)
+        except ValueError as e:
+            logger.warning("%s: ignored", e)
+            _PROXIES_CACHE[raw] = []
+    return forwarded_client(request.remote_addr, request.headers, _PROXIES_CACHE[raw],
+                            config.MC_DEMO_CLIENT_IP_HEADER)
 
 
 def safe_next(target) -> str:

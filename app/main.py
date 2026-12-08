@@ -496,6 +496,18 @@ def create_app(testing=False, database=None, manager=None, server_database=None,
         app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1, x_prefix=0)
         logger.warning("Trusting X-Forwarded-* headers from one proxy hop (MC_TRUST_PROXY=true): "
                        "whoever reaches this port without the proxy can forge them")
+    if config.MC_DEMO and config.MC_DEMO_CLIENT_IP_HEADER and not config.MC_TRUST_PROXY:
+        from app.auth.guard import parse_proxies
+        try:
+            nets = parse_proxies(config.MC_DEMO_PROXIES)
+        except ValueError as e:
+            nets = []
+            logger.warning("%s", e)
+        if nets:
+            logger.info("Demo joins are counted per %s from %s", config.MC_DEMO_CLIENT_IP_HEADER,
+                        ', '.join(str(n) for n in nets))
+        else:
+            logger.warning("MC_DEMO_CLIENT_IP_HEADER is ignored without MC_DEMO_PROXIES")
     app.auth = auth_service
     app.auth_guard = auth_guard
     if auth_guard.enabled:

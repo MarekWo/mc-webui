@@ -28,6 +28,7 @@ SETTING_GROUPS = {
     'dm_retry_settings': 'dm_retry',
     'manual_add_contacts': 'contacts',
     'auto_ignore_new_adverts': 'contacts',
+    'chat_settings': 'chat',            # GET /api/v1/settings/chat (revision 7)
 }
 
 

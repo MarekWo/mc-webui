@@ -5,7 +5,7 @@ app/database.py in stage 3 R4. Database delegates to it.
 """
 
 import logging
-from typing import Optional, List, Dict
+from typing import Dict, Iterable, List, Optional
 
 
 from app.storage.connection import ConnectionProvider
@@ -119,10 +119,16 @@ class EchoRepository:
                     result.setdefault(r['pkt_payload'], []).append(dict(r))
         return result
 
-    def echo_summaries(self, payloads: List[str]) -> Dict[str, Dict]:
+    def echo_summaries(self, payloads: List[str],
+                       first_hops_for: Optional[Iterable[str]] = None) -> Dict[str, Dict]:
         """{pkt_payload: {'count', 'transport_codes' (of the first copy that
         carries any, or None)}}: what a page of messages needs, without
-        reading every echo. Ordered as get_echoes_for_payloads."""
+        reading every echo. Ordered as get_echoes_for_payloads.
+
+        For the payloads in ``first_hops_for`` (own messages) also
+        ``first_hops``: the distinct first hops of the copies heard, upper
+        case, in the order heard, each cut to the hash size of the first copy
+        (the web UI's echo badge, ``echoRepeaters`` of mc-app)."""
         result: Dict[str, Dict] = {}
         with self._connect() as conn:
             for i in range(0, len(payloads), 500):
@@ -136,6 +142,23 @@ class EchoRepository:
                         GROUP BY e.pkt_payload""", chunk).fetchall()
                 for r in rows:
                     result[r['pkt_payload']] = {'count': r['n'], 'transport_codes': r['codes']}
+            wanted = sorted({p for p in (first_hops_for or ()) if p in result})
+            for i in range(0, len(wanted), 500):
+                chunk = wanted[i:i + 500]
+                rows = conn.execute(
+                    f"""SELECT pkt_payload, path, hash_size FROM echoes
+                        WHERE pkt_payload IN ({",".join("?" * len(chunk))})
+                        ORDER BY received_at ASC, id ASC""", chunk).fetchall()
+                sizes: Dict[str, int] = {}
+                for r in rows:
+                    entry = result[r['pkt_payload']]
+                    hops = entry.setdefault('first_hops', [])
+                    size = sizes.setdefault(r['pkt_payload'], r['hash_size'] or 1)
+                    path = (r['path'] or '').upper()
+                    if path and path[:2 * size] not in hops:
+                        hops.append(path[:2 * size])
+                for p in chunk:
+                    result[p].setdefault('first_hops', [])
         return result
 
     def insert_path(self, contact_pubkey: str, **kwargs) -> None:

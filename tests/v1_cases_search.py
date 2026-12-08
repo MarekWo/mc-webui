@@ -110,6 +110,14 @@ def cases(Case):
         Case('PATCH', settings, 502, 'owner', radio=True, json=manual, check=untouched,
              setup=_radio(('set_other_params_from_infos', REFUSED))),
         Case('PATCH', settings, 503, 'owner', json=manual, check=untouched),
+        # revision 7
+        Case('GET', f'{settings}/chat', 200, 'viewer',
+             check=lambda ctx, b: b['chat'] == {'quote_max_bytes': 20, 'path_popup_timeout_sec': 8,
+                                                'path_popup_no_autoclose': False}),
+        Case('PATCH', f'{settings}/chat', 200, 'owner', json={'path_popup_no_autoclose': True},
+             check=lambda ctx, b: b['chat']['path_popup_no_autoclose'] is True
+             and b['chat']['quote_max_bytes'] == 20),
+        Case('PATCH', f'{settings}/chat', 400, 'owner', json={'quote_max_bytes': 0}),
         Case('PATCH', settings, 504, 'owner', radio=True, json=manual, setup=_no_answer,
              check=untouched),
     ]

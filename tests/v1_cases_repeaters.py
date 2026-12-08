@@ -107,6 +107,15 @@ def cases(Case):
         Case('GET', one, 200, 'owner', setup=_listed, url=url,
              check=lambda ctx, b: 'saved secret' not in str(b)),
         Case('GET', one, 404, 'owner', setup=_listed, url=gone),
+        # revision 7: sessions of any repeater, saved or not
+        Case('GET', f'{V1}/repeaters/sessions', 200, 'owner', radio=True,
+             setup=_node(True, listed=False),
+             check=lambda ctx, b: [(s['public_key'], s['saved'], s['session']['is_admin'])
+                                   for s in b['sessions']] == [(RPT, False, True)]),
+        Case('GET', f'{one}/session', 200, 'owner', setup=_known, url=f'{url}/session',
+             check=lambda ctx, b: b == {'public_key': RPT, 'name': 'Hilltop', 'type': 2,
+                                        'saved': False, **never}),
+        Case('GET', f'{one}/session', 404, 'owner', setup=_known, url=f'{gone}/session'),
         Case('POST', many, 201, 'owner', setup=_known,
              json={'public_key': RPT.upper(), 'password': 'secret'},
              check=lambda ctx, b: b['repeater']['has_password'] and 'secret' not in str(b)),
