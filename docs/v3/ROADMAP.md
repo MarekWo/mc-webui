@@ -52,7 +52,7 @@ mc-app stays on Play testing until the features that set mc-webui apart are reac
 
 | Stage | Content | Server |
 |---|---|---|
-| 4.8a | Image previews in chat for image URLs, keeping the aspect ratio (the web UI stretches portrait images) | none |
+| 4.8a | Image previews in chat for image URLs, keeping the aspect ratio (the web UI stretches portrait images). **Done 2026-12-09** (mc-app 888fe2c, notes `stage4-8a-images.md`; the web UI stretch is a one-line CSS fix in `.message-image-container`) | none |
 | 4.8 | Notification profiles and mute, message search, room session switches, paired devices: native | none |
 | 4.9 | **A message's route on the map, native** (what the web UI shows on tapping a message's path; Marek uses it all the time), echo paths and trace on the map, discover nearby nodes | none (`/messages/{id}/echoes`, contact positions) |
 | 4.10 | Hybrid: single sign-on into the web UI view, deep links into the rest of Path Analyzer, full repeater settings / regions / neighbours, contact cleanup, analyzer templates, archives, and the admin screens (observer, diagnostics, log, backups, updater, console) | token to web session exchange, deep-link parameters, narrow-screen fixes |
