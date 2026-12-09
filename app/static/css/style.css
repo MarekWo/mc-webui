@@ -1152,6 +1152,10 @@ main {
     margin-top: 0.5rem;
     display: flex;
     flex-direction: column;
+    /* Without this the column stretches the image to the container width and
+       a portrait photo comes out wide; max-width / max-height then keep its
+       aspect ratio. */
+    align-items: flex-start;
     gap: 0.25rem;
 }
 
