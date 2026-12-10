@@ -593,7 +593,7 @@ op('POST', f'{V1}/auth/web-session-code', 'createWebSessionCode',
                'or as a GET query. The server sets its normal session cookie and answers 302 to '
                'next. The session has the device\'s role at every request (owner, viewer; a demo '
                'device stays a viewer), lasts 12 hours sliding, and ends when the device is '
-               'revoked or dropped. The code is single-use, bound to this device and valid for '
+               'revoked or dropped; a device keeps at most 3 (the oldest ends). The code is single-use, bound to this device and valid for '
                'expires_in seconds (60); a bad, used or expired code just redirects without '
                'signing in (the page then shows the login, or the demo viewer). A browser '
                'already signed in as the owner keeps that session. At most 30 codes per device '

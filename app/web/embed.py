@@ -8,7 +8,8 @@ Three query parameters, accepted on any page and on /auth/app-signin:
 - ``lang=<code>`` is the app's language (the ordinary ``mc_lang`` cookie).
 
 They are remembered in cookies, so links inside the web view keep the look
-without carrying the parameters. The theme is applied by each template's
+without carrying the parameters: browser-session cookies for embed and theme,
+the ordinary one-year ``mc_lang`` for the language. The theme is applied by each template's
 pre-apply script (it also writes the web UI's own localStorage key, so the
 page's theme code agrees). None of this is a credential or a permission.
 """
@@ -68,8 +69,12 @@ def write(response):
             response.delete_cookie(name, path='/')
         else:
             # Readable by the page (the theme), not a secret; Lax like mc_lang.
-            response.set_cookie(name, value, max_age=COOKIE_SECONDS, path='/', samesite='Lax',
-                                secure=request.is_secure)
+            # The embed cookies last as long as the browser (the app sends them
+            # again at every sign-in): a stray ?embed=app link must not leave
+            # an ordinary browser without its menu for a year.
+            response.set_cookie(name, value, path='/', samesite='Lax', secure=request.is_secure,
+                                max_age=COOKIE_SECONDS if name not in (EMBED_COOKIE, THEME_COOKIE)
+                                else None)
     return response
 
 

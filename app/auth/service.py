@@ -65,6 +65,9 @@ WEB_CODES_PER_DEVICE = 30           # per WEB_CODE_WINDOW
 WEB_CODE_WINDOW = 600
 MAX_WEB_CODES = 500                 # outstanding, all devices together
 APP_SESSION_SECONDS = 12 * 3600     # sliding; the app mints a new one per screen anyway
+APP_SESSIONS_PER_DEVICE = 3         # older ones end (a web view, maybe two phones' worth)
+SIGNIN_FAILURES_PER_ADDRESS = 20    # logged per SIGNIN_FAILURE_WINDOW; the rest are quiet
+SIGNIN_FAILURE_WINDOW = 600
 
 
 class AuthError(Exception):
@@ -138,6 +141,9 @@ class AuthService:
                                            clock=limiter_clock)
         self._web_codes: Dict[str, tuple] = {}      # code hash -> (device id, expires at)
         self._web_codes_lock = threading.Lock()
+        self._signin_failures = WindowLimit(SIGNIN_FAILURES_PER_ADDRESS, SIGNIN_FAILURE_WINDOW,
+                                            clock=limiter_clock)
+        self._expired_purged_at = time.monotonic()
         # Argon2 costs ~19 MiB and tens of ms: at most two verifies at a time,
         # the rest are told to retry, so a burst of unauthenticated requests
         # cannot exhaust memory. No global failure brake: behind a tunnel every
@@ -396,10 +402,30 @@ class AuthService:
         session_id = tokens.new_session_id()
         now = self.now()
         life = SESSION_SECONDS if device_id is None else APP_SESSION_SECONDS
-        if not self.repo.create_session(tokens.sha256_hex(session_id), now, now + life,
-                                        ip, (user_agent or '')[:200] or None, device_id):
+        dropped = self.repo.create_session(
+            tokens.sha256_hex(session_id), now, now + life, ip, (user_agent or '')[:200] or None,
+            device_id, APP_SESSIONS_PER_DEVICE if device_id is not None else 0)
+        if dropped is None:
             return None
+        for id_hash in dropped:                 # the oldest app sessions of this device
+            self._revoked('session', id_hash)
         return session_id
+
+    def purge_expired_now_and_then(self) -> int:
+        """From the auth sweeper (every minute): expired sessions and codes, at
+        most every ten minutes (also at startup, bootstrap)."""
+        now = time.monotonic()
+        if now - self._expired_purged_at < 600:
+            return 0
+        self._expired_purged_at = now
+        return self.repo.purge_expired(self.now())
+
+    def signin_failure_should_log(self, ip: Optional[str]) -> bool:
+        """Count a failed app sign-in for this address. Past
+        SIGNIN_FAILURES_PER_ADDRESS in the window the failures stay out of the
+        log (the public page could otherwise flush the log ring). A valid code
+        is never delayed: only failures are counted, after the lookup."""
+        return self._signin_failures.take(self._rate_key('signin', ip)) == 0
 
     def _session_principal(self, row, id_hash: str) -> Optional[Principal]:
         """The principal of a session row (None when expired, or when the

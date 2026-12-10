@@ -41,6 +41,12 @@ Rules:
   expiry or eviction), or by "revoke all devices", the owner's "log out other browsers" and a
   password change. Their sockets are closed with them.
 - Rate limit: 30 codes per device per 10 minutes, then `429 too_many_attempts` with `Retry-After`.
+- At most 3 app sessions per device: a fourth sign-in ends the oldest. Expired sessions are purged
+  every 10 minutes.
+- Failed redemptions are counted per client address only after the lookup, so a valid code is
+  never delayed; past 20 failures in 10 minutes from one address they are no longer logged (the
+  page is public and would otherwise flood the log). A code is 256 random bits, so guessing is
+  not a concern; the cost of a lookup is one hash.
 - `MC_AUTH=off`: the code endpoint still answers 201 with a code, and the sign-in page just
   redirects (everyone is the owner). Demo mode: as above, a demo device's session is a viewer.
 - CSRF: an app session is an ordinary browser session; the pages carry their CSRF value as before.
@@ -78,8 +84,9 @@ and `lang` parameters are removed from the address bar once read, so a reload do
 
 ## 3. Embed mode (`embed=app`)
 
-Given on the sign-in or on any page URL; remembered in cookies (`mc_embed`, `mc_embed_theme`,
-`mc_lang`, one year, not credentials) until `embed=off`.
+Given on the sign-in or on any page URL; remembered in cookies, none of them credentials:
+`mc_embed` and `mc_embed_theme` for the browser session (send them again at each sign-in),
+`mc_lang` for a year. `embed=off` ends embed mode.
 
 - Chat page (`/`): no brand, bell, menu button or floating buttons; the channel picker stays
   (for archives). Settings and backups fill the screen.

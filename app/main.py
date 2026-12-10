@@ -506,6 +506,8 @@ def create_app(testing=False, database=None, manager=None, server_database=None,
     auth_guard.sweep_hooks.append(gate.drop_revoked)
     if config.MC_DEMO:
         auth_guard.sweep_hooks.append(auth_service.purge_demo_devices_now_and_then)
+    # Expired browser sessions (app sign-on makes them often, revision 8)
+    auth_guard.sweep_hooks.append(auth_service.purge_expired_now_and_then)
     auth_service.add_revoke_listener(lambda kind, ident: gate.drop_revoked())
     app.gate = app.wsgi_app = gate
     # Behind a reverse proxy (Nginx Proxy Manager, see docs/https-setup.md) every

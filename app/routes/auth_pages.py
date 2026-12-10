@@ -160,7 +160,8 @@ def app_signin():
     session_id = guard.service.redeem_web_session_code(code, client_ip(),
                                                        request.headers.get('User-Agent'))
     if session_id is None:
-        logger.info("App sign-on refused (bad, used or expired code) from %s", client_ip())
+        if guard.service.signin_failure_should_log(client_ip()):
+            logger.info("App sign-on refused (bad, used or expired code) from %s", client_ip())
         return resp
     new = guard.service.resolve_session(session_id)
     if keep_owner and (new is None or not new.is_owner):

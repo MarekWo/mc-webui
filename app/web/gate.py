@@ -43,7 +43,7 @@ ALWAYS_ANSWERED = frozenset({'/health', '/health/strict'})
 # Small answers, read whole before a thread is taken: nobody can hold these.
 LOGIN_PATHS = frozenset({'/login', '/setup', '/logout', '/api/v1/server',
                          '/api/v1/auth/pair', '/api/v1/auth/token',
-                         '/api/v1/auth/demo-device'})
+                         '/api/v1/auth/demo-device', '/auth/app-signin'})
 
 SHARED_SECONDS = 60.0           # a request without a credential
 VIEWER_SECONDS = 120.0          # a viewer's: sending may wait for the radio

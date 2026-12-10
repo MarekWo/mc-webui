@@ -74,22 +74,32 @@ class AuthRepository:
 
     def create_session(self, id_hash: str, at: int, expires_at: int,
                        ip: Optional[str], user_agent: Optional[str],
-                       device_id: Optional[int] = None) -> bool:
-        """``device_id``: the paired device this session was opened from (m0005).
-        False when that device no longer exists (nothing is written)."""
+                       device_id: Optional[int] = None, keep: int = 0):
+        """``device_id``: the paired device this session was opened from (m0005);
+        with ``keep`` > 0 only that many of its sessions stay (the newest, this
+        one included). Returns the hashes of the sessions dropped to make room,
+        or None when the device no longer exists (nothing is written)."""
         return self._write(self._create_session, id_hash, at, expires_at, ip, user_agent,
-                           device_id)
+                           device_id, keep)
 
-    def _create_session(self, id_hash, at, expires_at, ip, ua, device_id):
+    def _create_session(self, id_hash, at, expires_at, ip, ua, device_id, keep):
         with self._provider.transaction() as conn:
             if device_id is not None and conn.execute(
                     "SELECT 1 FROM devices WHERE id = ?", (device_id,)).fetchone() is None:
-                return False
+                return None
             conn.execute(
                 "INSERT INTO web_sessions (id_hash, created_at, last_seen_at, expires_at, ip, "
                 "user_agent, device_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (id_hash, at, at, expires_at, ip, ua, device_id))
-            return True
+            dropped = []
+            if device_id is not None and keep > 0:
+                dropped = [r[0] for r in conn.execute(
+                    "SELECT id_hash FROM web_sessions WHERE device_id = ? AND id_hash != ? "
+                    "ORDER BY created_at DESC, rowid DESC LIMIT -1 OFFSET ?",
+                    (device_id, id_hash, keep - 1)).fetchall()]
+                for h in dropped:
+                    conn.execute("DELETE FROM web_sessions WHERE id_hash = ?", (h,))
+            return dropped
 
     def get_session(self, id_hash: str) -> Optional[Dict]:
         """The session row plus ``device_role`` and ``device_paired_via`` of its

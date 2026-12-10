@@ -59,6 +59,7 @@ def signin(app, code, nxt='/', method='GET', client=None, **extra):
         resp = c.get(SIGNIN, query_string=params)
     else:
         resp = c.post(SIGNIN, data=params)
+    resp.close()            # frees its place in the gate's pool (app/web/gate.py)
     return c, resp
 
 
@@ -409,3 +410,96 @@ def test_bad_embed_values_are_ignored(auth_app):
     assert not any(h.startswith('mc_embed_theme=') for h in cookies)
     assert not any(h.startswith('mc_lang=') for h in cookies)
     assert '<script>"' not in c.get('/').get_data(as_text=True)
+
+
+# ---------------------------------------------------------------- bounded state
+
+def test_app_sessions_per_device_are_capped(auth_app):
+    device = pair(auth_app, 'viewer')
+    clients = []
+    for _ in range(auth_service.APP_SESSIONS_PER_DEVICE + 2):
+        c, _ = signin(auth_app, mint(auth_app, device['token']))      # a new browser each
+        clients.append(c)
+    rows = [s for s in auth_app.auth.repo.list_sessions(auth_app.auth.now())
+            if s['device_id'] == device['device_id']]
+    assert len(rows) == auth_service.APP_SESSIONS_PER_DEVICE
+    assert clients[0].get('/api/v1/auth/me').status_code == 401       # the oldest ended
+    assert whoami(clients[-1])['role'] == 'viewer'
+    # owner password sessions are not capped
+    for _ in range(5):
+        auth_app.auth.create_session('127.0.0.1', 'pytest')
+    assert len([s for s in auth_app.auth.repo.list_sessions(auth_app.auth.now())
+                if s['device_id'] is None]) == 5
+
+
+def test_expired_sessions_are_purged_by_the_sweeper(auth_app):
+    clock = [auth_app.auth.now()]
+    auth_app.auth._clock = lambda: clock[0]
+    device = pair(auth_app, 'viewer')
+    signin(auth_app, mint(auth_app, device['token']))
+    clock[0] += auth_service.APP_SESSION_SECONDS + 10
+    assert auth_app.auth.purge_expired_now_and_then() == 0          # not yet ten minutes
+    auth_app.auth._expired_purged_at -= 601
+    assert auth_app.auth.purge_expired_now_and_then() >= 1
+    assert [s for s in auth_app.auth.repo._all("SELECT * FROM web_sessions")
+            if s['device_id'] == device['device_id']] == []
+    assert auth_app.auth.purge_expired_now_and_then in auth_app.auth_guard.sweep_hooks
+
+
+def test_failed_signins_stop_logging_past_the_limit(auth_app, caplog):
+    svc = auth_app.auth
+    allowed = [svc.signin_failure_should_log('9.9.9.9')
+               for _ in range(auth_service.SIGNIN_FAILURES_PER_ADDRESS + 15)]
+    assert allowed.count(True) == auth_service.SIGNIN_FAILURES_PER_ADDRESS
+    assert svc.signin_failure_should_log('8.8.8.8')                 # per address
+    # through the page: failures are logged until the limit (the gate in front
+    # may refuse some anonymous requests first), and a valid code still works
+    device = pair(auth_app, 'viewer')
+    with caplog.at_level(logging.INFO, logger='app.routes.auth_pages'):
+        for _ in range(auth_service.SIGNIN_FAILURES_PER_ADDRESS + 15):
+            signin(auth_app, 'nope')
+    refused = [r for r in caplog.records if 'App sign-on refused' in r.getMessage()]
+    assert 0 < len(refused) <= auth_service.SIGNIN_FAILURES_PER_ADDRESS
+    c, resp = signin(auth_app, mint(auth_app, device['token']))
+    assert resp.status_code == 302 and whoami(c)['role'] == 'viewer'
+
+
+def test_embed_cookies_last_for_the_browser_session_only(auth_app):
+    device = pair(auth_app, 'owner')
+    _, resp = signin(auth_app, mint(auth_app, device['token']), '/', embed='app',
+                     theme='dark', lang='pl')
+    cookies = {h.split('=', 1)[0]: h for h in resp.headers.getlist('Set-Cookie')}
+    assert 'Max-Age' not in cookies['mc_embed'] and 'Expires' not in cookies['mc_embed']
+    assert 'Max-Age' not in cookies['mc_embed_theme']
+    assert 'Max-Age' in cookies['mc_lang']
+
+
+# ---------------------------------------------------------------- migration m0005
+
+def test_m0005_keeps_devices_and_sessions(tmp_path):
+    import sqlite3
+    from app.storage.migrations.runner import migrate
+    from app.storage.server_db import SERVER_MIGRATIONS
+    path = tmp_path / 'mc-server.db'
+    migrate(path, SERVER_MIGRATIONS[:4])
+    conn = sqlite3.connect(path)
+    conn.execute("INSERT INTO devices (name, role, token_hash, paired_via, created_at) "
+                 "VALUES ('phone', 'owner', ?, 'code', 1)", ('a' * 64,))
+    conn.execute("INSERT INTO web_sessions (id_hash, created_at, last_seen_at, expires_at) "
+                 "VALUES (?, 1, 1, 99999999999)", ('b' * 64,))
+    conn.commit()
+    before = (conn.execute("SELECT * FROM devices").fetchall(),
+              conn.execute("SELECT * FROM web_sessions").fetchall())
+    conn.close()
+    assert migrate(path, SERVER_MIGRATIONS).applied == [5]
+    conn = sqlite3.connect(path)
+    conn.execute('PRAGMA foreign_keys=ON')
+    assert conn.execute("SELECT * FROM devices").fetchall() == before[0]
+    assert [r[:-1] for r in conn.execute("SELECT * FROM web_sessions").fetchall()] == before[1]
+    assert conn.execute("SELECT device_id FROM web_sessions").fetchone()[0] is None
+    # the device link cascades
+    conn.execute("INSERT INTO web_sessions (id_hash, created_at, last_seen_at, expires_at, "
+                 "device_id) VALUES (?, 1, 1, 2, 1)", ('c' * 64,))
+    conn.execute("DELETE FROM devices WHERE id = 1")
+    assert conn.execute("SELECT COUNT(*) FROM web_sessions").fetchone()[0] == 1
+    conn.close()
