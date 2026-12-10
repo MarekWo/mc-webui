@@ -20,7 +20,7 @@ def test_default_path_is_outside_the_radio_db_directory():
 
 def test_fresh_server_db_is_at_the_latest_version_with_no_backup(tmp_path):
     sdb = ServerDatabase(tmp_path / 'server' / 'mc-server.db')
-    assert sdb.schema_version == SERVER_MIGRATIONS[-1].version == 4
+    assert sdb.schema_version == SERVER_MIGRATIONS[-1].version == 5
     assert not (tmp_path / 'server' / 'backups').exists()
     ServerDatabase(sdb.path)                       # reopening is a no-op
     assert not (tmp_path / 'server' / 'backups').exists()

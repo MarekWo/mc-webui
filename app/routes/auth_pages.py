@@ -61,7 +61,9 @@ def _form_ok() -> bool:
 
 def _logged_in_as_owner() -> bool:
     p = getattr(g, 'mc_principal', None)
-    return p is not None and p.kind in ('session', 'auth_off')
+    # A session opened from a viewer app is a session too, but not the owner:
+    # it may still log in with the password.
+    return p is not None and p.kind in ('session', 'auth_off') and p.is_owner
 
 
 @auth_pages_bp.route('/login', methods=['GET', 'POST'])
@@ -130,3 +132,42 @@ def logout():
     if request.accept_mimetypes.best == 'application/json' or request.is_json:
         return {'success': True}
     return redirect('/login')
+
+
+@auth_pages_bp.route('/auth/app-signin', methods=['GET', 'POST'])
+def app_signin():
+    """App sign-on (API revision 8): redeem a code from
+    ``POST /api/v1/auth/web-session-code`` for a browser session of the
+    device's role, then go to ``next`` (a same-site path only).
+
+    ``code`` and ``next`` come from the query or, preferably, a form POST
+    (keeps the code out of proxy access logs). A bad, used or expired code
+    signs nobody in: the redirect goes ahead and the guard decides there
+    (login page, or the anonymous demo viewer). An owner already signed in
+    in this browser is never replaced by a viewer session (login CSRF: a
+    code minted on someone's viewer device cannot downgrade the owner).
+    """
+    guard = _guard()
+    nxt = safe_next(request.values.get('next', '/'))
+    resp = redirect(nxt)
+    resp.headers['Cache-Control'] = 'no-store'
+    resp.headers['Referrer-Policy'] = 'no-referrer'
+    if not guard.enabled:
+        return resp
+    code = request.values.get('code')
+    current = getattr(g, 'mc_principal', None)
+    keep_owner = (current is not None and current.kind == 'session' and current.is_owner)
+    session_id = guard.service.redeem_web_session_code(code, client_ip(),
+                                                       request.headers.get('User-Agent'))
+    if session_id is None:
+        logger.info("App sign-on refused (bad, used or expired code) from %s", client_ip())
+        return resp
+    new = guard.service.resolve_session(session_id)
+    if keep_owner and (new is None or not new.is_owner):
+        guard.service.logout(session_id)            # the code is spent, the owner stays
+        return resp
+    old = getattr(g, 'mc_session_id', None)
+    if old and current is not None and current.via_device is not None:
+        guard.service.logout(old)                   # one app session per web view
+    g.mc_set_cookie = session_id
+    return resp

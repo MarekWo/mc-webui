@@ -444,9 +444,11 @@ class AuthGuard:
         elif kind == 'sessions_except':
             self._disconnect(lambda p: p.kind == 'session' and p.session_hash != ident)
         elif kind == 'device':
-            self._disconnect(lambda p: p.kind == 'token' and p.device_id == ident)
+            # its token, and the browser sessions opened from it (revision 8)
+            self._disconnect(lambda p: (p.kind == 'token' and p.device_id == ident)
+                             or (p.kind == 'session' and p.via_device == ident))
         elif kind == 'devices_all':
-            self._disconnect(lambda p: p.kind == 'token')
+            self._disconnect(lambda p: p.kind == 'token' or p.via_device is not None)
 
     def revalidate_sockets(self) -> int:
         """Drop sockets whose credential is gone (changed by another process,
@@ -458,7 +460,8 @@ class AuthGuard:
         for sid, entry in entries:
             p, session_id = entry.principal, entry.session_id
             if p.kind == 'session':
-                if session_id and self.service.resolve_session(session_id) is None:
+                now = self.service.resolve_session(session_id) if session_id else p
+                if now is None or now.role != p.role:
                     dead.add(sid)
             elif p.kind == 'token' and p.device_id is not None:
                 device = self.service.repo.get_device(p.device_id)

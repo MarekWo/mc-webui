@@ -28,7 +28,7 @@ def events(db, since):
 
 def test_revision_and_features(make_app):
     body = make_app().test_client().get(f'{V1}/server').get_json()
-    assert API_REVISION == 7 and body['api_revision'] == 7
+    assert API_REVISION >= 7 and body['api_revision'] == API_REVISION
     for name in ('settings.chat', 'message.repeaters', 'repeaters.sessions'):
         assert name in FEATURES and name in body['features']
 

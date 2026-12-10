@@ -18,7 +18,7 @@ import re
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from flask import current_app, request
+from flask import current_app, g, request
 from markupsafe import Markup, escape
 
 from .config import config
@@ -240,6 +240,11 @@ def resolve_lang() -> str:
     auto-detection means the admin sets Polish and then sees German on their phone.
     """
     langs = available_languages()
+
+    # ?lang= of this very request (app/web/embed.py); the cookie follows it.
+    override = g.get('mc_lang_override') if request else None
+    if override in langs:
+        return override
 
     cookie = request.cookies.get(LANG_COOKIE) if request else None
     if cookie in langs:

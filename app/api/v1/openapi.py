@@ -134,6 +134,13 @@ SCHEMAS = {
         'idle_expiry_seconds': {'type': 'integer', 'description': 'The token is dropped '
                                 'after this long unused (then 401 invalid_token: join again)'},
     }),
+    'WebSessionCode': obj({
+        'code': {'type': 'string', 'description': 'One-time, 256 random bits. Redeem within '
+                 'expires_in seconds at signin_path; never log or store it'},
+        'expires_in': {'type': 'integer', 'description': 'Seconds (60)'},
+        'signin_path': {'type': 'string', 'description': 'Always /auth/app-signin (a web page, '
+                        'not under /api/v1)'},
+    }),
     'Me': obj({
         'role': ROLE,
         'kind': {'type': 'string', 'enum': ['session', 'token', 'anonymous', 'auth_off']},
@@ -575,6 +582,24 @@ op('POST', f'{V1}/auth/demo-device', 'joinDemo',
                'beyond 200 demo devices, and every demo token once the server leaves demo '
                'mode, are dropped: the next request is 401 invalid_token. Joins are limited '
                'per client address and in total: 429 too_many_attempts with Retry-After.')
+op('POST', f'{V1}/auth/web-session-code', 'createWebSessionCode',
+   'A one-time code that signs the app\'s web view in as this device',
+   tag='auth', role='viewer', ok=(201, 'WebSessionCode'), errors=(403, 429),
+   description='Revision 8 (feature auth.web_session). Device tokens only: a browser session '
+               'or the anonymous demo visitor gets 403 token_required. Open the web view at '
+               'signin_path with code, next (a same-site path such as /repeaters/manage?pubkey=..., '
+               'default /) and optionally embed=app, theme=light|dark, lang=<code>, as a form POST '
+               '(application/x-www-form-urlencoded, preferred: keeps the code out of proxy logs) '
+               'or as a GET query. The server sets its normal session cookie and answers 302 to '
+               'next. The session has the device\'s role at every request (owner, viewer; a demo '
+               'device stays a viewer), lasts 12 hours sliding, and ends when the device is '
+               'revoked or dropped. The code is single-use, bound to this device and valid for '
+               'expires_in seconds (60); a bad, used or expired code just redirects without '
+               'signing in (the page then shows the login, or the demo viewer). A browser '
+               'already signed in as the owner keeps that session. At most 30 codes per device '
+               'per 10 minutes (429 too_many_attempts with Retry-After). With MC_AUTH=off a code '
+               'is still returned and the sign-in page just redirects. Deep links into the web '
+               'UI and the embed parameters: docs/v3/web-ui-deep-links.md.')
 op('GET', f'{V1}/auth/me', 'getMe', 'Who the caller is', tag='auth', role='viewer',
    ok=(200, 'Me'))
 op('GET', f'{V1}/auth/devices', 'listDevices', 'Paired app tokens', tag='auth', role='owner',

@@ -223,7 +223,7 @@ def test_migration_keeps_devices_links_and_the_id_counter(tmp_path):
     conn.commit()
     conn.close()
 
-    assert migrate(path, SERVER_MIGRATIONS).applied == [4]
+    assert migrate(path, SERVER_MIGRATIONS[:4]).applied == [4]
     conn = sqlite3.connect(path)
     conn.execute('PRAGMA foreign_keys=ON')
     rows = conn.execute("SELECT id, name, notify_sound FROM devices ORDER BY id").fetchall()
@@ -244,7 +244,7 @@ def test_migration_keeps_devices_links_and_the_id_counter(tmp_path):
 
 def test_migration_on_an_empty_devices_table(tmp_path):
     path = tmp_path / 'mc-server.db'
-    assert migrate(path, SERVER_MIGRATIONS).applied == [1, 2, 3, 4]
+    assert migrate(path, SERVER_MIGRATIONS).applied == [1, 2, 3, 4, 5]
     conn = sqlite3.connect(path)
     conn.execute("INSERT INTO devices (name, role, token_hash, paired_via, created_at) "
                  "VALUES ('d', 'viewer', ?, 'demo', 5)", ('9' * 64,))
@@ -405,7 +405,9 @@ def test_demo_token_has_exactly_the_anonymous_visitors_rights(demo_app):
             assert t != 503 or a == 503, (key, 'the gate refused the token', t)
     # The token's extra: it is a device, so its notification switch is stored;
     # for the anonymous visitor the same PATCH is a 409 not_a_device, not a refusal.
-    assert differences == [], differences
+    # Revision 8: a device may ask for a web sign-on code (a viewer session,
+    # the same rights again); the anonymous visitor has no device (403).
+    assert differences == [('POST /api/v1/auth/web-session-code', 403, 201)], differences
     assert checked > 250 and owner_only > 150
     print('demo token statuses:', sorted(statuses.items()), 'checked', checked,
           'owner-only', owner_only)

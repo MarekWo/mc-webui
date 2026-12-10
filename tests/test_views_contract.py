@@ -20,7 +20,8 @@ PAGES = ['/', '/console', '/contacts/add', '/contacts/existing', '/contacts/mana
          '/repeaters/manage']
 
 # The auth pages (R13) are covered by tests/test_auth_web.py.
-AUTH_PAGES = {'/login', '/setup', '/logout', '/devices'}
+AUTH_PAGES = {'/login', '/setup', '/logout', '/devices',
+              '/auth/app-signin'}   # revision 8: tests/test_auth_app_signin.py
 
 COVERED = set(PAGES) | AUTH_PAGES | {'/health', '/health/strict', '/i18n/<path:filename>',
                                      '/static/<path:filename>'}

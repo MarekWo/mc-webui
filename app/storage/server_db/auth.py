@@ -73,17 +73,32 @@ class AuthRepository:
     # ------------------------------------------------------------ web sessions
 
     def create_session(self, id_hash: str, at: int, expires_at: int,
-                       ip: Optional[str], user_agent: Optional[str]) -> None:
-        self._write(self._create_session, id_hash, at, expires_at, ip, user_agent)
+                       ip: Optional[str], user_agent: Optional[str],
+                       device_id: Optional[int] = None) -> bool:
+        """``device_id``: the paired device this session was opened from (m0005).
+        False when that device no longer exists (nothing is written)."""
+        return self._write(self._create_session, id_hash, at, expires_at, ip, user_agent,
+                           device_id)
 
-    def _create_session(self, id_hash, at, expires_at, ip, ua):
+    def _create_session(self, id_hash, at, expires_at, ip, ua, device_id):
         with self._provider.transaction() as conn:
+            if device_id is not None and conn.execute(
+                    "SELECT 1 FROM devices WHERE id = ?", (device_id,)).fetchone() is None:
+                return False
             conn.execute(
-                "INSERT INTO web_sessions (id_hash, created_at, last_seen_at, expires_at, ip, user_agent) "
-                "VALUES (?, ?, ?, ?, ?, ?)", (id_hash, at, at, expires_at, ip, ua))
+                "INSERT INTO web_sessions (id_hash, created_at, last_seen_at, expires_at, ip, "
+                "user_agent, device_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (id_hash, at, at, expires_at, ip, ua, device_id))
+            return True
 
     def get_session(self, id_hash: str) -> Optional[Dict]:
-        return self._one("SELECT * FROM web_sessions WHERE id_hash = ?", (id_hash,))
+        """The session row plus ``device_role`` and ``device_paired_via`` of its
+        device (NULL for an owner password session)."""
+        return self._one(
+            "SELECT s.*, d.role AS device_role, d.paired_via AS device_paired_via, "
+            "d.last_seen_at AS device_last_seen_at, d.created_at AS device_created_at "
+            "FROM web_sessions s LEFT JOIN devices d ON d.id = s.device_id "
+            "WHERE s.id_hash = ?", (id_hash,))
 
     def list_sessions(self, now: int) -> List[Dict]:
         return self._all("SELECT * FROM web_sessions WHERE expires_at > ? ORDER BY last_seen_at DESC",
@@ -163,7 +178,7 @@ class AuthRepository:
                     "ORDER BY COALESCE(last_seen_at, created_at), id LIMIT ?",
                     (count - cap + 1,)).fetchall()
                 for (device_id,) in rows:
-                    conn.execute("DELETE FROM devices WHERE id = ?", (device_id,))
+                    self._delete_device_row(conn, device_id)
                     dropped.append(device_id)
             device_id = self._insert_device(conn, name, 'viewer', token_hash, 'demo', at, ip, ua)
             return device_id, dropped
@@ -187,8 +202,14 @@ class AuthRepository:
             args = (idle_before,)
         ids = [r[0] for r in conn.execute(sql, args).fetchall()]
         for device_id in ids:
-            conn.execute("DELETE FROM devices WHERE id = ?", (device_id,))
+            AuthRepository._delete_device_row(conn, device_id)
         return ids
+
+    @staticmethod
+    def _delete_device_row(conn, device_id) -> int:
+        """A device and the web sessions opened from it (m0005), together."""
+        conn.execute("DELETE FROM web_sessions WHERE device_id = ?", (device_id,))
+        return conn.execute("DELETE FROM devices WHERE id = ?", (device_id,)).rowcount
 
     def device_by_token(self, token_hash: str) -> Optional[Dict]:
         return self._one("SELECT * FROM devices WHERE token_hash = ?", (token_hash,))
@@ -242,8 +263,9 @@ class AuthRepository:
     def _delete_devices(self, device_id):
         with self._provider.transaction() as conn:
             if device_id is None:
+                conn.execute("DELETE FROM web_sessions WHERE device_id IS NOT NULL")
                 return conn.execute("DELETE FROM devices").rowcount
-            return conn.execute("DELETE FROM devices WHERE id = ?", (device_id,)).rowcount == 1
+            return self._delete_device_row(conn, device_id) == 1
 
     # ------------------------------------------------------------ pairing codes
 

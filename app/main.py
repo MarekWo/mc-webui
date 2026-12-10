@@ -59,6 +59,22 @@ class WerkzeugWebSocketFilter(logging.Filter):
         return True
 
 
+class SigninCodeFilter(logging.Filter):
+    """Keeps the one-time app sign-on code (/auth/app-signin?code=...) out of
+    the werkzeug request line, and so out of /logs and diagnostics."""
+    _RE = re.compile(r'(app-signin\?[^\s"]*?\bcode=)[^&\s"]+')
+
+    def filter(self, record):
+        try:
+            text = record.getMessage()
+        except Exception:
+            return True
+        if 'app-signin' in text and 'code=' in text:
+            record.msg = self._RE.sub(r'\1***', text)
+            record.args = None
+        return True
+
+
 def configure_logging():
     """Process-wide logging setup. Called by create_app(), not at import."""
     logging.basicConfig(
@@ -68,6 +84,7 @@ def configure_logging():
     # The meshcore library logs PINs and remote commands in clear at DEBUG
     install_library_log_filter()
     logging.getLogger('werkzeug').addFilter(WerkzeugWebSocketFilter())
+    logging.getLogger('werkzeug').addFilter(SigninCodeFilter())
     # device_manager's DEBUG records reach the console, the log viewer and
     # diagnostics even though the root level is INFO.
     logging.getLogger('app.device_manager').setLevel(logging.DEBUG)
@@ -394,6 +411,7 @@ def create_app(testing=False, database=None, manager=None, server_database=None,
             'demo_mode': bool(config.MC_DEMO),
             'demo_unlocked': _template_is_owner(),
             **_auth_template_vars(app),
+            **_embed_template_vars(),
             'lang': lang,
             'i18n_catalog_url': i18n.catalog_url(lang),
             'available_languages': i18n.available_languages(),
@@ -479,6 +497,9 @@ def create_app(testing=False, database=None, manager=None, server_database=None,
                                demo=config.MC_DEMO)
     mode = auth or ('off' if testing else config.MC_AUTH)
     auth_guard = AuthGuard(auth_service, mode=mode, demo=config.MC_DEMO)
+    # Before the guard: a page it redirects to /login keeps the app's look.
+    from app.web import embed as embed_mode
+    embed_mode.install(app)
     auth_guard.install(app, socketio)
     # In front of Socket.IO and Flask: who may hold a thread, and how long.
     gate = Gate(app.wsgi_app, auth_guard, socketio.server)
@@ -604,6 +625,11 @@ def create_app(testing=False, database=None, manager=None, server_database=None,
     logger.info(f"Database: {db.db_path}")
 
     return app
+
+
+def _embed_template_vars() -> dict:
+    from app.web import embed as embed_mode
+    return embed_mode.template_vars()
 
 
 def _template_is_owner() -> bool:

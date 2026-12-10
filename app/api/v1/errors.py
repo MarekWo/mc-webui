@@ -55,6 +55,7 @@ AUTH_STATUS = {
     'setup_required': 409,
     'password_managed_by_env': 409,
     'not_found': 404,
+    'token_required': 403,
 }
 
 # class -> (status, code, message or None = str(e), retry_after)

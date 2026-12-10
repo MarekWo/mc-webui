@@ -38,12 +38,13 @@ def _auth_must_be_on():
         # Not a demo server: as if the route did not exist.
         return error('not_found', 404, 'no such route')
     if request.path.startswith('/api/v1/auth/') and not current_app.auth_guard.enabled:
-        if request.path != '/api/v1/auth/me':
+        if request.path not in ('/api/v1/auth/me', WEB_SESSION_CODE_PATH):
             return error('auth_disabled', 409, 'authentication is off on this server (MC_AUTH=off)')
     return None
 
 
 DEMO_DEVICE_PATH = '/api/v1/auth/demo-device'
+WEB_SESSION_CODE_PATH = '/api/v1/auth/web-session-code'
 
 
 def _body() -> dict:
@@ -120,6 +121,27 @@ def me():
         'role': p.role, 'kind': p.kind, 'device_id': p.device_id, 'name': p.name,
         'auth': guard.mode, 'viewer_can_send': guard.viewer_can_send(),
     })
+
+
+@api_v1_bp.route('/auth/web-session-code', methods=['POST'])
+def web_session_code():
+    """App sign-on (revision 8): a one-time code for /auth/app-signin, which
+    opens a browser session of this device's role for the app's web view.
+    Device tokens only. With MC_AUTH=off the code is not checked (everyone is
+    the owner) but is still handed out, so the app has one flow."""
+    p = g.mc_principal
+    if not current_app.auth_guard.enabled:
+        import secrets
+        from app.auth.service import WEB_CODE_SECONDS
+        issued = {'code': secrets.token_urlsafe(32), 'expires_in': WEB_CODE_SECONDS}
+    else:
+        try:
+            issued = _svc().issue_web_session_code(p)
+        except AuthError as e:
+            return _auth_error(e)
+    resp = jsonify({**issued, 'signin_path': '/auth/app-signin'})
+    resp.headers['Cache-Control'] = 'no-store'
+    return resp, 201
 
 
 # ------------------------------------------------------------ owner

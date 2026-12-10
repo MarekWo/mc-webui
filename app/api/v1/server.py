@@ -14,7 +14,7 @@ from app.auth.guard import TOKEN_HEADER
 API_VERSION = 1
 # Grows with every additive change of v1 (J4). Clients still test features;
 # the revision is for messages ("update the server") and support.
-API_REVISION = 7
+API_REVISION = 8
 # Oldest app release this server still serves, or None: the server's half of
 # "which side must be updated". Set only when v1 drops something an app needs.
 MIN_APP = None
@@ -37,7 +37,9 @@ FEATURES = ['auth', 'pairing', 'openapi', 'sync', 'conversations', 'contacts', '
             'ws.notify_settings', 'ws.notify_read_markers', 'contacts.changed_since',
             'contacts.policy',
             # revision 7
-            'settings.chat', 'message.repeaters', 'repeaters.sessions']
+            'settings.chat', 'message.repeaters', 'repeaters.sessions',
+            # revision 8: app sign-on into the web UI, deep links, embed=app
+            'auth.web_session', 'web.embed']
 # Revision 6, only while MC_DEMO is on: POST /api/v1/auth/demo-device
 DEMO_FEATURES = ['auth.demo_device']
 

@@ -28,6 +28,8 @@ PUBLIC = frozenset({
     'GET /login', 'POST /login',
     'GET /setup', 'POST /setup',
     'POST /logout',
+    # App sign-on (revision 8): the one-time code is the credential
+    'GET /auth/app-signin', 'POST /auth/app-signin',
     # Native clients exchange a pairing code or the password for a token.
     'POST /api/v1/auth/pair',
     'POST /api/v1/auth/token',
@@ -195,6 +197,8 @@ VIEWER_SEND = frozenset({
 # principal, never from the request.
 SELF_WRITE = frozenset({
     'PATCH /api/v1/notifications/settings',
+    # revision 8: a sign-on code for the caller's own device (tokens only)
+    'POST /api/v1/auth/web-session-code',
 })
 
 # GETs that transmit on the radio. SameSite=Lax still sends the cookie on a

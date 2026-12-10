@@ -56,6 +56,16 @@ DEMO_JOINS_PER_ADDRESS = 30
 DEMO_JOINS_TOTAL = 60
 DEMO_DEVICE_NAME = 'Demo device'
 
+# App sign-on (API revision 8): a paired app swaps its token for a one-time
+# code, its web view redeems the code for a browser session of the device's
+# role. Codes live in memory only (one worker process, gunicorn.conf.py): a
+# restart voids them, which a 60-second code can afford.
+WEB_CODE_SECONDS = 60
+WEB_CODES_PER_DEVICE = 30           # per WEB_CODE_WINDOW
+WEB_CODE_WINDOW = 600
+MAX_WEB_CODES = 500                 # outstanding, all devices together
+APP_SESSION_SECONDS = 12 * 3600     # sliding; the app mints a new one per screen anyway
+
 
 class AuthError(Exception):
     """A refused auth action. ``code`` is the API error string."""
@@ -73,6 +83,10 @@ class Principal:
     device_id: Optional[int] = None
     session_hash: Optional[str] = None
     name: Optional[str] = None
+    # A browser session opened from a paired app (revision 8): the device it
+    # came from. ``device_id`` stays None for sessions, so nothing per-device
+    # (notification switches, client ids) is ever done in the device's name.
+    via_device: Optional[int] = None
 
     @property
     def is_owner(self) -> bool:
@@ -120,6 +134,10 @@ class AuthService:
                                              clock=limiter_clock)
         self._demo_total = WindowLimit(DEMO_JOINS_TOTAL, DEMO_JOIN_WINDOW, clock=limiter_clock)
         self._demo_purged_at = time.monotonic()
+        self._web_code_limit = WindowLimit(WEB_CODES_PER_DEVICE, WEB_CODE_WINDOW,
+                                           clock=limiter_clock)
+        self._web_codes: Dict[str, tuple] = {}      # code hash -> (device id, expires at)
+        self._web_codes_lock = threading.Lock()
         # Argon2 costs ~19 MiB and tens of ms: at most two verifies at a time,
         # the rest are told to retry, so a burst of unauthenticated requests
         # cannot exhaust memory. No global failure brake: behind a tunnel every
@@ -152,6 +170,10 @@ class AuthService:
         self._revoke_listeners.append(fn)
 
     def _revoked(self, kind: str, ident=None) -> None:
+        if kind == 'device':
+            self._forget_web_codes(ident)
+        elif kind == 'devices_all':
+            self._forget_web_codes()
         self.invalidate_cache()
         for fn in list(self._revoke_listeners):
             try:
@@ -367,16 +389,39 @@ class AuthService:
 
     # ------------------------------------------------------------ web sessions
 
-    def create_session(self, ip: Optional[str] = None, user_agent: Optional[str] = None) -> str:
+    def create_session(self, ip: Optional[str] = None, user_agent: Optional[str] = None,
+                       device_id: Optional[int] = None) -> Optional[str]:
+        """A new browser session id: the owner's (password), or one opened from
+        paired device ``device_id`` (None when that device is gone)."""
         session_id = tokens.new_session_id()
         now = self.now()
-        self.repo.create_session(tokens.sha256_hex(session_id), now, now + SESSION_SECONDS,
-                                 ip, (user_agent or '')[:200] or None)
+        life = SESSION_SECONDS if device_id is None else APP_SESSION_SECONDS
+        if not self.repo.create_session(tokens.sha256_hex(session_id), now, now + life,
+                                        ip, (user_agent or '')[:200] or None, device_id):
+            return None
         return session_id
 
+    def _session_principal(self, row, id_hash: str) -> Optional[Principal]:
+        """The principal of a session row (None when expired, or when the
+        device it was opened from is gone or no longer usable)."""
+        if not row or row['expires_at'] <= self.now():
+            return None
+        device_id = row.get('device_id')
+        if device_id is None:
+            return Principal(role='owner', kind='session', session_hash=id_hash)
+        role = row.get('device_role')
+        if role not in ROLES:
+            return None                                 # device revoked
+        if row.get('device_paired_via') == 'demo' and not self._demo_alive(
+                {'last_seen_at': row.get('device_last_seen_at'),
+                 'created_at': row.get('device_created_at') or 0}):
+            return None
+        return Principal(role=role, kind='session', session_hash=id_hash, via_device=device_id)
+
     def resolve_session(self, session_id) -> Optional[Principal]:
-        """The owner principal for a live session id, or None. Slides the
-        expiry (written at most hourly)."""
+        """The principal of a live session id, or None: the owner for a
+        password session, the device's current role for one opened from an
+        app. Slides the expiry (written at most hourly)."""
         if not isinstance(session_id, str) or not session_id or len(session_id) > 128:
             return None
         id_hash = tokens.sha256_hex(session_id)
@@ -385,13 +430,64 @@ class AuthService:
             return principal
         row = self.repo.get_session(id_hash)
         now = self.now()
-        principal = None
-        if row and row['expires_at'] > now:
-            principal = Principal(role='owner', kind='session', session_hash=id_hash)
-            if now - row['last_seen_at'] >= SESSION_TOUCH_EVERY:
-                self.repo.touch_session(id_hash, now, now + SESSION_SECONDS)
+        principal = self._session_principal(row, id_hash)
+        if principal is not None and now - row['last_seen_at'] >= SESSION_TOUCH_EVERY:
+            life = SESSION_SECONDS if principal.via_device is None else APP_SESSION_SECONDS
+            self.repo.touch_session(id_hash, now, now + life)
         self._store('s:' + id_hash, principal, gen)
         return principal
+
+    # -- app sign-on (revision 8) ----------------------------------------------
+
+    def issue_web_session_code(self, principal: Optional[Principal]) -> Dict:
+        """A one-time code that opens a browser session of the caller's device.
+        Only a device token may ask: a browser session already is one, and the
+        anonymous demo visitor has no device to bind it to."""
+        if principal is None or principal.kind != 'token' or principal.device_id is None:
+            raise AuthError('token_required')
+        wait = self._web_code_limit.take(f'device:{principal.device_id}')
+        if wait > 0:
+            raise AuthError('too_many_attempts', retry_after=wait)
+        code = tokens.new_device_token()                # 256 bits
+        now = self.now()
+        with self._web_codes_lock:
+            for h in [h for h, (_, exp) in self._web_codes.items() if exp <= now]:
+                del self._web_codes[h]
+            while len(self._web_codes) >= MAX_WEB_CODES:
+                oldest = min(self._web_codes, key=lambda h: self._web_codes[h][1])
+                del self._web_codes[oldest]
+            self._web_codes[tokens.sha256_hex(code)] = (principal.device_id,
+                                                        now + WEB_CODE_SECONDS)
+        return {'code': code, 'expires_in': WEB_CODE_SECONDS}
+
+    def redeem_web_session_code(self, code, ip: Optional[str] = None,
+                                user_agent: Optional[str] = None) -> Optional[str]:
+        """The new session id for a valid unused code, else None. The code is
+        gone either way; the device must still exist (and the session gets its
+        role at every lookup, not the role it had when the code was made)."""
+        if not isinstance(code, str) or not code or len(code) > 128:
+            return None
+        with self._web_codes_lock:
+            entry = self._web_codes.pop(tokens.sha256_hex(code), None)
+        if entry is None or entry[1] <= self.now():
+            return None
+        device_id = entry[0]
+        row = self.repo.get_device(device_id)
+        if row is None or (row['paired_via'] == 'demo' and not self._demo_alive(row)):
+            return None
+        session_id = self.create_session(ip, user_agent, device_id=device_id)
+        if session_id:
+            logger.info("App sign-on: web session opened for device id=%s role=%s",
+                        device_id, row['role'])
+        return session_id
+
+    def _forget_web_codes(self, device_id=None) -> None:
+        with self._web_codes_lock:
+            if device_id is None:
+                self._web_codes.clear()
+            else:
+                for h in [h for h, (d, _) in self._web_codes.items() if d == device_id]:
+                    del self._web_codes[h]
 
     def logout(self, session_id) -> None:
         if not session_id:
@@ -422,8 +518,9 @@ class AuthService:
             row = self.repo.get_device(principal.device_id)
             return bool(row) and row['role'] == 'owner'
         if principal.kind == 'session':
-            row = self.repo.get_session(principal.session_hash)
-            return bool(row) and row['expires_at'] > self.now()
+            p = self._session_principal(self.repo.get_session(principal.session_hash),
+                                        principal.session_hash)
+            return p is not None and p.is_owner
         return principal.kind == 'auth_off'
 
     def resolve_token(self, token, ip: Optional[str] = None) -> Optional[Principal]:
