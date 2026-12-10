@@ -142,6 +142,26 @@ function showPanel() {
     renderHeader();
     renderTools();
     showToolsGrid();
+    openLinkedTool();
+}
+
+// ?tool=status|telemetry|neighbors|cli|settings|regions|actions (API revision 8,
+// docs/v3/web-ui-deep-links.md): open that pane once, after login. A tool the
+// session may not use stays on the grid with the usual admin hint.
+let _linkTool = (new URLSearchParams(window.location.search).get('tool') || '').toLowerCase();
+
+function openLinkedTool() {
+    const key = _linkTool;
+    _linkTool = '';
+    if (!key) return;
+    const tool = key === 'regions' ? REGIONS_TOOL : TOOLS.find(x => x.key === key);
+    if (!tool) return;
+    const gate = key === 'regions' ? TOOLS.find(x => x.key === 'settings') : tool;
+    if (gate && gate.adminOnly && !(_session && _session.is_admin)) {
+        showNotification(t('rptmgmt.toast.admin_required'), 'warning');
+        return;
+    }
+    openToolPane(tool);
 }
 
 function goBackToList() {

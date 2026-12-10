@@ -1,3 +1,17 @@
+{# mc-app's web view (embed=app, API revision 8, app/web/embed.py): the app's theme wins
+   over this browser's choice, and is written where the page's own theme code reads it.
+   Themed pages only: the console and the system log are always dark. #}
+{% if embed_app and embed_theme %}
+<script>
+    (function() {
+        var d = document.documentElement, theme = {{ embed_theme|tojson }};
+        if (!d.hasAttribute('data-theme')) return;
+        try { localStorage.setItem('mc-webui-theme', theme); } catch (e) {}
+        d.setAttribute('data-theme', theme);
+        d.setAttribute('data-bs-theme', theme);
+    })();
+</script>
+{% endif %}
 {# Translation catalog + runtime.
 
    Both must block: window.t has to exist before any inline handler or page script runs,

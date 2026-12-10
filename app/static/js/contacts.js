@@ -218,6 +218,21 @@ function initManagePage() {
 
     // Attach event listeners for manage page
     attachManageEventListeners();
+
+    // ?section=cleanup (API revision 8, docs/v3/web-ui-deep-links.md): scroll
+    // to contact cleanup with its filters open.
+    if (new URLSearchParams(window.location.search).get('section') === 'cleanup') {
+        const section = document.querySelector('.cleanup-section');
+        const advanced = document.getElementById('advancedFilters');
+        if (advanced && window.bootstrap) {
+            bootstrap.Collapse.getOrCreateInstance(advanced, { toggle: false }).show();
+        }
+        if (section) {
+            section.id = section.id || 'cleanup';
+            // after the counts and the filters panel have taken their height
+            setTimeout(() => section.scrollIntoView({ block: 'start' }), 600);
+        }
+    }
 }
 
 function attachManageEventListeners() {

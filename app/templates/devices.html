@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="{{ lang }}" data-theme="light" data-bs-theme="light">
+<html lang="{{ lang }}"{% if embed_app %} data-embed="app"{% endif %} data-theme="light" data-bs-theme="light">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
@@ -27,6 +27,19 @@
         .devices-page section { margin-bottom: 1.5rem; }
         #pairQr { max-width: 260px; width: 100%; image-rendering: pixelated; }
         .pair-code { font-size: 1.4rem; letter-spacing: 0.1em; }
+        /* Phones (and mc-app's web view): one device per block - the name on its
+           own line, role, last seen and the buttons under it. As a table the
+           role select shrank to its first letter at 360 px. */
+        @media (max-width: 575.98px) {
+            .devices-table thead { display: none; }
+            .devices-table tr { display: grid; grid-template-columns: auto 1fr auto; gap: 0.25rem 0.5rem;
+                                align-items: center; padding: 0.5rem 0;
+                                border-bottom: 1px solid var(--bs-border-color); }
+            .devices-table td { border: 0; padding: 0; }
+            .devices-table td:first-child { grid-column: 1 / -1; }
+            .devices-table td[colspan] { grid-column: 1 / -1; }
+            .devices-table .dev-role { min-width: 6.5rem; }
+        }
     </style>
 </head>
 <body>
@@ -46,7 +59,7 @@
             </div>
         </div>
         <div class="table-responsive">
-            <table class="table table-sm align-middle">
+            <table class="table table-sm align-middle devices-table">
                 <thead>
                     <tr>
                         <th>{{ t('common.name') }}</th>

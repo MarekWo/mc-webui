@@ -35,6 +35,14 @@
         return auth.mode === 'on' && auth.role === 'viewer';
     }
 
+    function isDemo() {
+        return !!(window.MC_DEMO && window.MC_DEMO.enabled);
+    }
+
+    // Background writes the page makes by itself (read markers): refused for a
+    // viewer when viewers may not send, and not something the user clicked.
+    const SILENT_WRITES = /\/api\/read_status\//;
+
     function tr(key, fallback) {
         const value = typeof window.t === 'function' ? window.t(key) : key;
         // A missing key resolves to the key itself; prefer readable English to that.
@@ -57,7 +65,8 @@
         // Keep the original tooltip recoverable, in case the page is unlocked
         // later without a reload.
         if (el.title) el.dataset.demoTitle = el.title;
-        el.title = tr('demo.locked_title', 'Disabled in demo mode');
+        el.title = isDemo() ? tr('demo.locked_title', 'Disabled in demo mode')
+                            : tr('auth.viewer_locked_title', 'Only the owner can do this');
 
         // A disabled <a> still navigates, and a disabled element still fires
         // click handlers bound to an ancestor — so refuse the event outright.
@@ -106,8 +115,11 @@
         if (now - lastNotice < 1000) return;
         lastNotice = now;
 
-        const message = tr('demo.blocked_toast',
-            'This instance runs in demo mode — the action is disabled.');
+        // A viewer outside the demo (a device paired as viewer, signed in from
+        // mc-app since API revision 8) is not "in demo mode"
+        const message = isDemo()
+            ? tr('demo.blocked_toast', 'This instance runs in demo mode — the action is disabled.')
+            : tr('auth.viewer_blocked_toast', 'You are signed in as a viewer: only the owner can do this.');
 
         if (typeof window.showNotification === 'function') {
             window.showNotification(message, 'warning');
@@ -135,7 +147,9 @@
         const wrapped = function (input, init) {
             const method = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();
             return original.call(this, input, init).then(function (response) {
-                if (response.status === 403 && method !== 'GET' && method !== 'HEAD') {
+                const url = String((input && input.url) || input || '');
+                if (response.status === 403 && method !== 'GET' && method !== 'HEAD'
+                        && !SILENT_WRITES.test(url)) {
                     // Peek without consuming: the caller still needs the body.
                     response.clone().json().then(function (body) {
                         if (body && body.error === 'forbidden') notifyBlocked();

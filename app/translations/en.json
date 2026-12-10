@@ -50,6 +50,8 @@
   "auth.setup.title": "Set the owner password",
   "auth.signed_in_owner": "Signed in as the owner.",
   "auth.viewer_hint": "You are a visitor (read-only). The owner can sign in for full access.",
+  "auth.viewer_locked_title": "Only the owner can do this",
+  "auth.viewer_blocked_toast": "You are signed in as a viewer: only the owner can do this.",
   "backup.auto_off": "Auto-backup disabled",
   "backup.auto_on": "Auto: daily at {time}, keep {days}d",
   "backup.create": "Create Backup",

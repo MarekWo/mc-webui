@@ -50,6 +50,8 @@
   "auth.setup.title": "Ustaw hasło właściciela",
   "auth.signed_in_owner": "Zalogowano jako właściciel.",
   "auth.viewer_hint": "Jesteś gościem (tylko odczyt). Właściciel może się zalogować, by mieć pełny dostęp.",
+  "auth.viewer_locked_title": "Tylko właściciel może to zrobić",
+  "auth.viewer_blocked_toast": "Jesteś zalogowany jako widz: tylko właściciel może to zrobić.",
   "backup.auto_off": "Automatyczna kopia wyłączona",
   "backup.auto_on": "Automatycznie: codziennie o {time}, przechowywanie {days} dni",
   "backup.create": "Utwórz kopię",

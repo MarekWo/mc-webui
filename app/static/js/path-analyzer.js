@@ -1172,9 +1172,9 @@ async function paApplyDeepLink() {
         // The chat can show messages older than the default window - widen
         // to the max range once before giving up
         const daysSel = document.getElementById('paDaysSelect');
-        if (!dl.retried && daysSel.value !== '7') {
+        if (!dl.retried && Number(daysSel.value) < 30) {
             dl.retried = true;
-            daysSel.value = '7';
+            paSetDays(30);
             paLoadMessages();   // re-enters paApplyDeepLink when done
             return;
         }
@@ -1196,6 +1196,55 @@ async function paApplyDeepLink() {
 
     paMapSelection = { msgId: msg.id, echoIdx: echoIdx };
     paSwitchView('map');
+}
+
+// Show the range ``days`` (1..30, what the API accepts) in the select,
+// adding an option when the preset list does not have it.
+function paSetDays(days) {
+    const sel = document.getElementById('paDaysSelect');
+    const n = Math.max(1, Math.min(30, Math.round(Number(days)) || 3));
+    if (![...sel.options].some(o => o.value === String(n))) {
+        const opt = document.createElement('option');
+        opt.value = String(n);
+        opt.textContent = tn('pa.last_days', n);
+        const after = [...sel.options].find(o => Number(o.value) > n);
+        sel.insertBefore(opt, after || null);
+    }
+    sel.value = String(n);
+}
+
+const PA_LINK_VIEWS = ['messages', 'stats', 'routes', 'map'];
+
+function paFiltersFromUrl(qs) {
+    const f = {};
+    for (const k of ['days', 'token', 'sender', 'content', 'hops', 'hash_size', 'view']) {
+        const v = qs.get(k);
+        if (v !== null && v.trim() !== '') f[k] = v.trim();
+    }
+    return Object.keys(f).length ? f : null;
+}
+
+function paApplyLinkFilters(f) {
+    if (f.days) paSetDays(f.days);
+    const setVal = (id, v, allowed) => {
+        const el = document.getElementById(id);
+        if (v === undefined || !el) return;
+        if (allowed && ![...el.options].some(o => o.value === v)) return;
+        el.value = v;
+    };
+    setVal('paTokenFilter', f.token);
+    setVal('paSenderFilter', f.sender);
+    setVal('paContentFilter', f.content);
+    setVal('paHopsFilter', f.hops, true);
+    setVal('paHashSizeFilter', f.hash_size, true);
+    if (f.token || f.sender || f.content || f.hops || f.hash_size) {
+        // Show the filter panel on narrow screens: the user should see why
+        // the list is short.
+        const panel = document.getElementById('paFiltersPanel');
+        if (panel && window.bootstrap) bootstrap.Collapse.getOrCreateInstance(panel, { toggle: false }).show();
+    }
+    if (PA_LINK_VIEWS.includes(f.view) && !paDeepLink) paSwitchView(f.view);
+    else paReadFilters();
 }
 
 // ================================================================
@@ -1304,6 +1353,10 @@ document.addEventListener('DOMContentLoaded', () => {
     if (qs.get('hash')) {
         paDeepLink = { hash: qs.get('hash'), path: qs.get('path') || '' };
     }
+    // Deep links for the app (API revision 8, docs/v3/web-ui-deep-links.md):
+    // days, token (a repeater/contact on the route), sender, content, hops,
+    // hash_size, view. They replace the saved filters for this visit.
+    const paLinkFilters = paFiltersFromUrl(qs);
 
     document.getElementById('paDaysSelect').addEventListener('change', () => {
         paSaveFilters();
@@ -1357,7 +1410,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // A deep link carries its own intent - restoring a saved filter set
     // could hide the very message the user clicked through to
-    if (!paDeepLink) paRestoreFilters();
+    if (!paDeepLink && !paLinkFilters) paRestoreFilters();
+    if (paLinkFilters) paApplyLinkFilters(paLinkFilters);
 
     paContactsReady = paLoadContacts();
     paLoadMessages();

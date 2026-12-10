@@ -5393,14 +5393,109 @@ async function deleteNotifyProfile(id) {
  *
  * @returns {URLSearchParams} the parameters that were on the URL
  */
+const DEEP_LINK_PARAMS = ['channel', 'dm', 'contacts', 'open', 'tab', 'archive',
+                          'embed', 'theme', 'lang'];
+
 function takeNotificationParamsFromUrl() {
     const params = new URLSearchParams(window.location.search);
-    if (params.has('channel') || params.has('dm') || params.has('contacts')) {
+    if (DEEP_LINK_PARAMS.some(key => params.has(key))) {
+        // A reload must not open the same panel again (embed/theme/lang live
+        // in cookies by now, app/web/embed.py)
         const url = new URL(window.location.href);
-        ['channel', 'dm', 'contacts'].forEach(key => url.searchParams.delete(key));
+        DEEP_LINK_PARAMS.forEach(key => url.searchParams.delete(key));
         window.history.replaceState({}, '', url);
     }
+    // ?archive=YYYY-MM-DD: that day's archive instead of the live chat. Set
+    // before the first loadMessages(); the menu's selector follows it.
+    const archive = params.get('archive');
+    if (archive && /^\d{4}-\d{2}-\d{2}$/.test(archive)) {
+        currentArchiveDate = archive;
+    }
     return params;
+}
+
+// ---------------------------------------------------------------------------
+// Deep links for mc-app's web view (API revision 8, docs/v3/web-ui-deep-links.md)
+// ---------------------------------------------------------------------------
+
+const SETTINGS_TABS = ['device', 'messages', 'chat', 'interface', 'appearance', 'contacts',
+                       'regions', 'analyzer', 'observer', 'notifications', 'diagnostics'];
+
+// Full-screen panels that live in this page as iframes
+const PANEL_MODALS = {
+    'path-analyzer': 'pathAnalyzerModal', 'repeaters': 'repeatersModal',
+    'logs': 'logsModal', 'console': 'consoleModal', 'contacts': 'contactsModal',
+    'devices': 'devicesModal', 'dm': 'dmModal', 'search': 'searchModal',
+    'channels': 'channelsModal', 'device-info': 'deviceInfoModal'
+};
+
+function isEmbedded() {
+    return document.documentElement.getAttribute('data-embed') === 'app';
+}
+
+/**
+ * Tell mc-app that the screen it opened was closed (its web view then pops).
+ * The app registers a JavaScript channel named McApp; a plain browser has none.
+ */
+function notifyAppClosed(what) {
+    try {
+        if (window.McApp && typeof window.McApp.postMessage === 'function') {
+            window.McApp.postMessage(JSON.stringify({ type: 'closed', screen: what }));
+        }
+    } catch (e) { /* not in the app */ }
+}
+
+function showModalForLink(modalId, what) {
+    const el = document.getElementById(modalId);
+    if (!el) return false;
+    if (isEmbedded()) {
+        el.addEventListener('hidden.bs.modal', () => notifyAppClosed(what), { once: true });
+    }
+    bootstrap.Modal.getOrCreateInstance(el).show();
+    return true;
+}
+
+function openSettingsTab(tab) {
+    const modal = document.getElementById('settingsModal');
+    if (!modal) return false;
+    const name = SETTINGS_TABS.includes(tab) ? tab : null;
+    if (name) {
+        const pane = '#tabSettings' + name.charAt(0).toUpperCase() + name.slice(1);
+        modal.addEventListener('shown.bs.modal', () => {
+            const btn = modal.querySelector(`[data-bs-target="${pane}"]`);
+            if (btn) {
+                bootstrap.Tab.getOrCreateInstance(btn).show();
+                btn.scrollIntoView({ block: 'nearest', inline: 'center' });
+            }
+        }, { once: true });
+    }
+    return showModalForLink('settingsModal', 'settings' + (name ? ':' + name : ''));
+}
+
+function applyOpenLink(params) {
+    const open = params.get('open');
+    if (!open) return false;
+    if (open === 'settings') return openSettingsTab((params.get('tab') || '').toLowerCase());
+    if (open === 'backups') return showModalForLink('backupModal', 'backups');
+    if (open === 'updater') {
+        // The version, the check button and the update link live at the top
+        // of the main menu; the check opens the update dialog's link there.
+        const menu = document.getElementById('mainMenu');
+        if (!menu) return false;
+        if (isEmbedded()) {
+            menu.addEventListener('hidden.bs.offcanvas', () => {
+                // The update dialog opened from the menu is not a close
+                if (!document.getElementById('updateModal').classList.contains('show')) {
+                    notifyAppClosed('updater');
+                }
+            }, { once: true });
+        }
+        bootstrap.Offcanvas.getOrCreateInstance(menu).show();
+        checkForAppUpdates();
+        return true;
+    }
+    if (PANEL_MODALS[open]) return showModalForLink(PANEL_MODALS[open], open);
+    return false;
 }
 
 /**
@@ -5432,6 +5527,8 @@ function openNotificationTarget(url) {
  * @returns {boolean} whether anything was recognised
  */
 function applyNotificationTarget(params) {
+    if (applyOpenLink(params)) return true;
+
     const channel = params.get('channel');
     if (channel !== null && /^\d+$/.test(channel)) {
         const idx = parseInt(channel, 10);
@@ -6036,6 +6133,17 @@ function populateDateSelector(archives) {
         option.textContent = t('menu.archive_option', { date: archive.date, count: archive.message_count });
         selector.appendChild(option);
     });
+
+    // An archive opened by a deep link, possibly not in the list (yet)
+    if (currentArchiveDate) {
+        if (![...selector.options].some(o => o.value === currentArchiveDate)) {
+            const option = document.createElement('option');
+            option.value = currentArchiveDate;
+            option.textContent = currentArchiveDate;
+            selector.appendChild(option);
+        }
+        selector.value = currentArchiveDate;
+    }
 
     console.log(`Loaded ${archives.length} archives`);
 }
