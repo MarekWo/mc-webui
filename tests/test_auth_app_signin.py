@@ -52,13 +52,14 @@ def mint(app, token):
     return resp.get_json()['code']
 
 
-def signin(app, code, nxt='/', method='GET', client=None, **extra):
+def signin(app, code, nxt='/', method='POST', client=None, headers=None, **extra):
+    """The app's way: a form POST (revision 9 signs nobody in from a GET)."""
     c = client or app.test_client()
     params = {'code': code, 'next': nxt, **extra}
     if method == 'GET':
-        resp = c.get(SIGNIN, query_string=params)
+        resp = c.get(SIGNIN, query_string=params, headers=headers)
     else:
-        resp = c.post(SIGNIN, data=params)
+        resp = c.post(SIGNIN, data=params, headers=headers)
     resp.close()            # frees its place in the gate's pool (app/web/gate.py)
     return c, resp
 
@@ -95,6 +96,24 @@ def test_form_post_works_too(auth_app):
     c, resp = signin(auth_app, mint(auth_app, device['token']), '/path-analyzer', method='POST')
     assert resp.status_code == 302 and resp.headers['Location'].endswith('/path-analyzer')
     assert whoami(c)['role'] == 'viewer'
+
+
+def test_get_signs_nobody_in(auth_app):
+    """Revision 9 (review F3): a code in a URL lands in proxy logs and history."""
+    device = pair(auth_app, 'owner')
+    code = mint(auth_app, device['token'])
+    c, resp = signin(auth_app, code, '/repeaters', method='GET')
+    assert resp.status_code == 302 and resp.headers['Location'].endswith('/repeaters')
+    assert resp.headers['Cache-Control'] == 'no-store'
+    assert session_cookie(auth_app, c) is None
+    # nor a POST that carries the code in its query string
+    with auth_app.test_client() as c2:
+        r = c2.post(SIGNIN, query_string={'code': code}, data={'next': '/'})
+        r.close()
+        assert session_cookie(auth_app, c2) is None
+    # the code was not even looked at: the app's own POST still redeems it
+    c3, _ = signin(auth_app, code)
+    assert whoami(c3)['role'] == 'owner'
 
 
 def test_role_change_of_the_device_reaches_the_session(auth_app):
@@ -216,14 +235,42 @@ def test_mint_is_rate_limited_per_device(auth_app):
         assert c.post(MINT, json={}, headers={'X-MC-Token': b['token']}).status_code == 201
 
 
-def test_outstanding_codes_are_capped(auth_app, monkeypatch):
-    monkeypatch.setattr(auth_service, 'MAX_WEB_CODES', 3)
-    monkeypatch.setattr(auth_service, 'WEB_CODES_PER_DEVICE', 100)
-    device = pair(auth_app)
-    p = auth_app.auth.resolve_token(device['token'])
-    for _ in range(10):
-        auth_app.auth.issue_web_session_code(p)
-    assert len(auth_app.auth._web_codes) == 3
+def test_outstanding_codes_are_capped_per_device(auth_app):
+    now = auth_app.auth.now()
+    auth_app.auth._clock = lambda: now          # same-second mints: expiries tie, mint order decides
+    a, b = pair(auth_app), pair(auth_app)
+    b_code = mint(auth_app, b['token'])
+    a_codes = [mint(auth_app, a['token']) for _ in range(auth_service.WEB_CODES_OUTSTANDING_PER_DEVICE + 3)]
+    held = [d for d, _ in auth_app.auth._web_codes.values()]
+    assert held.count(a['device_id']) == auth_service.WEB_CODES_OUTSTANDING_PER_DEVICE
+    assert held.count(b['device_id']) == 1
+    # A's flood voided only A's oldest codes; B's pending code still works (review F4)
+    c, _ = signin(auth_app, b_code)
+    assert whoami(c)['role'] == 'owner'
+    c, _ = signin(auth_app, a_codes[0])
+    assert session_cookie(auth_app, c) is None
+    c, _ = signin(auth_app, a_codes[-1])
+    assert whoami(c)['role'] == 'owner'
+
+
+def test_the_global_bound_refuses_new_codes_instead_of_dropping_others(auth_app, monkeypatch):
+    monkeypatch.setattr(auth_service, 'MAX_WEB_CODES', 4)
+    a, b, c_dev = pair(auth_app), pair(auth_app), pair(auth_app)
+    for _ in range(3):
+        mint(auth_app, a['token'])
+    b_code = mint(auth_app, b['token'])
+    with auth_app.test_client() as c:
+        resp = c.post(MINT, json={}, headers={'X-MC-Token': c_dev['token']})
+    assert resp.status_code == 429 and int(resp.headers['Retry-After']) > 0
+    assert resp.get_json()['error']['code'] == 'too_many_attempts'
+    assert len(auth_app.auth._web_codes) == 4
+    cl, _ = signin(auth_app, b_code)
+    assert whoami(cl)['role'] == 'owner'
+
+
+def test_demo_devices_alone_cannot_fill_the_global_bound():
+    assert (auth_service.MAX_DEMO_DEVICES * auth_service.WEB_CODES_OUTSTANDING_PER_DEVICE
+            < auth_service.MAX_WEB_CODES)
 
 
 # ---------------------------------------------------------------- next
@@ -324,6 +371,76 @@ def test_owner_session_is_not_replaced_by_a_viewer_code(auth_app):
     # and the spent code opened nothing that lingers
     assert [s for s in auth_app.auth.repo.list_sessions(auth_app.auth.now())
             if s['device_id'] == viewer['device_id']] == []
+
+
+# A cross-site form POST does not carry the browser's SameSite=Lax session
+# cookie, so the owner's session cannot be seen in that request. Flask's test
+# client always sends its cookies, so these use a client WITHOUT the owner
+# cookie (as the browser would send it) and look at the response's Set-Cookie:
+# a new session cookie would replace the owner's in the real browser.
+
+def _set_cookie_names(resp):
+    return [h.split('=', 1)[0] for h in resp.headers.getlist('Set-Cookie')]
+
+
+@pytest.mark.parametrize('headers', [
+    {'Sec-Fetch-Site': 'cross-site', 'Origin': 'https://evil.example'},
+    {'Sec-Fetch-Site': 'cross-site'},
+    {'Sec-Fetch-Site': 'same-site', 'Origin': 'http://other.localhost'},
+    {'Sec-Fetch-Site': 'cross-site', 'Origin': 'null'},          # sandboxed frame, modern browser
+    {'Origin': 'https://evil.example'},                          # no Sec-Fetch-Site (plain HTTP)
+    {'Origin': 'http://localhost:8080'},                         # another port is another origin
+    {'Origin': 'not a url'},
+])
+def test_cross_site_signin_is_refused_without_the_owner_cookie(auth_app, headers):
+    """Review F1/F2: the attacker's viewer code must not replace (or create)
+    a session in a browser that did not ask for it."""
+    owner_sid = auth_app.auth.create_session('127.0.0.1', 'pytest')     # the victim's, in the DB
+    viewer = pair(auth_app, 'viewer')
+    code = mint(auth_app, viewer['token'])
+    with auth_app.test_client() as c:          # no cookie: what a cross-site POST carries
+        _, resp = signin(auth_app, code, '/devices', client=c, headers=headers)
+        assert resp.status_code == 302 and resp.headers['Location'].endswith('/devices')
+        assert auth_app.auth_guard.cookie_name not in _set_cookie_names(resp)
+        assert session_cookie(auth_app, c) is None
+    assert auth_app.auth.resolve_session(owner_sid).is_owner
+    assert [s for s in auth_app.auth.repo.list_sessions(auth_app.auth.now())
+            if s['device_id'] == viewer['device_id']] == []
+
+
+def test_refused_cross_site_signin_is_logged_without_the_code(auth_app, caplog):
+    viewer = pair(auth_app, 'viewer')
+    code = mint(auth_app, viewer['token'])
+    with caplog.at_level(logging.INFO, logger='app.routes.auth_pages'):
+        signin(auth_app, code, headers={'Sec-Fetch-Site': 'cross-site',
+                                        'Origin': 'https://evil.example'})
+    text = '\n'.join(r.getMessage() for r in caplog.records)
+    assert 'App sign-on refused (sec-fetch-site=cross-site)' in text
+    assert 'evil.example' in text and code not in text
+
+
+@pytest.mark.parametrize('headers', [
+    {'Sec-Fetch-Site': 'none', 'Origin': 'null'},       # Chromium WebView postUrl (app-initiated)
+    {'Sec-Fetch-Site': 'none'},
+    {'Origin': 'null'},                                 # the same over plain HTTP
+    {},                                                 # neither (older engines, plain HTTP)
+    {'Sec-Fetch-Site': 'same-origin', 'Origin': 'http://localhost'},
+    {'Origin': 'http://localhost'},
+    {'Origin': 'https://localhost:443'},                # scheme not compared (TLS proxy)
+])
+def test_the_apps_own_signin_still_works(auth_app, headers):
+    viewer = pair(auth_app, 'viewer')
+    c, resp = signin(auth_app, mint(auth_app, viewer['token']), '/', headers=headers)
+    assert auth_app.auth_guard.cookie_name in _set_cookie_names(resp)
+    assert whoami(c)['role'] == 'viewer'
+
+
+def test_public_url_counts_as_our_origin(auth_app, monkeypatch):
+    monkeypatch.setattr(config, 'MC_PUBLIC_URL', 'https://mc.example.org')
+    viewer = pair(auth_app, 'viewer')
+    c, _ = signin(auth_app, mint(auth_app, viewer['token']),
+                  headers={'Origin': 'https://mc.example.org'})
+    assert whoami(c)['role'] == 'viewer'
 
 
 def test_a_new_app_session_replaces_the_previous_one(auth_app):
@@ -472,6 +589,40 @@ def test_embed_cookies_last_for_the_browser_session_only(auth_app):
     assert 'Max-Age' not in cookies['mc_embed'] and 'Expires' not in cookies['mc_embed']
     assert 'Max-Age' not in cookies['mc_embed_theme']
     assert 'Max-Age' in cookies['mc_lang']
+
+
+def _max_age(resp, name):
+    for h in resp.headers.getlist('Set-Cookie'):
+        if h.startswith(name + '='):
+            for part in h.split(';'):
+                k, _, v = part.strip().partition('=')
+                if k.lower() == 'max-age':
+                    return int(v)
+    return None
+
+
+def test_app_session_cookie_lives_as_long_as_the_session(auth_app):
+    """Review F5: 12 h, not the password session's 30 days, also on refresh."""
+    name = auth_app.auth_guard.cookie_name
+    device = pair(auth_app, 'viewer')
+    c, resp = signin(auth_app, mint(auth_app, device['token']))
+    assert _max_age(resp, name) == auth_service.APP_SESSION_SECONDS
+    page = c.get('/')                                   # the sliding refresh
+    assert _max_age(page, name) == auth_service.APP_SESSION_SECONDS
+    # a password session keeps its 30 days
+    with auth_app.test_client() as o:
+        o.set_cookie(name, auth_app.auth.create_session('127.0.0.1', 'pytest'))
+        assert _max_age(o.get('/'), name) == auth_service.SESSION_SECONDS
+
+
+def test_embed_cookies_are_secure_behind_a_tls_proxy(auth_app):
+    """Review F5: request_is_https(), like the session cookie."""
+    device = pair(auth_app, 'owner')
+    _, resp = signin(auth_app, mint(auth_app, device['token']), '/', embed='app', theme='dark',
+                     lang='pl', headers={'X-Forwarded-Proto': 'https'})
+    cookies = {h.split('=', 1)[0]: h for h in resp.headers.getlist('Set-Cookie')}
+    for name in ('mc_embed', 'mc_embed_theme', 'mc_lang', auth_app.auth_guard.cookie_name):
+        assert 'Secure' in cookies[name], name
 
 
 # ---------------------------------------------------------------- migration m0005

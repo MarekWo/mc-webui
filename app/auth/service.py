@@ -63,7 +63,11 @@ DEMO_DEVICE_NAME = 'Demo device'
 WEB_CODE_SECONDS = 60
 WEB_CODES_PER_DEVICE = 30           # per WEB_CODE_WINDOW
 WEB_CODE_WINDOW = 600
-MAX_WEB_CODES = 500                 # outstanding, all devices together
+WEB_CODES_OUTSTANDING_PER_DEVICE = 3    # a new code drops the same device's oldest
+# Outstanding, all devices together. Past it a mint is refused (429), nobody's
+# code is dropped: MAX_DEMO_DEVICES x WEB_CODES_OUTSTANDING_PER_DEVICE stays
+# below it, so free demo devices alone cannot fill it (security review F4).
+MAX_WEB_CODES = 1000
 APP_SESSION_SECONDS = 12 * 3600     # sliding; the app mints a new one per screen anyway
 APP_SESSIONS_PER_DEVICE = 3         # older ones end (a web view, maybe two phones' worth)
 SIGNIN_FAILURES_PER_ADDRESS = 20    # logged per SIGNIN_FAILURE_WINDOW; the rest are quiet
@@ -476,14 +480,20 @@ class AuthService:
             raise AuthError('too_many_attempts', retry_after=wait)
         code = tokens.new_device_token()                # 256 bits
         now = self.now()
+        device_id = principal.device_id
         with self._web_codes_lock:
             for h in [h for h, (_, exp) in self._web_codes.items() if exp <= now]:
                 del self._web_codes[h]
-            while len(self._web_codes) >= MAX_WEB_CODES:
-                oldest = min(self._web_codes, key=lambda h: self._web_codes[h][1])
-                del self._web_codes[oldest]
-            self._web_codes[tokens.sha256_hex(code)] = (principal.device_id,
-                                                        now + WEB_CODE_SECONDS)
+            # Evict within the device only: one device (a free demo one, say)
+            # must never push out another device's pending code.
+            # Dict order is mint order (expiries tie within a second).
+            own = [h for h, (d, _) in self._web_codes.items() if d == device_id]
+            while len(own) >= WEB_CODES_OUTSTANDING_PER_DEVICE:
+                del self._web_codes[own.pop(0)]
+            if len(self._web_codes) >= MAX_WEB_CODES:
+                soonest = min(exp for _, exp in self._web_codes.values())
+                raise AuthError('too_many_attempts', retry_after=max(1, int(soonest - now) + 1))
+            self._web_codes[tokens.sha256_hex(code)] = (device_id, now + WEB_CODE_SECONDS)
         return {'code': code, 'expires_in': WEB_CODE_SECONDS}
 
     def redeem_web_session_code(self, code, ip: Optional[str] = None,

@@ -11,7 +11,7 @@ import secrets
 
 from flask import Blueprint, current_app, g, redirect, render_template, request
 
-from app.auth.guard import client_ip, safe_next
+from app.auth.guard import client_ip, cross_site_request, request_is_https, safe_next
 from app.auth.service import AuthError
 from app.auth.tokens import same
 from app.i18n import make_helpers, resolve_lang
@@ -50,7 +50,7 @@ def _form(template, status=200, error_code=None, **ctx):
     resp = current_app.make_response(
         (render_template(template, form_csrf=token, error=error, **ctx), status))
     resp.set_cookie(FORM_COOKIE, token, max_age=3600, path='/', httponly=True,
-                    samesite='Strict', secure=request.is_secure)
+                    samesite='Strict', secure=request_is_https())
     resp.headers['Cache-Control'] = 'no-store'
     return resp
 
@@ -136,16 +136,23 @@ def logout():
 
 @auth_pages_bp.route('/auth/app-signin', methods=['GET', 'POST'])
 def app_signin():
-    """App sign-on (API revision 8): redeem a code from
+    """App sign-on (API revision 8, tightened in 9): redeem a code from
     ``POST /api/v1/auth/web-session-code`` for a browser session of the
     device's role, then go to ``next`` (a same-site path only).
 
-    ``code`` and ``next`` come from the query or, preferably, a form POST
-    (keeps the code out of proxy access logs). A bad, used or expired code
-    signs nobody in: the redirect goes ahead and the guard decides there
-    (login page, or the anonymous demo viewer). An owner already signed in
-    in this browser is never replaced by a viewer session (login CSRF: a
-    code minted on someone's viewer device cannot downgrade the owner).
+    The code is read from a form POST body only (revision 9): a GET, or a code
+    in the query string, never signs in, so codes stay out of proxy access logs
+    and history. A request sent by another site (``Sec-Fetch-Site`` cross-site
+    or same-site, or a foreign ``Origin``) is refused before the code is
+    looked at: such a POST arrives without our Lax session cookie, so the
+    browser's owner session could not be seen and would be replaced (login
+    CSRF, security review F1/F2). The app's web view loads the page itself
+    (``Sec-Fetch-Site: none``) and passes.
+
+    Refused, bad, used or expired: the redirect goes ahead, nobody is signed
+    in, and the guard decides there (login page, or the anonymous demo
+    viewer). An owner already signed in in this browser is never replaced by
+    a viewer session.
     """
     guard = _guard()
     nxt = safe_next(request.values.get('next', '/'))
@@ -154,14 +161,20 @@ def app_signin():
     resp.headers['Referrer-Policy'] = 'no-referrer'
     if not guard.enabled:
         return resp
-    code = request.values.get('code')
+    if request.method != 'POST':
+        _signin_refused('not a POST')
+        return resp
+    why = cross_site_request()
+    if why:
+        _signin_refused(why, origin=request.headers.get('Origin'))
+        return resp
+    code = request.form.get('code')
     current = getattr(g, 'mc_principal', None)
     keep_owner = (current is not None and current.kind == 'session' and current.is_owner)
     session_id = guard.service.redeem_web_session_code(code, client_ip(),
                                                        request.headers.get('User-Agent'))
     if session_id is None:
-        if guard.service.signin_failure_should_log(client_ip()):
-            logger.info("App sign-on refused (bad, used or expired code) from %s", client_ip())
+        _signin_refused('bad, used or expired code')
         return resp
     new = guard.service.resolve_session(session_id)
     if keep_owner and (new is None or not new.is_owner):
@@ -171,4 +184,13 @@ def app_signin():
     if old and current is not None and current.via_device is not None:
         guard.service.logout(old)                   # one app session per web view
     g.mc_set_cookie = session_id
+    g.mc_set_cookie_app = True                      # its cookie lives as long as it does
     return resp
+
+
+def _signin_refused(why: str, origin=None) -> None:
+    """Quiet past SIGNIN_FAILURES_PER_ADDRESS (the page is public). Never the code."""
+    if not _guard().service.signin_failure_should_log(client_ip()):
+        return
+    extra = f" (Origin {origin[:80]!r})" if origin else ''
+    logger.info("App sign-on refused (%s)%s from %s", why, extra, client_ip())

@@ -1,15 +1,18 @@
 # Web UI inside mc-app: sign-on, deep links, embed mode
 
 API revision 8, features `auth.web_session` and `web.embed` in `GET /api/v1/server`.
+Revision 9 (no new feature) tightened the sign-in page: form POST only, requests sent by
+another site refused (section 1).
 For the web UI screens mc-app does not have natively ("hybrid" screens, stage 4.10).
 
 ## 1. Sign-on from the device token
 
 1. The app calls `POST /api/v1/auth/web-session-code` with its `X-MC-Token` (body `{}`).
    Answer `201 {"code", "expires_in": 60, "signin_path": "/auth/app-signin"}`, `Cache-Control: no-store`.
-2. The web view opens `signin_path` with these fields, **preferably as a form POST**
-   (`application/x-www-form-urlencoded`; webview_flutter `loadRequest(uri, method: post, body: ...)`),
-   or as a GET query string:
+2. The web view opens `signin_path` with these fields **as a form POST** it loads itself
+   (`application/x-www-form-urlencoded`; webview_flutter `loadRequest(uri, method: post, body: ...)`).
+   Since revision 9 a GET, or a code in the query string, signs nobody in: it is treated like a
+   bad code (the code would otherwise land in proxy access logs and history):
 
    | Field | Required | Meaning |
    |---|---|---|
@@ -30,6 +33,15 @@ Rules:
 - The code is **single-use, valid 60 s, bound to the device** that asked for it. Only a device
   token may ask (`403 token_required` for a browser session or the anonymous demo visitor).
   Stored only as a SHA-256 hash, in memory (a server restart voids outstanding codes).
+- **Sent by another site: refused** (revision 9), before the code is looked at, with the same
+  redirect as a bad code. `Sec-Fetch-Site` decides when present: only `none` (a URL the web view
+  or the user loaded) and `same-origin` pass, `same-site` and `cross-site` do not. Without it
+  (browsers send it only over HTTPS and to localhost), a foreign `Origin` is refused and a
+  missing or `null` one passes. Reason: a cross-site form POST arrives without the browser's
+  SameSite=Lax session cookie, so an owner session in that browser could not be seen and would
+  be replaced by someone else's viewer session (login CSRF). Residual: on a plain-HTTP instance a
+  sandboxed frame (`Origin: null`, no `Sec-Fetch-Site`) still passes; plain HTTP has no
+  protection against a network attacker anyway.
 - **Bad, used or expired code:** no error page, the redirect to `next` goes ahead unsigned, so the
   guard decides there (login page, or the anonymous viewer on the demo). The app can check the
   outcome with `GET /api/v1/auth/me` from the page if it needs to.
@@ -41,6 +53,12 @@ Rules:
   expiry or eviction), or by "revoke all devices", the owner's "log out other browsers" and a
   password change. Their sockets are closed with them.
 - Rate limit: 30 codes per device per 10 minutes, then `429 too_many_attempts` with `Retry-After`.
+- At most 3 unused codes per device: a new one voids the device's oldest unused code (revision 9;
+  before, a server-wide cap of 500 dropped the oldest code of any device, so free demo devices
+  could void other people's). A server-wide bound of 1000 stays; past it a mint is refused
+  with 429, nobody's code is dropped.
+- The session cookie of an app session has `Max-Age` 12 hours, the session's own life (revision 9;
+  it was 30 days, the password session's). The embed cookies get `Secure` behind a TLS proxy too.
 - At most 3 app sessions per device: a fourth sign-in ends the oldest. Expired sessions are purged
   every 10 minutes.
 - Failed redemptions are counted per client address only after the lookup, so a valid code is

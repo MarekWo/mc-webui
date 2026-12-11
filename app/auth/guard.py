@@ -28,7 +28,8 @@ from flask import g, jsonify, redirect, render_template, request
 from werkzeug.exceptions import RequestEntityTooLarge
 
 from app.auth import roles
-from app.auth.service import (ANONYMOUS_VIEWER, AUTH_OFF, KNOWN_BROWSER_SECONDS, AuthService,
+from app.auth.service import (ANONYMOUS_VIEWER, APP_SESSION_SECONDS, AUTH_OFF,
+                              KNOWN_BROWSER_SECONDS, AuthService,
                               Principal)
 
 logger = logging.getLogger(__name__)
@@ -36,6 +37,7 @@ logger = logging.getLogger(__name__)
 TOKEN_HEADER = 'X-MC-Token'
 CSRF_HEADER = 'X-CSRF-Token'
 SESSION_MAX_AGE = 30 * 86400
+APP_SESSION_MAX_AGE = APP_SESSION_SECONDS
 REVALIDATE_SECONDS = 60
 PUBLIC_BODY_MAX = 16 * 1024         # body of a POST that needs no credential
 
@@ -133,6 +135,46 @@ def _norm_netloc(netloc: str) -> str:
         if netloc.endswith(default):
             return netloc[:-len(default)]
     return netloc
+
+
+def origin_is_ours(origin: str, req=None) -> bool:
+    """An Origin header value names this server. Compared by host, not
+    scheme: behind a TLS proxy that sends no X-Forwarded-Proto the page is
+    https and we see http."""
+    req = req if req is not None else request
+    try:
+        origin_host = _norm_netloc(urlsplit(origin).netloc)
+    except ValueError:
+        return False
+    if not origin_host:
+        return False
+    # request.host only: ProxyFix rewrites it from X-Forwarded-Host when
+    # MC_TRUST_PROXY is on; the raw header is the client's to forge.
+    hosts = {_norm_netloc(req.host)}
+    from app.config import config
+    if config.MC_PUBLIC_URL:
+        hosts.add(_norm_netloc(urlsplit(config.MC_PUBLIC_URL).netloc))
+    return origin_host in hosts
+
+
+def cross_site_request(req=None) -> Optional[str]:
+    """Why this request did not come from our own pages or from the user
+    agent itself (an app's web view loading a URL), or None when it may have.
+
+    ``Sec-Fetch-Site`` decides when present: only ``none`` (typed or loaded by
+    the embedding app) and ``same-origin`` pass. Browsers send it to HTTPS and
+    localhost only, so without it ``Origin`` decides: a foreign one is refused,
+    a missing or opaque (``null``) one passes. That leaves a sandboxed frame on
+    a plain-HTTP instance, which has no integrity against a network attacker
+    anyway."""
+    req = req if req is not None else request
+    site = (req.headers.get('Sec-Fetch-Site') or '').strip().lower()
+    if site:
+        return None if site in ('none', 'same-origin') else f'sec-fetch-site={site[:20]}'
+    origin = (req.headers.get('Origin') or '').strip()
+    if not origin or origin == 'null':
+        return None
+    return None if origin_is_ours(origin, req) else 'foreign origin'
 
 
 def request_is_https() -> bool:
@@ -284,12 +326,15 @@ class AuthGuard:
         refresh = getattr(g, 'mc_rule_key', None) is not None     # not on public/static answers
         if session_id and refresh and getattr(g, 'mc_set_cookie', None) is None:
             # Sliding expiry in the browser too (the server side slides hourly).
-            self.set_session_cookie(response, session_id)
+            current = getattr(g, 'mc_principal', None)
+            app_session = current is not None and getattr(current, 'via_device', None) is not None
+            self.set_session_cookie(response, session_id, app_session=app_session)
         new = getattr(g, 'mc_set_cookie', None)
         if new == '':
             response.delete_cookie(self.cookie_name, path='/')
         elif new:
-            self.set_session_cookie(response, new)
+            self.set_session_cookie(response, new,
+                                    app_session=bool(getattr(g, 'mc_set_cookie_app', False)))
         known = getattr(g, 'mc_known_browser', None)
         if known:
             # Only the login page needs it, and only same-site.
@@ -303,8 +348,11 @@ class AuthGuard:
             response.headers['Cache-Control'] = 'private, no-cache'
         return response
 
-    def set_session_cookie(self, response, session_id: str) -> None:
-        response.set_cookie(self.cookie_name, session_id, max_age=SESSION_MAX_AGE, path='/',
+    def set_session_cookie(self, response, session_id: str, app_session: bool = False) -> None:
+        # An app sign-on session lives 12 h on the server: its cookie no longer
+        # (security review F5), so the browser forgets it with the server.
+        max_age = APP_SESSION_MAX_AGE if app_session else SESSION_MAX_AGE
+        response.set_cookie(self.cookie_name, session_id, max_age=max_age, path='/',
                             httponly=True, samesite='Lax', secure=request_is_https())
 
     def csrf_for_request(self) -> str:
@@ -323,17 +371,7 @@ class AuthGuard:
         origin = req.headers.get('Origin')
         if not origin:
             return True
-        try:
-            origin_host = _norm_netloc(urlsplit(origin).netloc)
-        except ValueError:
-            return False
-        # request.host only: ProxyFix rewrites it from X-Forwarded-Host when
-        # MC_TRUST_PROXY is on; the raw header is the client's to forge.
-        hosts = {_norm_netloc(req.host)}
-        from app.config import config
-        if config.MC_PUBLIC_URL:
-            hosts.add(_norm_netloc(urlsplit(config.MC_PUBLIC_URL).netloc))
-        return origin_host in hosts
+        return origin_is_ours(origin, req)
 
     def socket_connect(self, namespace: str, auth, sid: str) -> Tuple[bool, str]:
         """Called from a connect handler. (accepted, reason)."""

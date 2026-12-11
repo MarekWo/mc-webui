@@ -64,6 +64,7 @@ def read() -> None:
 
 def write(response):
     """after_request: remember what the parameters asked for."""
+    from app.auth.guard import request_is_https     # Secure behind a TLS proxy too
     for name, value in (getattr(g, 'mc_embed_set', None) or {}).items():
         if value == '':
             response.delete_cookie(name, path='/')
@@ -72,7 +73,7 @@ def write(response):
             # The embed cookies last as long as the browser (the app sends them
             # again at every sign-in): a stray ?embed=app link must not leave
             # an ordinary browser without its menu for a year.
-            response.set_cookie(name, value, path='/', samesite='Lax', secure=request.is_secure,
+            response.set_cookie(name, value, path='/', samesite='Lax', secure=request_is_https(),
                                 max_age=COOKIE_SECONDS if name not in (EMBED_COOKIE, THEME_COOKIE)
                                 else None)
     return response
