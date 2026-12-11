@@ -662,6 +662,8 @@ class DeviceManager:
             # Pin the device RTC to the host clock — runs once immediately, then
             # hourly. Restarted on every reconnect, same as the watcher above.
             self.clock.start()
+            # Battery for viewers' stats, every 5 minutes (services/device.py)
+            self.device.start_battery_loop()
 
             # Room servers (R18): earlier sessions are stale; auto-login rooms
             # are logged in again on a worker thread
@@ -901,8 +903,9 @@ class DeviceManager:
         """Disconnect from device and stop the background thread (bounded, R3)."""
         logger.info("Stopping DeviceManager...")
         self.rooms.stop()
-        clean = self._gateway.stop(extra_tasks=[self._clock_sync_task])
+        clean = self._gateway.stop(extra_tasks=[self._clock_sync_task, self.device.battery_task])
         self._clock_sync_task = None
+        self.device.battery_task = None
         self._subscriptions.clear()
         logger.info("DeviceManager stopped" if clean else "DeviceManager stopped (not cleanly)")
         return clean

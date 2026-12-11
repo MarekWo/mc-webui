@@ -162,12 +162,14 @@ class ReadModelRepository:
         with self._connect() as conn:
             rows = conn.execute(f"""
                 SELECT q.pk, q.name, q.read_ts, q.peer_type, q.room_viewers, q.room_muted,
+                  q.contact_flags,
                   (SELECT COUNT(*) FROM direct_messages d
                     WHERE d.contact_pubkey = q.pk AND d.direction = 'in'
                       AND d.timestamp > q.read_ts{only}) AS unread_count,
                   (SELECT d.id FROM direct_messages d WHERE d.contact_pubkey = q.pk{only}
                     ORDER BY d.timestamp DESC, d.id DESC LIMIT 1) AS last_id
-                FROM (SELECT q.pk, c.name, c.type AS peer_type, {DM_READ_TS} AS read_ts,
+                FROM (SELECT q.pk, c.name, c.type AS peer_type, c.flags AS contact_flags,
+                             {DM_READ_TS} AS read_ts,
                              r.viewers AS room_viewers, COALESCE(r.muted, 0) AS room_muted
                       FROM ({inner}) q LEFT JOIN contacts c ON c.public_key = q.pk
                       LEFT JOIN rooms r ON r.public_key = q.pk) q

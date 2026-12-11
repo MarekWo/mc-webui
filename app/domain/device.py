@@ -186,9 +186,16 @@ def stats_view(kept: Optional[Dict]) -> Dict:
     core, battery = kept.get('core') or {}, kept.get('battery') or {}
     radio, packets = kept.get('radio') or {}, kept.get('packets') or {}
     level = _finite(battery.get('level'))
+    core_mv = _finite(core.get('battery_mv'))
+    read_at = _finite(kept.get('read_at'))
+    # battery_mv comes from get_bat when there is one (with its own time),
+    # else from the core counters (read with the rest, at read_at)
+    battery_read_at = (_finite(kept.get('battery_read_at')) if level is not None
+                       else read_at if core_mv is not None else None)
     return {
-        'read_at': _finite(kept.get('read_at')),
-        'battery_mv': level if level is not None else _finite(core.get('battery_mv')),
+        'read_at': read_at,
+        'battery_mv': level if level is not None else core_mv,
+        'battery_read_at': battery_read_at,
         'storage': {k: _finite(battery[k]) for k in ('used_kb', 'total_kb')}
         if 'used_kb' in battery and 'total_kb' in battery else None,
         'uptime_secs': _finite(core.get('uptime_secs')),

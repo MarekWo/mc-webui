@@ -9,6 +9,7 @@ Moved from app/device_manager.py. The state the rest of the facade reads
 ``get`` / ``set`` / ``cli`` interpreters, also used by the settings routes.
 They keep the 2.x result dicts; /api/v1 gets typed setters (R16).
 """
+import asyncio
 import logging
 import threading
 import time
@@ -25,6 +26,10 @@ logger = logging.getLogger(__name__)
 
 # CMD_RUN_CLI_COMMAND arrived with companion firmware 1.18 (FIRMWARE_VER_CODE 14)
 MIN_FW_VER_DEVICE_CLI = 14
+# Background battery read while connected (get_bat: local, nothing on air), for
+# viewers of GET /api/v1/device/stats; a send in the way retries sooner.
+BATTERY_REFRESH_SEC = 300
+BATTERY_BUSY_RETRY_SEC = 30
 
 # CLI settings mc-webui also caches go through set_param so the cache
 # follows; a bare CLI `set name` would bring back the stale-sender-name
@@ -115,6 +120,11 @@ class DeviceService(RadioService):
         self._on_read = on_read or (lambda *a: None)
         self.download = ContactDownload()
         self._stats: Optional[dict] = None      # last known, see keep_stats()
+        # Last battery answer with its own time: {'key', 'battery', 'read_at'}.
+        # Fed by every get_bat (battery_loop() below, the web UI, the owner's
+        # stats op), so GET /api/v1/device/stats can say how old it is.
+        self._battery: Optional[dict] = None
+        self.battery_task = None    # asyncio.Task of battery_loop(), on the radio loop
 
         # Public key of the radio on the line, '' when it is not known: set
         # with every SELF_INFO, forgotten when the connection goes. The cache
@@ -327,8 +337,7 @@ class DeviceService(RadioService):
             payload = getattr(event, 'payload', None)
             if not _event_failed(event) and payload:
                 self.consecutive_stats_failures = 0
-                if self._stats is not None and self._stats['key'] == self.radio_key:
-                    self._stats = {**self._stats, 'battery': dict(payload)}
+                self.keep_battery(payload)
                 return payload
         except Exception as e:
             self.consecutive_stats_failures += 1
@@ -366,11 +375,82 @@ class DeviceService(RadioService):
     def keep_stats(self, parts: Dict) -> None:
         """What GET /api/v1/device/stats shows until the next read: in memory,
         of this radio only."""
+        parts = dict(parts)
+        battery = parts.pop('battery', None)
         self._stats = {'key': self.radio_key, 'read_at': time.time(), **parts}
+        if isinstance(battery, dict) and battery:
+            self.keep_battery(battery)
+
+    def keep_battery(self, payload: Dict) -> None:
+        if isinstance(payload, dict) and payload:
+            self._battery = {'key': self.radio_key, 'battery': dict(payload),
+                             'read_at': time.time()}
+
+    def battery_age(self) -> Optional[float]:
+        """Seconds since this radio's battery was last read, None if never."""
+        kept = self._battery
+        if kept is None or kept['key'] != self.radio_key:
+            return None
+        return max(0.0, time.time() - kept['read_at'])
 
     def last_stats(self, radio: Optional[str]) -> Optional[Dict]:
-        stats = self._stats
-        return stats if stats is not None and stats['key'] == (radio or '').lower() else None
+        """The kept statistics of ``radio`` with its battery and the time
+        that battery was read (``battery_read_at``), or None."""
+        key = (radio or '').lower()
+        stats = self._stats if self._stats is not None and self._stats['key'] == key else None
+        battery = self._battery if self._battery is not None and self._battery['key'] == key \
+            else None
+        if battery is None:
+            return stats
+        return {**(stats or {'key': key}), 'battery': battery['battery'],
+                'battery_read_at': battery['read_at']}
+
+    # -- background battery read (on the radio loop) ---------------------
+
+    def start_battery_loop(self) -> None:
+        """(Re)start battery_loop(). Call on the radio loop, after a connect."""
+        if self.battery_task and not self.battery_task.done():
+            self.battery_task.cancel()
+        self.battery_task = asyncio.ensure_future(self.battery_loop())
+
+    async def refresh_battery_once(self) -> bool:
+        """Read get_bat (a local command, nothing goes on air) unless the
+        value is fresh, the radio is gone, or a channel send holds the send
+        lock (then the next round tries). True when it read."""
+        if not self._radio.is_connected or self.mc is None:
+            return False
+        age = self.battery_age()
+        if age is not None and age < BATTERY_REFRESH_SEC - 5:
+            return False
+        if self._send_lock is not None and self._send_lock.locked():
+            return False
+        try:
+            event = await asyncio.wait_for(self.mc.commands.get_bat(), timeout=10)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            logger.debug(f"Background battery read failed: {e}")
+            return False
+        payload = getattr(event, 'payload', None)
+        if _event_failed(event) or not isinstance(payload, dict) or not payload:
+            return False
+        self.keep_battery(payload)
+        return True
+
+    async def battery_loop(self) -> None:
+        """The battery at connect, then every BATTERY_REFRESH_SEC (sooner
+        again when a send was in the way), so a viewer's stats are never
+        older than that while the radio is connected."""
+        try:
+            while True:
+                read = await self.refresh_battery_once()
+                busy = (not read and self._radio.is_connected
+                        and self._send_lock is not None and self._send_lock.locked())
+                await asyncio.sleep(BATTERY_BUSY_RETRY_SEC if busy else BATTERY_REFRESH_SEC)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            logger.error(f"Battery loop crashed: {e}")
 
     # -- 2.x command interpreters (console get / set / cli, settings routes) --
 

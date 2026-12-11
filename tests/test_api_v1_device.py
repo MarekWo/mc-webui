@@ -494,6 +494,82 @@ def test_stats_are_read_only_when_asked(api, db, device):
     assert stats(api)['battery_mv'] == 4100
 
 
+def test_battery_has_its_own_time(api, device):
+    """Revision 9: battery_read_at, also when only the battery was read."""
+    s = stats(api)
+    assert s['battery_mv'] is None and s['battery_read_at'] is None
+    device.loop.run(device.dm.device.refresh_battery_once())
+    s = stats(api)
+    assert s['battery_mv'] == 4100 and s['battery_read_at'] == device.clock.now
+    assert s['read_at'] is None and s['radio'] is None        # the counters were not read
+    device.clock.advance(100)
+    run(api, 'device.stats')                                    # the owner's full read
+    s = stats(api)
+    assert s['read_at'] == s['battery_read_at'] == device.clock.now
+    device.clock.advance(50)
+    device.commands.default('get_bat', REFUSED)
+    run(api, 'device.stats')                                    # counters new, battery not
+    s = stats(api)
+    assert s['battery_mv'] == 4100 and s['battery_read_at'] == s['read_at'] - 50
+
+
+def test_the_battery_is_read_in_the_background_every_five_minutes(api, device):
+    from app.services import device as service
+    svc = device.dm.device
+    bat = lambda: [c for c in device.commands.calls if c.name == 'get_bat']
+    stop = []
+
+    async def on_sleep(n, delay):
+        stop.append(delay)
+        if n >= 4:
+            svc.battery_task.cancel()
+    device.clock.on_sleep = on_sleep
+
+    async def start():
+        svc.start_battery_loop()
+    device.loop.run(start())
+    device.settle()
+    assert len(bat()) == 4 and stop == [service.BATTERY_REFRESH_SEC] * 4
+    assert stats(api)['battery_read_at'] == device.clock.now - service.BATTERY_REFRESH_SEC
+    # fresh from another read (the web UI, the owner's op): no second read
+    assert svc.battery()['level'] == 4100
+    before = len(bat())
+    assert device.loop.run(svc.refresh_battery_once()) is False and len(bat()) == before
+
+
+def test_the_background_read_skips_a_busy_or_gone_radio(api, device):
+    from app.services import device as service
+    svc = device.dm.device
+    bat = lambda: [c for c in device.commands.calls if c.name == 'get_bat']
+    with device.dm._send_lock:                                  # a channel send in flight
+        assert device.loop.run(svc.refresh_battery_once()) is False
+    assert bat() == []
+    device.dm._connected = False
+    assert device.loop.run(svc.refresh_battery_once()) is False and bat() == []
+    assert stats(api)['battery_read_at'] is None
+    device.dm._connected = True
+    # a busy round comes back sooner than five minutes
+    sleeps = []
+
+    async def on_sleep(n, delay):
+        sleeps.append(delay)
+        svc.battery_task.cancel()
+    device.clock.on_sleep = on_sleep
+    device.dm._send_lock.acquire()
+    try:
+        async def start():
+            svc.start_battery_loop()
+        device.loop.run(start())
+        device.settle()
+    finally:
+        device.dm._send_lock.release()
+    assert sleeps == [service.BATTERY_BUSY_RETRY_SEC] and bat() == []
+    # a radio that does not answer: nothing kept, no crash
+    device.commands.default('get_bat', LOST)
+    assert device.loop.run(svc.refresh_battery_once()) is False
+    assert stats(api)['battery_read_at'] is None
+
+
 def test_older_firmware_has_battery_only(api, device):
     for name in ('core', 'radio', 'packets'):
         device.commands.default(f'get_stats_{name}', REFUSED)
@@ -551,6 +627,9 @@ def connect(device, monkeypatch, self_info):
     device.dm.config = SimpleNamespace(use_ble=False, use_tcp=True, MC_TCP_HOST='x', MC_TCP_PORT=1,
                                        MC_DEVICE_NAME='auto')
     device.dm.clock.start = lambda: None
+    started = []
+    device.dm.device.start_battery_loop = lambda: started.append('battery')
+    device.battery_loop_started = started
     device.dm.rooms.on_connected = lambda: None
 
     async def no_watch():
@@ -574,6 +653,7 @@ def test_a_connect_stores_what_the_radio_says(api, db, device, radio, monkeypatc
             'channel_idx': call.args[0], 'channel_name': '', 'channel_secret': bytes(16)})
     device.commands.default('get_channel', read)
     connect(device, monkeypatch, dict(SELF, tx_power=3))
+    assert device.battery_loop_started == ['battery']        # revision 9, every connect
     assert device.dm.is_connected and not table.scanning
     assert set(seen) == {(True, True, SELF_PUBKEY)} and len(seen) == 40
     d = get(api)

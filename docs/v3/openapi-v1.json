@@ -866,6 +866,7 @@
             "type": "string"
           },
           "favorite": {
+            "description": "Channel: its favourite switch. Direct and room (revision 9): the contact's favourite flag on the radio (contact.flags bit 0); false in a prefix conversation",
             "type": "boolean"
           },
           "id": {
@@ -2665,6 +2666,12 @@
       "RadioStats": {
         "properties": {
           "battery_mv": {
+            "description": "Millivolts. Read again in the background about every 5 minutes while the radio is connected",
+            "nullable": true,
+            "type": "number"
+          },
+          "battery_read_at": {
+            "description": "Revision 9. Unix seconds of battery_mv; null when battery_mv is null. Older than about 5 minutes: the radio is not connected (or did not answer)",
             "nullable": true,
             "type": "number"
           },
@@ -2700,7 +2707,7 @@
             "type": "object"
           },
           "read_at": {
-            "description": "Unix seconds of the last read; null: none of this radio since the server started. The rest but database is null then",
+            "description": "Unix seconds of the last read of the counters; null: none of this radio since the server started. The counters are null then (the battery has its own time)",
             "nullable": true,
             "type": "number"
           },
@@ -2729,6 +2736,7 @@
         },
         "required": [
           "battery_mv",
+          "battery_read_at",
           "database",
           "errors",
           "packets",
@@ -7788,7 +7796,7 @@
     },
     "/api/v1/device/stats": {
       "get": {
-        "description": "Nothing is sent. The operation device.stats (owners) reads them anew.",
+        "description": "Nothing is sent on air. The battery is read in the background (a local command, about every 5 minutes while connected, battery_read_at); the operation device.stats (owners) reads everything anew.",
         "operationId": "getDeviceStats",
         "responses": {
           "200": {

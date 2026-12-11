@@ -353,7 +353,10 @@ SCHEMAS = {
         'attention_count': {**I, 'description': 'Unread messages that call for attention: '
                             'none on a muted channel, on a profile channel only those passing '
                             'the profile (R17). unread_count stays the plain count'},
-        'muted': B, 'favorite': B,
+        'muted': B,
+        'favorite': {**B, 'description': 'Channel: its favourite switch. Direct and room '
+                     '(revision 9): the contact\'s favourite flag on the radio '
+                     '(contact.flags bit 0); false in a prefix conversation'},
         'notify_profile': {**NS, 'description': "The channel's notification profile id"},
         'last_message': nullable(ref('Message')),
         'room': {**nullable(ref('ConversationRoom')), 'description': 'Room conversations only'},

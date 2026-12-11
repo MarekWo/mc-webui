@@ -41,7 +41,9 @@ FEATURES = ['auth', 'pairing', 'openapi', 'sync', 'conversations', 'contacts', '
             # revision 8: app sign-on into the web UI, deep links, embed=app
             'auth.web_session', 'web.embed']
             # revision 9: no new feature. /auth/app-signin takes the code from a form
-            # POST only and refuses requests sent by another site (security review).
+            # POST only and refuses requests sent by another site (security review);
+            # device/stats gains battery_read_at (battery read every 5 min while
+            # connected); a direct conversation's favorite is the contact's flag.
 # Revision 6, only while MC_DEMO is on: POST /api/v1/auth/demo-device
 DEMO_FEATURES = ['auth.demo_device']
 

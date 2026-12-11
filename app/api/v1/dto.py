@@ -211,7 +211,8 @@ def conversation(item: Dict) -> Dict:
         'unread_count': _int(item.get('unread_count')) or 0,
         'attention_count': _int(item.get('attention_count', item.get('unread_count'))) or 0,
         'muted': bool(item.get('room_muted')) if is_room else False,
-        'favorite': False,
+        # the contact's favourite flag on the radio (contact.flags bit 0), revision 9
+        'favorite': bool((_int(item.get('contact_flags')) or 0) & 1),
         'notify_profile': None,
         'last_message': direct_message(last) if last else None,
         'room': _conversation_room(item.get('room')) if is_room else None,

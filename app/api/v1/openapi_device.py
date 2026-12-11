@@ -41,9 +41,14 @@ SCHEMAS.update({
                    '(contact.flags)'),
     'RadioStatsEnvelope': obj({'stats': ref('RadioStats')}),
     'RadioStats': obj({
-        'read_at': {**NN, 'description': 'Unix seconds of the last read; null: none of this '
-                    'radio since the server started. The rest but database is null then'},
-        'battery_mv': NN,
+        'read_at': {**NN, 'description': 'Unix seconds of the last read of the counters; null: '
+                    'none of this radio since the server started. The counters are null then '
+                    '(the battery has its own time)'},
+        'battery_mv': {**NN, 'description': 'Millivolts. Read again in the background about '
+                       'every 5 minutes while the radio is connected'},
+        'battery_read_at': {**NN, 'description': 'Revision 9. Unix seconds of battery_mv; null '
+                            'when battery_mv is null. Older than about 5 minutes: the radio '
+                            'is not connected (or did not answer)'},
         'storage': nullable(obj({'used_kb': NN, 'total_kb': NN})),
         'uptime_secs': NN,
         'errors': {**NN, 'description': 'Error flags'},
@@ -66,4 +71,6 @@ SCHEMAS.update({
 
 op('GET', f'{V1}/device/stats', 'getDeviceStats', 'Last known statistics of the radio',
    tag='device', role='viewer', ok=(200, 'RadioStatsEnvelope'),
-   description='Nothing is sent. The operation device.stats (owners) reads them anew.')
+   description='Nothing is sent on air. The battery is read in the background (a local '
+               'command, about every 5 minutes while connected, battery_read_at); the operation '
+               'device.stats (owners) reads everything anew.')
