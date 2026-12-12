@@ -736,7 +736,10 @@ class TestContactSync:
         assert (kosu['is_protected'], kosu['no_auto_flood']) == (1, 1)
         assert db.is_contact_ignored(KOSU)
 
-    def test_sync_bumps_last_seen_and_lastmod(self, device, db):
+    def test_sync_keeps_last_seen_and_bumps_lastmod(self, device, db):
+        """T1: every reconnect re-synced all contacts and gave them one
+        "last seen", which mc-app showed as "5 min ago" on each of them. A
+        sync is not hearing a contact; the change feed's lastmod still moves."""
         from tests.fakes import contact
         db.upsert_contact(KOSU, 'Kosu', source='device')
         with db._connect() as conn:
@@ -745,7 +748,7 @@ class TestContactSync:
         device.mc.add(contact(KOSU))
         device.dm._sync_contacts_to_db()
         kosu = db.get_contact(KOSU)
-        assert kosu['last_seen'] > '2000-01-01 00:00:00'
+        assert kosu['last_seen'] == '2000-01-01 00:00:00'
         assert kosu['lastmod'] > '2000-01-01 00:00:00'
 
     def test_downgrade_bumps_lastmod_only(self, device, db):

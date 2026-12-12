@@ -140,7 +140,8 @@ def resolve_prefix_recipient(db, manager, prefix: str) -> str:
     contact = found[0]
     key = contact['public_key'].lower()
     db.upsert_contact(public_key=key, name=contact.get('adv_name') or '',
-                      type=contact.get('type'), flags=contact.get('flags'), source='device')
+                      type=contact.get('type'), flags=contact.get('flags'), source='device',
+                      heard=False)
     db.relink_orphaned_incoming_dms([key])
     return key
 

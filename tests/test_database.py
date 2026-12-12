@@ -113,6 +113,36 @@ class TestContacts:
         c = db.get_contact('AABB')
         assert (c['type'], c['flags']) == (1, 0)
 
+    def _set_last_seen(self, db, key, value):
+        with db._connect() as conn:
+            conn.execute("UPDATE contacts SET last_seen = ?, lastmod = ? WHERE public_key = ?",
+                         (value, value, key.lower()))
+
+    def test_heard_write_moves_last_seen(self, db):
+        db.upsert_contact('AABB', name='Hill')
+        self._set_last_seen(db, 'AABB', '2026-01-01 00:00:00')
+        db.upsert_contact('AABB', name='Hill', source='message')
+        assert db.get_contact('AABB')['last_seen'] > '2026-01-01 00:00:00'
+
+    def test_write_not_heard_keeps_last_seen_moves_lastmod(self, db):
+        """T1: a sync after every reconnect gave each contact the same
+        "last seen"; only the change feed's lastmod may move."""
+        db.upsert_contact('AABB', name='Hill')
+        self._set_last_seen(db, 'AABB', '2026-01-01 00:00:00')
+        db.upsert_contact('AABB', name='Hill', type=2, source='device', heard=False)
+        c = db.get_contact('AABB')
+        assert c['last_seen'] == '2026-01-01 00:00:00'
+        assert c['lastmod'] > '2026-01-01 00:00:00'
+        assert c['type'] == 2
+
+    def test_new_row_not_heard_takes_sane_last_advert(self, db):
+        db.upsert_contact('AA01', name='Old', last_advert='1764000000', heard=False)
+        assert db.get_contact('AA01')['last_seen'] == '2025-11-24 16:00:00'
+        # No advert time, a future one or a clock-reset one: now, as before
+        for key, adv in (('AA02', None), ('AA03', '4102444800'), ('AA04', '1000')):
+            db.upsert_contact(key, name='X', last_advert=adv, heard=False)
+            assert db.get_contact(key)['last_seen'] > '2026-01-01'
+
     def test_upsert_type_only_keeps_flags(self, db):
         db.upsert_contact('AABB', name='Hill', type=2, flags=1)
         db.upsert_contact('AABB', name='Hill', type=2, source='manual')

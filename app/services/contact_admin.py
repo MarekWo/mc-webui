@@ -243,7 +243,7 @@ class ContactAdmin:
         """Another app put it on the radio."""
         record = _device_contact_record({**found, 'public_key': key})
         db = self._db()
-        self._store(db, expect, db.upsert_contact, key, record['adv_name'], type=record['type'],
+        self._store(db, expect, db.upsert_contact, key, record['adv_name'], heard=False, type=record['type'],
                     flags=record['flags'], out_path=record['out_path'],
                     out_path_len=record['out_path_len'], adv_lat=record['adv_lat'],
                     adv_lon=record['adv_lon'], last_advert=_stamp(record), source='device')
@@ -316,7 +316,7 @@ class ContactAdmin:
                     raise ValueError('flags and path need target device')
                 if row is not None:
                     raise ContactExists('the contact is known already')
-                self._store(db, expect, db.upsert_contact, key, record['adv_name'],
+                self._store(db, expect, db.upsert_contact, key, record['adv_name'], heard=False,
                             type=record['type'], adv_lat=record.get('adv_lat'),
                             adv_lon=record.get('adv_lon'), last_advert=_stamp(record),
                             source='manual')
@@ -396,7 +396,7 @@ class ContactAdmin:
                     raise ContactsFull('the radio holds as many contacts as it can') from e
                 raise
             record.update(found or {})
-            self._store(db, expect, db.upsert_contact, key, record['adv_name'],
+            self._store(db, expect, db.upsert_contact, key, record['adv_name'], heard=False,
                         type=record['type'], flags=record['flags'],
                         out_path=record['out_path'], out_path_len=record['out_path_len'],
                         adv_lat=record['adv_lat'], adv_lon=record['adv_lon'],

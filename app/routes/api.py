@@ -3536,7 +3536,7 @@ def manual_add_contact():
                 return jsonify({'success': False, 'error': 'Database unavailable'}), 500
 
             existing = db.get_contact(public_key)
-            db.upsert_contact(public_key, name, type=contact_type, source='manual')
+            db.upsert_contact(public_key, name, type=contact_type, source='manual', heard=False)
             invalidate_contacts_cache()
 
             return jsonify({
@@ -3718,7 +3718,8 @@ def toggle_contact_protection(public_key):
             db.set_contact_protected(public_key, should_protect)
         else:
             # Contact not in DB - create minimal record
-            db.upsert_contact(public_key, name='', is_protected=1 if should_protect else 0, source='advert')
+            db.upsert_contact(public_key, name='', is_protected=1 if should_protect else 0, source='advert',
+                              heard=False)
 
         return jsonify({
             'success': True,

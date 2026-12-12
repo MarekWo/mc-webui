@@ -876,6 +876,7 @@ class DeviceManager:
                 adv_lat=contact.get('adv_lat'),
                 adv_lon=contact.get('adv_lon'),
                 source='device',
+                heard=False,  # a sync is not hearing it (T1)
             )
             device_keys.add(pubkey.lower())
 

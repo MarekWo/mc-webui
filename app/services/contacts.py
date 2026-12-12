@@ -302,6 +302,7 @@ class ContactsService(RadioService):
                 out_path=contact['out_path'],
                 out_path_len=contact['out_path_len'],
                 source='device',
+                heard=False,  # added by hand, not heard (T1)
             )
             # Re-link orphaned DMs (from previous ON DELETE SET NULL)
             contact_name = contact.get('adv_name', contact.get('name', ''))
@@ -380,6 +381,7 @@ class ContactsService(RadioService):
                 out_path=contact['out_path'],
                 out_path_len=contact['out_path_len'],
                 source='device',
+                heard=False,  # added by hand, not heard (T1)
             )
             # Re-link orphaned DMs
             self._db().relink_orphaned_dms(public_key, name=name)

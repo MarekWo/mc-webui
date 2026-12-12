@@ -26,7 +26,13 @@ class ContactRepository:
     def db_path(self):
         return self._provider.path
 
-    def upsert_contact(self, public_key: str, name: str = '', **kwargs) -> None:
+    def upsert_contact(self, public_key: str, name: str = '', heard: bool = True,
+                       **kwargs) -> None:
+        """``heard``: the write comes from the air (an advert, a DM). Only
+        then does ``last_seen`` move; a sync from the radio, an import or an
+        admin write leaves it as it is (T1: a reconnect gave every contact
+        the same "last seen"). A new row that was not heard takes its last
+        advert (if sane) rather than now. ``lastmod`` moves on every write."""
         public_key = public_key.lower()
 
         # Adverts are unvalidated mesh input: a corrupted packet can carry a
@@ -65,15 +71,21 @@ class ContactRepository:
             'adv_lon': adv_lon,
             'source': kwargs.get('source', 'advert'),
             'is_protected': kwargs.get('is_protected', 0),
+            'heard': 1 if heard else 0,
         }
 
         with self._connect() as conn:
             conn.execute(
                 """INSERT INTO contacts (public_key, name, type, flags, out_path, out_path_len,
-                       last_advert, adv_lat, adv_lon, source, is_protected)
+                       last_advert, adv_lat, adv_lon, source, is_protected, last_seen)
                    VALUES (:public_key, :name, COALESCE(:type, 0), COALESCE(:flags, 0),
                        :out_path, COALESCE(:out_path_len, 0),
-                       :last_advert, :adv_lat, :adv_lon, :source, :is_protected)
+                       :last_advert, :adv_lat, :adv_lon, :source, :is_protected,
+                       CASE WHEN :heard = 0
+                                 AND CAST(:last_advert AS INTEGER) > 1577836800
+                                 AND CAST(:last_advert AS INTEGER) <= CAST(strftime('%s', 'now') AS INTEGER)
+                            THEN datetime(CAST(:last_advert AS INTEGER), 'unixepoch')
+                            ELSE datetime('now') END)
                    ON CONFLICT(public_key) DO UPDATE SET
                        name = CASE WHEN excluded.name != '' THEN excluded.name ELSE contacts.name END,
                        type = CASE WHEN :type IS NULL THEN contacts.type ELSE excluded.type END,
@@ -83,7 +95,7 @@ class ContactRepository:
                        last_advert = COALESCE(excluded.last_advert, contacts.last_advert),
                        adv_lat = COALESCE(excluded.adv_lat, contacts.adv_lat),
                        adv_lon = COALESCE(excluded.adv_lon, contacts.adv_lon),
-                       last_seen = datetime('now'),
+                       last_seen = CASE WHEN :heard = 1 THEN datetime('now') ELSE contacts.last_seen END,
                        source = CASE
                            WHEN excluded.source = 'device' THEN 'device'
                            WHEN contacts.source = 'device' THEN contacts.source
