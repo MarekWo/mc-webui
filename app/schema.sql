@@ -78,6 +78,7 @@ CREATE TABLE IF NOT EXISTS observer_brokers (
     use_tls     INTEGER NOT NULL DEFAULT 0,
     tls_verify  INTEGER NOT NULL DEFAULT 1,     -- 0 = accept self-signed certs
     is_disabled INTEGER NOT NULL DEFAULT 0,
+    preset      TEXT,                           -- app/observer_auth.py preset id; NULL = typed-in broker
     created_at  TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at  TEXT NOT NULL DEFAULT (datetime('now'))
 );

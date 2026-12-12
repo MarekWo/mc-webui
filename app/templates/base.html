@@ -1370,10 +1370,24 @@
                     <div class="modal-body">
                         <input type="hidden" id="observerBrokerEditId" value="">
                         <div class="mb-2">
+                            <label class="form-label small mb-1" for="observerBrokerEditPreset">{{ t('observer.broker_type') }}</label>
+                            <select class="form-select form-select-sm" id="observerBrokerEditPreset">
+                                <option value="">{{ t('observer.broker_type_custom') }}</option>
+                            </select>
+                        </div>
+                        <div class="alert alert-info py-1 px-2 small mb-2 d-none" id="observerBrokerPresetInfo">
+                            <div><i class="bi bi-key"></i> {{ t('observer.preset_token_info') }}</div>
+                            <div class="mt-1"><code id="observerBrokerPresetHost"></code></div>
+                            <div class="mt-1 text-warning-emphasis d-none" id="observerBrokerPresetIataWarn">
+                                <i class="bi bi-exclamation-triangle"></i> {{ t('observer.preset_iata_required') }}
+                            </div>
+                        </div>
+                        <div class="mb-2">
                             <label class="form-label small mb-1" for="observerBrokerEditName">{{ t('common.name') }}</label>
                             <input type="text" class="form-control form-control-sm" id="observerBrokerEditName"
                                    placeholder="{{ t('observer.name_ph') }}" required maxlength="60" autocomplete="off">
                         </div>
+                        <fieldset id="observerBrokerCustomFields">
                         <div class="row g-2 mb-1">
                             <div class="col-8">
                                 <label class="form-label small mb-1" for="observerBrokerEditHost">{{ t('observer.host') }}</label>
@@ -1410,6 +1424,7 @@
                             <input class="form-check-input" type="checkbox" id="observerBrokerEditTlsVerify" checked>
                             <label class="form-check-label small" for="observerBrokerEditTlsVerify">{{ t('observer.verify_tls') }}</label>
                         </div>
+                        </fieldset>
                         <div class="form-check form-switch">
                             <input class="form-check-input" type="checkbox" id="observerBrokerEditEnabled" checked>
                             <label class="form-check-label small" for="observerBrokerEditEnabled">{{ t('common.enabled') }}</label>

@@ -1015,12 +1015,14 @@ Turn your node into a MeshCore *observer*: every packet the device overhears on 
 
 Click **Add broker** to configure a server: name, host, port (1883 is the common plain port, 8883 with TLS), optional username and password, a TLS switch, and a certificate-verification switch (turn verification off only for brokers with self-signed certificates). When editing later, leave the password field blank to keep the stored password.
 
+**Ready-made brokers.** The **Broker type** list at the top of the form also offers public collectors that need no login. Pick one (currently **MeshCore Analyzer EU**, [meshcore-analyzer.eu](https://meshcore-analyzer.eu/)) and the app fills in the server, port and encryption by itself. Instead of a password, the broker accepts a token that your radio signs with its own key, so nothing has to be issued to you and the radio's private key never leaves the device. The app renews the token every day on its own; the broker row shows a blue **token** badge. Such a broker needs a location code (IATA): without one the row stays in **error** with that reason. If the radio's firmware cannot sign, the row shows "token signing failed". Your observer appears on the analyzer's observer list a few minutes after it connects; your node's own page there appears once a flood advert of yours has been heard.
+
 Notes:
 
 - Settings and broker changes apply immediately — no restart needed
 - If a broker is temporarily unreachable, packets during the outage are skipped for that broker (there is no backlog); the observer reconnects automatically
 - Broker passwords are stored in plain text in the app's local database — use dedicated MQTT credentials, not ones shared with other systems
-- LetsMesh brokers that require token authentication are not supported yet
+- Token login works only with the ready-made brokers from the **Broker type** list; a broker you type in by hand uses a username and password
 
 ### Notifications Tab
 

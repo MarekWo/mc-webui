@@ -93,6 +93,13 @@ class Database:
             conn.execute("ALTER TABLE channel_messages ADD COLUMN raw_packet TEXT")
             logger.info("Migration: added channel_messages.raw_packet column")
 
+        # Add preset column to observer_brokers (app/observer_auth.py PRESETS;
+        # NULL = a broker the user typed in)
+        ob_columns = {r[1] for r in conn.execute("PRAGMA table_info(observer_brokers)").fetchall()}
+        if 'preset' not in ob_columns:
+            conn.execute("ALTER TABLE observer_brokers ADD COLUMN preset TEXT")
+            logger.info("Migration: added observer_brokers.preset column")
+
         # Configured paths used to allow exact duplicates - the same route
         # could be added twice from the Add Path dialog or imported again
         # from the device, in Contacts and in My Repeaters alike.
@@ -763,15 +770,16 @@ class Database:
 
     def create_observer_broker(self, name: str, host: str, port: int = 1883,
                                username: str = '', password: str = '',
-                               use_tls: bool = False, tls_verify: bool = True) -> int:
+                               use_tls: bool = False, tls_verify: bool = True,
+                               preset: Optional[str] = None) -> int:
         """Insert a new observer broker. Raises sqlite3.IntegrityError on duplicate name."""
         with self._connect() as conn:
             cursor = conn.execute(
                 """INSERT INTO observer_brokers
-                       (name, host, port, username, password, use_tls, tls_verify)
-                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                       (name, host, port, username, password, use_tls, tls_verify, preset)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
                 (name, host, port, username, password,
-                 1 if use_tls else 0, 1 if tls_verify else 0)
+                 1 if use_tls else 0, 1 if tls_verify else 0, preset or None)
             )
             return cursor.lastrowid
 
@@ -794,10 +802,17 @@ class Database:
                                username: Optional[str] = None, password: Optional[str] = None,
                                use_tls: Optional[bool] = None,
                                tls_verify: Optional[bool] = None,
-                               is_disabled: Optional[bool] = None) -> bool:
-        """Update fields on an observer broker. Pass None to leave a field unchanged."""
+                               is_disabled: Optional[bool] = None,
+                               preset: Optional[str] = None) -> bool:
+        """Update fields on an observer broker. Pass None to leave a field unchanged.
+
+        ``preset=''`` turns a preset broker back into a typed-in one (NULL).
+        """
         sets = []
         params: List[Any] = []
+        if preset is not None:
+            sets.append("preset = ?")
+            params.append(preset or None)
         for column, value in (("name", name), ("host", host), ("port", port),
                               ("username", username), ("password", password)):
             if value is not None:

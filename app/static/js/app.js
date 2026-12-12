@@ -4182,6 +4182,7 @@ function openAnalyzerChooser(packetHash, enabled) {
 window.observerCache = window.observerCache || {
     status: null,
     brokers: [],
+    presets: [],
 };
 
 async function loadObserverTab() {
@@ -4192,6 +4193,7 @@ async function loadObserverTab() {
         if (!data.success) throw new Error(data.error || 'Failed');
         window.observerCache.status = data.status;
         window.observerCache.brokers = data.status.brokers || [];
+        window.observerCache.presets = data.status.presets || [];
         renderObserverSettings(data.status);
         renderObserverBrokers();
         renderObserverStatusLine(data.status);
@@ -4259,11 +4261,14 @@ function renderObserverBrokers() {
                 const p = observerBrokerBadgeParts(b);
                 return `<span class="badge ${p.cls} ms-1" id="observerBrokerBadge_${b.id}" title="${escapeHtml(p.title)}">${p.txt}</span>`;
             })();
-        const userInfo = b.username ? `${escapeHtml(b.username)}@` : '';
+        const userInfo = (!b.token_auth && b.username) ? `${escapeHtml(b.username)}@` : '';
+        const tokenBadge = b.token_auth
+            ? `<span class="badge bg-primary ms-1" title="${tHtml('observer.preset_token_info')}">${tHtml('observer.token_badge')}</span>`
+            : '';
         return `
             <div class="list-group-item d-flex align-items-center gap-2 py-2">
                 <div class="flex-grow-1" style="min-width: 0;">
-                    <div class="${nameClass}"><strong>${safeName}</strong>${tlsBadge}${badge}</div>
+                    <div class="${nameClass}"><strong>${safeName}</strong>${tlsBadge}${tokenBadge}${badge}</div>
                     <code class="small text-muted text-break" style="word-break: break-all;">${userInfo}${escapeHtml(b.host)}:${b.port}</code>
                 </div>
                 <div class="form-check form-switch mb-0" title="${tHtml(enabled ? 'common.enabled' : 'common.disabled')}">
@@ -4319,6 +4324,17 @@ function openObserverBrokerModal(id) {
     errorEl.textContent = '';
     passEl.value = '';
 
+    const presetEl = document.getElementById('observerBrokerEditPreset');
+    const presets = window.observerCache.presets || [];
+    presetEl.querySelectorAll('option[value]:not([value=""])').forEach(o => o.remove());
+    presets.forEach(p => {
+        const opt = document.createElement('option');
+        opt.value = p.id;
+        opt.textContent = p.label;
+        presetEl.appendChild(opt);
+    });
+    presetEl.onchange = () => applyObserverPresetUI(true);
+
     if (id) {
         const b = (window.observerCache.brokers || []).find(x => x.id === id);
         if (!b) return;
@@ -4332,6 +4348,7 @@ function openObserverBrokerModal(id) {
         tlsVerifyEl.checked = !!b.tls_verify;
         enabledEl.checked = !b.is_disabled;
         passHintEl.classList.toggle('d-none', !b.has_password);
+        presetEl.value = b.preset || '';
     } else {
         titleEl.textContent = t('observer.add_broker');
         idEl.value = '';
@@ -4343,10 +4360,31 @@ function openObserverBrokerModal(id) {
         tlsVerifyEl.checked = true;
         enabledEl.checked = true;
         passHintEl.classList.add('d-none');
+        presetEl.value = '';
     }
+    applyObserverPresetUI(false);
 
     modalEl.addEventListener('shown.bs.modal', _bumpAnalyzerBackdrop, { once: true });
     bootstrap.Modal.getOrCreateInstance(modalEl).show();
+}
+
+// Preset brokers (app/observer_auth.py): the server decides host, port, TLS
+// and logs in with a token the radio signs, so the custom fields go away.
+function applyObserverPresetUI(userChanged) {
+    const presetId = document.getElementById('observerBrokerEditPreset').value;
+    const preset = (window.observerCache.presets || []).find(p => p.id === presetId);
+    const custom = document.getElementById('observerBrokerCustomFields');
+    const info = document.getElementById('observerBrokerPresetInfo');
+    const nameEl = document.getElementById('observerBrokerEditName');
+    custom.disabled = !!preset;  // disabled fields skip `required` validation
+    custom.classList.toggle('d-none', !!preset);
+    info.classList.toggle('d-none', !preset);
+    if (!preset) return;
+    document.getElementById('observerBrokerPresetHost').textContent = `${preset.host}:${preset.port}`;
+    const iata = ((window.observerCache.status || {}).settings || {}).iata || '';
+    document.getElementById('observerBrokerPresetIataWarn')
+        .classList.toggle('d-none', !(preset.requires_iata && !iata));
+    if (userChanged && !nameEl.value.trim()) nameEl.value = preset.label;
 }
 
 function showObserverBrokerFormError(msg) {
@@ -4368,13 +4406,21 @@ async function saveObserverBrokerFromForm() {
     const tls_verify = document.getElementById('observerBrokerEditTlsVerify').checked;
     const is_disabled = !document.getElementById('observerBrokerEditEnabled').checked;
 
-    if (!name) { showObserverBrokerFormError(t('observer.name_required')); return; }
-    if (!host) { showObserverBrokerFormError(t('observer.host_required')); return; }
-    if (!(port >= 1 && port <= 65535)) { showObserverBrokerFormError(t('observer.port_invalid')); return; }
+    const preset = document.getElementById('observerBrokerEditPreset').value;
+    const existing = id ? (window.observerCache.brokers || []).find(x => x.id === id) : null;
 
-    const body = { name, host, port, username, use_tls, tls_verify, is_disabled };
-    // Edit mode: an empty password field means "keep the stored password"
-    if (!id || password !== '') body.password = password;
+    if (!name) { showObserverBrokerFormError(t('observer.name_required')); return; }
+    let body;
+    if (preset) {
+        body = { preset, name, is_disabled };
+    } else {
+        if (!host) { showObserverBrokerFormError(t('observer.host_required')); return; }
+        if (!(port >= 1 && port <= 65535)) { showObserverBrokerFormError(t('observer.port_invalid')); return; }
+        body = { name, host, port, username, use_tls, tls_verify, is_disabled };
+        // Edit mode: an empty password field means "keep the stored password"
+        if (!id || password !== '') body.password = password;
+        if (existing && existing.preset) body.preset = '';  // preset -> typed-in
+    }
 
     try {
         const url = id ? `/api/observer/brokers/${id}` : '/api/observer/brokers';

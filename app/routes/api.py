@@ -4926,11 +4926,15 @@ def _observer_reload():
 
 def _observer_broker_view(row):
     """Broker row for API responses — never exposes the stored password."""
+    from app import observer_auth
+    preset = observer_auth.get_preset(row.get('preset'))
     return {
         'id': row['id'],
         'name': row['name'],
-        'host': row['host'],
-        'port': row['port'],
+        'preset': row.get('preset') or '',
+        'token_auth': bool(preset and preset.get('auth') == 'token'),
+        'host': preset['host'] if preset else row['host'],
+        'port': preset['port'] if preset else row['port'],
         'username': row.get('username', ''),
         'has_password': bool(row.get('password')),
         'use_tls': bool(row.get('use_tls')),
@@ -4940,8 +4944,29 @@ def _observer_broker_view(row):
 
 
 def _validate_observer_broker_fields(data, partial=False):
-    """Return (fields, error). Validates and normalizes broker fields from JSON."""
+    """Return (fields, error). Validates and normalizes broker fields from JSON.
+
+    ``preset``: an id from app/observer_auth.py PRESETS fills host, port and
+    TLS and clears username/password (the preset logs in by itself); ''
+    makes the broker a typed-in one again.
+    """
+    from app import observer_auth
     fields = {}
+    if data.get('preset'):
+        preset = observer_auth.get_preset(data.get('preset'))
+        if not preset:
+            return None, f"Unknown preset '{data.get('preset')}'"
+        name = (data.get('name') or '').strip() or preset['label']
+        if 'name' in data or not partial:
+            fields['name'] = name
+        fields.update(preset=data['preset'], host=preset['host'], port=preset['port'],
+                      username='', password='', use_tls=bool(preset.get('tls')),
+                      tls_verify=True)
+        if 'is_disabled' in data:
+            fields['is_disabled'] = bool(data.get('is_disabled'))
+        return fields, None
+    if 'preset' in data:
+        fields['preset'] = ''
     if 'name' in data or not partial:
         name = (data.get('name') or '').strip()
         if not name:
@@ -5041,7 +5066,8 @@ def list_observer_brokers_api():
 
 @api_bp.route('/observer/brokers', methods=['POST'])
 def create_observer_broker_api():
-    """Create a broker. Body: {name, host, port?, username?, password?, use_tls?, tls_verify?}."""
+    """Create a broker. Body: {name, host, port?, username?, password?, use_tls?, tls_verify?}
+    or {preset, name?} for a preset broker (app/observer_auth.py)."""
     try:
         db = _get_db()
         if not db:
@@ -5059,7 +5085,8 @@ def create_observer_broker_api():
                 username=fields.get('username', ''),
                 password=fields.get('password', ''),
                 use_tls=fields.get('use_tls', False),
-                tls_verify=fields.get('tls_verify', True))
+                tls_verify=fields.get('tls_verify', True),
+                preset=fields.get('preset') or None)
         except sqlite3.IntegrityError:
             return jsonify({'success': False,
                             'error': f'Broker "{fields["name"]}" already exists'}), 409
