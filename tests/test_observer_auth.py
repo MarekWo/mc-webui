@@ -90,15 +90,19 @@ class _FakeDB:
 class _FakeDevice:
     """Signs like the radio: commands.sign(data) -> Event with 64 raw bytes."""
 
-    def __init__(self, key, fail=None):
+    def __init__(self, key, fail=None, fail_times=0):
         self.key = key
         self.fail = fail
+        self.fail_times = fail_times
         self.signed = []
         self.is_connected = True
         self.mc = SimpleNamespace(commands=SimpleNamespace(sign=self._sign))
 
     def _sign(self, data):
         self.signed.append(data)
+        if self.fail_times:
+            self.fail_times -= 1
+            return SimpleNamespace(payload={'error_code': 4, 'code_string': 'ERR_CODE_BAD_STATE'})
         if self.fail:
             return SimpleNamespace(payload={'reason': self.fail})
         return SimpleNamespace(payload={'signature': _sign(self.key, data)})
@@ -123,6 +127,7 @@ def manager(node_key, monkeypatch):
     obs._origin_id = pub
     obs._iata = 'krk'
     obs.device_manager = _FakeDevice(key)
+    monkeypatch.setattr(ObserverManager, 'SIGN_RETRY_DELAY_SEC', 0)
     built = []
 
     def fake_build(row, preset=None, token=None, token_iat=0, token_exp=0):
@@ -347,3 +352,23 @@ def test_token_refusal_says_bad_token_or_unapproved_key():
     ci = {'name': 'MarWoj', 'connected': False, 'last_error': None, 'token_auth': True}
     obs._on_connect_cb(None, ci, {}, SimpleNamespace(value=135, is_failure=True))
     assert 'not approved' in ci['last_error'] and ci['auth_failed']
+
+
+def test_a_failed_signing_attempt_is_retried(manager):
+    manager.device_manager.fail_times = 2
+    ci = manager._make_entry(_row())
+    assert ci['client'] is not None and len(manager.device_manager.signed) == 3
+
+
+def test_signing_gives_up_after_three_attempts(manager):
+    manager.device_manager.fail_times = 3
+    ci = manager._make_entry(_row())
+    assert ci['client'] is None and 'ERR_CODE_BAD_STATE' in ci['last_error']
+
+
+def test_disconnect_after_a_refusal_keeps_the_refusal_message():
+    obs = ObserverManager(_FakeDB())
+    ci = {'name': 'MarWoj', 'connected': False, 'last_error': None, 'token_auth': True}
+    obs._on_connect_cb(None, ci, {}, SimpleNamespace(value=135, is_failure=True))
+    obs._on_disconnect_cb(None, ci, {}, 'Unspecified error')
+    assert 'not approved' in ci['last_error']
