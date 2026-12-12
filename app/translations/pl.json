@@ -675,6 +675,8 @@
   "observer.broker_type_custom": "Własny (host, port, login)",
   "observer.preset_token_info": "Bez loginu i hasła: broker przyjmuje token, który radio podpisuje własnym kluczem. Host, port i TLS ustawiają się same.",
   "observer.preset_iata_required": "Ten broker wymaga kodu lokalizacji (IATA). Ustaw go powyżej, inaczej broker pozostanie nieaktywny.",
+  "observer.preset_approval": "Ten broker przyjmuje tylko zatwierdzone węzły. Wyślij poniższy klucz publiczny swojego węzła na {contact}; do tego czasu broker odrzuca logowanie.",
+  "observer.preset_key_unknown": "(podłącz urządzenie, aby zobaczyć jego klucz)",
   "observer.token_badge": "token",
   "observer.port": "Port",
   "observer.port_invalid": "Port musi być z zakresu 1-65535",

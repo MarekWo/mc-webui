@@ -42,6 +42,21 @@ PRESETS = {
         'audience': 'mqtt.meshcore-analyzer.eu',
         'requires_iata': True,
     },
+    # Marek's CoreScope analyzer. Its Mosquitto plugin takes only approved
+    # keys: the first login is refused and the key lands on the operator's
+    # pending list. It also drops sessions whose token has expired.
+    'marwoj-analyzer': {
+        'label': 'MarWoj Analyzer (CoreScope)',
+        'url': 'https://analyzer.marwoj.net/',
+        'host': 'mqtt.marwoj.net',
+        'port': 8883,
+        'transport': 'tcp',
+        'tls': True,
+        'auth': 'token',
+        'audience': 'mqtt.marwoj.net',
+        'requires_iata': True,
+        'approval_contact': 'observer@marwoj.net',
+    },
 }
 
 
@@ -56,7 +71,8 @@ def public_presets():
     """Preset list for the UI (no internals beyond what it shows)."""
     return [{'id': pid, 'label': p['label'], 'url': p.get('url', ''),
              'host': p['host'], 'port': p['port'],
-             'auth': p['auth'], 'requires_iata': bool(p.get('requires_iata'))}
+             'auth': p['auth'], 'requires_iata': bool(p.get('requires_iata')),
+             'approval_contact': p.get('approval_contact', '')}
             for pid, p in PRESETS.items()]
 
 
