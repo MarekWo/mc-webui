@@ -4387,6 +4387,14 @@ function applyObserverPresetUI(userChanged) {
     const iata = ((window.observerCache.status || {}).settings || {}).iata || '';
     document.getElementById('observerBrokerPresetIataWarn')
         .classList.toggle('d-none', !(preset.requires_iata && !iata));
+    const approval = document.getElementById('observerBrokerPresetApproval');
+    approval.classList.toggle('d-none', !preset.approval_contact);
+    if (preset.approval_contact) {
+        document.getElementById('observerBrokerPresetApprovalText').textContent =
+            t('observer.preset_approval', { contact: preset.approval_contact });
+        document.getElementById('observerBrokerPresetKey').textContent =
+            (window.observerCache.status || {}).origin_id || t('observer.preset_key_unknown');
+    }
     if (userChanged && !nameEl.value.trim()) nameEl.value = preset.label;
 }
 

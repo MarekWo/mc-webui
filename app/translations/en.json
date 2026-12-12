@@ -698,6 +698,8 @@
   "observer.broker_type_custom": "Custom (host, port, login)",
   "observer.preset_token_info": "No login or password: the broker accepts a token your radio signs with its own key. Host, port and TLS are set automatically.",
   "observer.preset_iata_required": "This broker requires a location code (IATA). Set it above, otherwise the broker stays inactive.",
+  "observer.preset_approval": "This broker accepts approved nodes only. Send the public key of your node below to {contact}; until then the broker refuses the login.",
+  "observer.preset_key_unknown": "(connect the device to see its key)",
   "observer.token_badge": "token",
   "observer.port": "Port",
   "observer.port_invalid": "Port must be 1-65535",
