@@ -35,15 +35,16 @@ class ObserverBrokerRepository:
 
     def create_observer_broker(self, name: str, host: str, port: int = 1883,
                                username: str = '', password: str = '',
-                               use_tls: bool = False, tls_verify: bool = True) -> int:
+                               use_tls: bool = False, tls_verify: bool = True,
+                               preset: Optional[str] = None) -> int:
         """Insert a new observer broker. Raises sqlite3.IntegrityError on duplicate name."""
         with self._connect() as conn:
             cursor = conn.execute(
                 """INSERT INTO observer_brokers
-                       (name, host, port, username, password, use_tls, tls_verify)
-                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                       (name, host, port, username, password, use_tls, tls_verify, preset)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
                 (name, host, port, username, self._secrets.seal_input(password, LABEL_BROKER_PASSWORD),
-                 1 if use_tls else 0, 1 if tls_verify else 0)
+                 1 if use_tls else 0, 1 if tls_verify else 0, preset or None)
             )
             return cursor.lastrowid
 
@@ -66,10 +67,17 @@ class ObserverBrokerRepository:
                                username: Optional[str] = None, password: Optional[str] = None,
                                use_tls: Optional[bool] = None,
                                tls_verify: Optional[bool] = None,
-                               is_disabled: Optional[bool] = None) -> bool:
-        """Update fields on an observer broker. Pass None to leave a field unchanged."""
+                               is_disabled: Optional[bool] = None,
+                               preset: Optional[str] = None) -> bool:
+        """Update fields on an observer broker. Pass None to leave a field unchanged.
+
+        ``preset=''`` turns a preset broker back into a typed-in one (NULL).
+        """
         sets = []
         params: List[Any] = []
+        if preset is not None:
+            sets.append("preset = ?")
+            params.append(preset or None)
         if password is not None:
             password = self._secrets.seal_input(password, LABEL_BROKER_PASSWORD)
         for column, value in (("name", name), ("host", host), ("port", port),

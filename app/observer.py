@@ -17,6 +17,11 @@ Threading model:
   dedicated daemon thread, serialized by _lifecycle_lock. The client
   list is swapped as a whole (atomic reference assignment), so the hot
   path can read it lock-free.
+- Token brokers (presets in app/observer_auth.py) log in with a token the
+  radio signs. Signing happens on the reload thread or the observer-token
+  thread, never on the hot path or a paho callback; the token thread renews
+  before exp by rebuilding that one broker's client. An entry whose token
+  could not be made has client None and only carries the error for the UI.
 
 The packet parsing/formatting functions below are ports of the upstream
 implementation (src/meshcore_packet_capture/packet_capture.py) including
@@ -34,6 +39,7 @@ import time
 from datetime import datetime, timezone
 
 from app import version as app_version  # resolved on first use, not at import
+from app import observer_auth
 
 logger = logging.getLogger(__name__)
 
@@ -188,6 +194,10 @@ class ObserverManager:
     DEFAULT_SETTINGS = {'enabled': False, 'iata': '', 'advert_interval_hours': 0}
     STATUS_EMIT_MIN_INTERVAL = 2.0  # seconds between observer_status socket emits
     ADVERT_CHECK_INTERVAL_SEC = 600  # how often the advert loop re-checks the schedule
+    TOKEN_CHECK_INTERVAL_SEC = 60    # how often token brokers are checked for renewal
+    TOKEN_RETRY_SEC = 300            # retry after a failed signing
+    TOKEN_AUTH_RETRY_SEC = 600       # re-sign at most this often after a refused login
+    SIGN_TIMEOUT_SEC = 30
 
     def __init__(self, db, events=None):
         self.db = db
@@ -207,6 +217,8 @@ class ObserverManager:
         self._last_status_emit = 0.0
         self._advert_thread = None
         self._advert_stop = None
+        self._tokens = {}           # (pubkey, audience) -> (token, iat, exp)
+        self._token_thread = None
 
     # ---------------- settings ----------------
 
@@ -296,12 +308,14 @@ class ObserverManager:
                     if row.get('is_disabled'):
                         continue
                     try:
-                        new_clients.append(self._build_client(row))
+                        new_clients.append(self._make_entry(row))
                     except Exception as e:
                         logger.error(f"Observer: failed to set up MQTT client for "
                                      f"broker '{row.get('name')}': {e}")
                 self._clients = new_clients
-                self._started = bool(new_clients)
+                self._started = any(ci.get('client') for ci in new_clients)
+                if any(ci.get('token_auth') for ci in new_clients):
+                    self._start_token_thread()
                 if new_clients:
                     logger.info(f"Observer running with {len(new_clients)} MQTT client(s), "
                                 f"packets topic: {self._topic('packets')}")
@@ -314,7 +328,9 @@ class ObserverManager:
 
     def _stop_clients(self, clients, publish_offline=True):
         for ci in clients:
-            client = ci['client']
+            client = ci.get('client')
+            if client is None:
+                continue  # error-only entry (token could not be made)
             ci['stopping'] = True  # silence the disconnect callback for this teardown
             try:
                 if publish_offline and client.is_connected():
@@ -331,7 +347,51 @@ class ObserverManager:
                 logger.debug(f"Observer: error stopping MQTT client "
                              f"'{ci.get('name')}': {e}")
 
-    def _build_client(self, row) -> dict:
+    def _base_entry(self, row, preset=None) -> dict:
+        return {
+            'broker_id': row['id'],
+            'name': row['name'],
+            'host': preset['host'] if preset else row['host'],
+            'port': int(preset['port'] if preset else (row['port'] or 1883)),
+            'status_topic': self._topic('status'),
+            'packets_topic': self._topic('packets'),
+            'connected': False,
+            'last_error': None,
+            'client': None,
+            'token_auth': bool(preset and preset.get('auth') == 'token'),
+            'token_iat': 0,
+            'token_exp': 0,
+            'auth_failed': False,
+            'next_retry': 0,
+        }
+
+    def _make_entry(self, row, renew=False) -> dict:
+        """Client entry for a broker row; error-only entry when a token can't be made."""
+        preset = observer_auth.get_preset(row.get('preset'))
+        if row.get('preset') and not preset:
+            ci = self._base_entry(row)
+            ci['last_error'] = f"unknown preset '{row.get('preset')}'"
+            return ci
+        if not (preset and preset.get('auth') == 'token'):
+            return self._build_client(row, preset)
+        ci = self._base_entry(row, preset)
+        if preset.get('requires_iata') and not self._iata:
+            # Without IATA the topics are meshcore/packets, which these brokers
+            # drop silently while the connection still looks healthy
+            ci['last_error'] = 'IATA location code required by this broker'
+            return ci
+        try:
+            token, iat, exp = self._get_token(preset['audience'], renew=renew)
+        except Exception as e:
+            logger.warning(f"Observer: token for broker '{row.get('name')}' "
+                           f"not made: {e}")
+            ci['last_error'] = f"token signing failed: {e}"
+            ci['next_retry'] = time.time() + self.TOKEN_RETRY_SEC
+            return ci
+        return self._build_client(row, preset, token=token, token_iat=iat, token_exp=exp)
+
+    def _build_client(self, row, preset=None, token=None, token_iat=0,
+                      token_exp=0) -> dict:
         # Lazy import: a missing paho package must not break app startup —
         # the observer just stays inert and reports the error.
         import paho.mqtt.client as mqtt
@@ -339,30 +399,32 @@ class ObserverManager:
         status_topic = self._topic('status')
         base = re.sub(r"[^a-zA-Z0-9_-]", "",
                       f"meshcore_client_{(self._origin_id or 'unknown')[:8]}")[:23]
-        ci = {
-            'broker_id': row['id'],
-            'name': row['name'],
-            'host': row['host'],
-            'port': int(row['port'] or 1883),
-            'status_topic': status_topic,
-            'packets_topic': self._topic('packets'),
-            'connected': False,
-            'last_error': None,
-        }
+        ci = self._base_entry(row, preset)
+        ci['token_iat'] = token_iat
+        ci['token_exp'] = token_exp
+        websockets = bool(preset and preset.get('transport') == 'websockets')
         client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2,
                              client_id=f"{base}_{row['id']}",
-                             clean_session=True)
+                             clean_session=True,
+                             transport='websockets' if websockets else 'tcp')
         ci['client'] = client
         client.user_data_set(ci)
         client.reconnect_delay_set(min_delay=1, max_delay=120)
-        if row.get('username'):
+        if websockets:
+            client.ws_set_options(path=preset.get('ws_path') or '/')
+        if ci['token_auth']:
+            client.username_pw_set(observer_auth.token_username(self._origin_id), token)
+        elif row.get('username'):
             client.username_pw_set(row['username'], row.get('password') or None)
         # LWT must be set before connect: retained offline status is the
         # authoritative "observer gone" signal (the app has no graceful
         # shutdown path — Docker SIGTERM just kills the process).
         client.will_set(status_topic, json.dumps(self._lwt_payload()),
                         qos=0, retain=True)
-        if row.get('use_tls'):
+        if preset and preset.get('tls'):
+            import ssl
+            client.tls_set(cert_reqs=ssl.CERT_REQUIRED)  # a token must never go in clear
+        elif row.get('use_tls'):
             import ssl
             if row.get('tls_verify', 1):
                 client.tls_set(cert_reqs=ssl.CERT_REQUIRED)
@@ -372,9 +434,107 @@ class ObserverManager:
         client.on_connect = self._on_connect_cb
         client.on_disconnect = self._on_disconnect_cb
         client.on_connect_fail = self._on_connect_fail_cb
-        client.connect_async(ci['host'], ci['port'], keepalive=60)
+        client.connect_async(ci['host'], ci['port'], keepalive=120 if websockets else 60)
         client.loop_start()
         return ci
+
+    # ---------------- token auth (radio signs) ----------------
+
+    def _get_token(self, audience, renew=False) -> tuple:
+        """(token, iat, exp) for this radio and audience; cached until near exp.
+
+        Blocks while the radio signs (a few seconds): call only from the
+        reload or token thread.
+        """
+        key = (self._origin_id, audience)
+        cached = self._tokens.get(key)
+        now = time.time()
+        if (cached and not renew
+                and cached[2] - now > observer_auth.TOKEN_RENEW_BEFORE_SEC + 60):
+            return cached
+        dm = self.device_manager
+        if not dm or not getattr(dm, 'is_connected', False) or not getattr(dm, 'mc', None):
+            raise RuntimeError('device not connected')
+        iat = int(now)
+        signing_input, exp = observer_auth.build_signing_input(
+            self._origin_id, audience, iat)
+        result = dm.execute(dm.mc.commands.sign(signing_input.encode('utf-8')),
+                            timeout=self.SIGN_TIMEOUT_SEC)
+        payload = getattr(result, 'payload', None)
+        if not isinstance(payload, dict) or 'signature' not in payload:
+            reason = payload.get('reason') if isinstance(payload, dict) else None
+            raise RuntimeError(f"device did not sign ({reason or payload or 'no reply'})")
+        token = observer_auth.assemble_token(signing_input, payload['signature'])
+        self._tokens[key] = (token, iat, exp)
+        logger.info(f"Observer: new token for {audience}, valid until "
+                    f"{datetime.fromtimestamp(exp, timezone.utc).isoformat()}")
+        return token, iat, exp
+
+    def _start_token_thread(self):
+        if self._token_thread and self._token_thread.is_alive():
+            return
+        self._token_thread = threading.Thread(
+            target=self._token_loop, name='observer-token', daemon=True)
+        self._token_thread.start()
+
+    def _token_loop(self):
+        while True:
+            time.sleep(self.TOKEN_CHECK_INTERVAL_SEC)
+            try:
+                self.check_tokens()
+            except Exception as e:
+                logger.error(f"Observer: token check error: {e}")
+
+    def check_tokens(self, now=None):
+        """Renew due tokens; retry failed signings and refused logins."""
+        now = now or time.time()
+        for ci in list(self._clients):
+            if not ci.get('token_auth'):
+                continue
+            if ci.get('client') is None:
+                due = bool(ci.get('next_retry')) and now >= ci['next_retry']
+            elif ci.get('auth_failed'):
+                due = now - ci.get('token_iat', 0) >= self.TOKEN_AUTH_RETRY_SEC
+            else:
+                due = now >= ci.get('token_exp', 0) - observer_auth.TOKEN_RENEW_BEFORE_SEC
+            if due and now >= ci.get('next_retry', 0):
+                self._rebuild_broker(ci['broker_id'])
+
+    def _rebuild_broker(self, broker_id):
+        """Sign a fresh token and swap in a new client for one broker."""
+        with self._lifecycle_lock:
+            old = next((c for c in self._clients if c['broker_id'] == broker_id), None)
+            if old is None or not self._origin_id:
+                return
+            row = self.db.get_observer_broker(broker_id)
+            if not row or row.get('is_disabled'):
+                return  # the reload that follows the change will drop it
+            preset = observer_auth.get_preset(row.get('preset'))
+            if not preset:
+                return
+            try:
+                token, iat, exp = self._get_token(preset['audience'], renew=True)
+            except Exception as e:
+                logger.warning(f"Observer: token renewal for '{row.get('name')}' "
+                               f"failed: {e}")
+                old['next_retry'] = time.time() + self.TOKEN_RETRY_SEC
+                if old.get('client') is None:
+                    old['last_error'] = f"token signing failed: {e}"
+                self._emit_status(force=True)
+                return
+            # A renewal is not an outage: no retained offline in between
+            self._stop_clients([old], publish_offline=False)
+            try:
+                new = self._build_client(row, preset, token=token,
+                                         token_iat=iat, token_exp=exp)
+            except Exception as e:
+                logger.error(f"Observer: rebuilding broker '{row.get('name')}' failed: {e}")
+                new = self._base_entry(row, preset)
+                new['last_error'] = str(e)
+                new['next_retry'] = time.time() + self.TOKEN_RETRY_SEC
+            self._clients = [new if c is old else c for c in self._clients]
+            self._started = any(c.get('client') for c in self._clients)
+        self._emit_status(force=True)
 
     # ---------------- topics & payloads ----------------
 
@@ -423,6 +583,8 @@ class ObserverManager:
             return
         published = False
         for ci in clients:
+            if ci['client'] is None:
+                continue
             try:
                 if ci['client'].is_connected():
                     result = ci['client'].publish(ci['packets_topic'], payload,
@@ -444,11 +606,16 @@ class ObserverManager:
         if failed:
             userdata['connected'] = False
             userdata['last_error'] = str(reason_code)
+            # 4/5 (MQTT 3.1.1) and 134/135 (MQTT 5): bad credentials / not
+            # authorized. For a token broker the token check retries signing.
+            if getattr(reason_code, 'value', reason_code) in (4, 5, 134, 135):
+                userdata['auth_failed'] = True
             logger.warning(f"Observer: MQTT broker '{userdata['name']}' refused "
                            f"connection: {reason_code}")
         else:
             userdata['connected'] = True
             userdata['last_error'] = None
+            userdata['auth_failed'] = False
             logger.info(f"Observer: connected to MQTT broker '{userdata['name']}' "
                         f"({userdata['host']}:{userdata['port']})")
             try:
@@ -513,11 +680,14 @@ class ObserverManager:
         brokers = []
         for row in self.db.list_observer_brokers():
             live = live_by_id.get(row['id'], {})
+            preset = observer_auth.get_preset(row.get('preset'))
             brokers.append({
                 'id': row['id'],
                 'name': row['name'],
-                'host': row['host'],
-                'port': row['port'],
+                'preset': row.get('preset') or '',
+                'token_auth': bool(preset and preset.get('auth') == 'token'),
+                'host': preset['host'] if preset else row['host'],
+                'port': preset['port'] if preset else row['port'],
                 'username': row.get('username', ''),
                 'has_password': bool(row.get('password')),
                 'use_tls': bool(row.get('use_tls')),
@@ -527,6 +697,7 @@ class ObserverManager:
                 'last_error': live.get('last_error'),
             })
         status['brokers'] = brokers
+        status['presets'] = observer_auth.public_presets()
         try:
             status['last_advert_at'] = int(float(
                 self.db.get_setting(self.LAST_ADVERT_KEY) or 0)) or None

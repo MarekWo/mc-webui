@@ -10,6 +10,10 @@ For deep technical notes, see [architecture.md](architecture.md). For the full g
 
 ## Unreleased
 
+### New
+
+- **Observer: ready-made broker for MeshCore Analyzer EU, no login needed.** In Settings → Observer → Add broker, pick **MeshCore Analyzer EU** from the new **Broker type** list and set a location code (IATA). There is nothing else to type: the broker accepts a token your radio signs with its own key (the private key never leaves the radio), and the app renews it daily. Your observer then shows up on [meshcore-analyzer.eu](https://meshcore-analyzer.eu/). Requires firmware that can sign on request.
+
 ### Fixes
 
 - **A browser left open no longer marks your messages as read behind your back.** The private-messages panel stays loaded while it is closed, and it marked every new private message from the last opened conversation as read the moment it arrived, so the unread badge vanished on this and every other device. The open channel did the same in a background tab or under a full-screen panel. Messages are now marked read only once you can see them: when you open the panel, uncover the channel or return to the tab.

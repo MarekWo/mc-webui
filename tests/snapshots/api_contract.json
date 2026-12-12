@@ -1600,7 +1600,9 @@
      "is_disabled": "bool",
      "name": "str",
      "port": "int",
+     "preset": "str",
      "tls_verify": "bool",
+     "token_auth": "bool",
      "use_tls": "bool",
      "username": "str"
     }
@@ -1619,7 +1621,9 @@
      "is_disabled": "bool",
      "name": "str",
      "port": "int",
+     "preset": "str",
      "tls_verify": "bool",
+     "token_auth": "bool",
      "use_tls": "bool",
      "username": "str"
     }
@@ -1663,7 +1667,9 @@
       "last_error": "null",
       "name": "str",
       "port": "int",
+      "preset": "str",
       "tls_verify": "bool",
+      "token_auth": "bool",
       "use_tls": "bool",
       "username": "str"
      }
@@ -1675,6 +1681,17 @@
     "origin_id": "null",
     "packets_published": "int",
     "packets_seen": "int",
+    "presets": [
+     {
+      "auth": "str",
+      "host": "str",
+      "id": "str",
+      "label": "str",
+      "port": "int",
+      "requires_iata": "bool",
+      "url": "str"
+     }
+    ],
     "reason": "str",
     "running": "bool",
     "settings": {
@@ -1700,7 +1717,9 @@
       "last_error": "null",
       "name": "str",
       "port": "int",
+      "preset": "str",
       "tls_verify": "bool",
+      "token_auth": "bool",
       "use_tls": "bool",
       "username": "str"
      }
@@ -1712,6 +1731,17 @@
     "origin_id": "null",
     "packets_published": "int",
     "packets_seen": "int",
+    "presets": [
+     {
+      "auth": "str",
+      "host": "str",
+      "id": "str",
+      "label": "str",
+      "port": "int",
+      "requires_iata": "bool",
+      "url": "str"
+     }
+    ],
     "reason": "str",
     "running": "bool",
     "settings": {
@@ -3282,7 +3312,9 @@
     "is_disabled": "bool",
     "name": "str",
     "port": "int",
+    "preset": "str",
     "tls_verify": "bool",
+    "token_auth": "bool",
     "use_tls": "bool",
     "username": "str"
    },
@@ -3299,7 +3331,9 @@
     "is_disabled": "bool",
     "name": "str",
     "port": "int",
+    "preset": "str",
     "tls_verify": "bool",
+    "token_auth": "bool",
     "use_tls": "bool",
     "username": "str"
    },
@@ -3806,7 +3840,9 @@
     "is_disabled": "bool",
     "name": "str",
     "port": "int",
+    "preset": "str",
     "tls_verify": "bool",
+    "token_auth": "bool",
     "use_tls": "bool",
     "username": "str"
    },
@@ -3823,7 +3859,9 @@
     "is_disabled": "bool",
     "name": "str",
     "port": "int",
+    "preset": "str",
     "tls_verify": "bool",
+    "token_auth": "bool",
     "use_tls": "bool",
     "username": "str"
    },
