@@ -42,9 +42,9 @@ PRESETS = {
         'audience': 'mqtt.meshcore-analyzer.eu',
         'requires_iata': True,
     },
-    # Marek's CoreScope analyzer. Its Mosquitto plugin takes only approved
-    # keys: the first login is refused and the key lands on the operator's
-    # pending list. It also drops sessions whose token has expired.
+    # Marek's CoreScope analyzer. Its Mosquitto plugin accepts any valid
+    # token at once (only keys the operator blocks are refused) and drops
+    # sessions whose token has expired.
     'marwoj-analyzer': {
         'label': 'MarWoj Analyzer (CoreScope)',
         'url': 'https://analyzer.marwoj.net/',
@@ -55,7 +55,6 @@ PRESETS = {
         'auth': 'token',
         'audience': 'mqtt.marwoj.net',
         'requires_iata': True,
-        'approval_contact': 'observer@marwoj.net',
     },
 }
 

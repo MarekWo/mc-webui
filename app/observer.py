@@ -628,11 +628,11 @@ class ObserverManager:
             if getattr(reason_code, 'value', reason_code) in (4, 5, 134, 135):
                 userdata['auth_failed'] = True
                 if userdata.get('token_auth'):
-                    # The broker gives the same answer for a bad token and a
-                    # key it has not approved yet
+                    # Brokers answer a bad token and a key they don't accept
+                    # (blocked, or not approved where approval is needed) alike
                     userdata['last_error'] = (
                         f"login refused ({reason_code}): token rejected or "
-                        f"node key not approved by the broker operator")
+                        f"node key not accepted by the broker")
             logger.warning(f"Observer: MQTT broker '{userdata['name']}' refused "
                            f"connection: {reason_code}")
         else:
