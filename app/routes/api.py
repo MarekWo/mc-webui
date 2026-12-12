@@ -5086,7 +5086,8 @@ def create_observer_broker_api():
                 password=fields.get('password', ''),
                 use_tls=fields.get('use_tls', False),
                 tls_verify=fields.get('tls_verify', True),
-                preset=fields.get('preset') or None)
+                preset=fields.get('preset') or None,
+                is_disabled=fields.get('is_disabled', False))
         except sqlite3.IntegrityError:
             return jsonify({'success': False,
                             'error': f'Broker "{fields["name"]}" already exists'}), 409

@@ -315,6 +315,15 @@ def test_api_turns_a_preset_broker_back_into_a_typed_in_one(api):
     assert broker['host'] == 'mqtt.example'
 
 
+@pytest.mark.parametrize('body', [{'preset': PRESET},
+                                  {'name': 'Mine', 'host': 'mqtt.example'}])
+def test_api_creates_a_broker_switched_off(api, db, body):
+    resp = api.post('/api/observer/brokers', json={**body, 'is_disabled': True})
+    broker = resp.get_json()['broker']
+    assert resp.status_code == 201 and broker['is_disabled'] is True
+    assert db.get_observer_broker(broker['id'])['is_disabled']
+
+
 def test_api_refuses_an_unknown_preset(api):
     resp = api.post('/api/observer/brokers', json={'preset': 'nope'})
     assert resp.status_code == 400
