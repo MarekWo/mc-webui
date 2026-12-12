@@ -198,6 +198,8 @@ class ObserverManager:
     TOKEN_RETRY_SEC = 300            # retry after a failed signing
     TOKEN_AUTH_RETRY_SEC = 600       # re-sign at most this often after a refused login
     SIGN_TIMEOUT_SEC = 30
+    SIGN_ATTEMPTS = 3
+    SIGN_RETRY_DELAY_SEC = 1.0
 
     def __init__(self, db, events=None):
         self.db = db
@@ -461,9 +463,19 @@ class ObserverManager:
         iat = int(now)
         signing_input, exp = observer_auth.build_signing_input(
             self._origin_id, audience, iat)
-        result = dm.execute(dm.mc.commands.sign(signing_input.encode('utf-8')),
-                            timeout=self.SIGN_TIMEOUT_SEC)
-        payload = getattr(result, 'payload', None)
+        # meshcore_py does not tie an ERROR reply to the command that caused
+        # it, so a concurrent command's error can end a signing session
+        # (seen: ERR_CODE_BAD_STATE). meshcore-packet-capture retries too.
+        payload = None
+        for attempt in range(self.SIGN_ATTEMPTS):
+            if attempt:
+                time.sleep(self.SIGN_RETRY_DELAY_SEC)
+            result = dm.execute(dm.mc.commands.sign(signing_input.encode('utf-8')),
+                                timeout=self.SIGN_TIMEOUT_SEC)
+            payload = getattr(result, 'payload', None)
+            if isinstance(payload, dict) and 'signature' in payload:
+                break
+            logger.info(f"Observer: signing attempt {attempt + 1} failed: {payload}")
         if not isinstance(payload, dict) or 'signature' not in payload:
             reason = payload.get('reason') if isinstance(payload, dict) else None
             raise RuntimeError(f"device did not sign ({reason or payload or 'no reply'})")
@@ -645,7 +657,8 @@ class ObserverManager:
             return  # deliberate teardown (reload/stop), not a lost connection
         reason = str(reason_code)
         if reason not in ('Success', '0'):
-            userdata['last_error'] = reason
+            if not userdata.get('auth_failed'):  # keep the refusal's own message
+                userdata['last_error'] = reason
             logger.info(f"Observer: lost connection to MQTT broker "
                         f"'{userdata['name']}' ({reason}), auto-reconnecting")
         self._emit_status(force=True)
