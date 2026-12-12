@@ -105,12 +105,19 @@ def cases(Case):
              == ('enabled', 'invalid_type')),
         Case('POST', brokers, 201, 'owner', setup=_quiet, json={'preset': 'marwoj-analyzer'},
              check=lambda ctx, b: (b['broker']['preset'], b['broker']['token_auth'],
-                                   b['broker']['host'], b['broker']['name'])
-             == ('marwoj-analyzer', True, 'mqtt.marwoj.net', 'MarWoj Analyzer (CoreScope)')),
+                                   b['broker']['host'], b['broker']['name'],
+                                   b['broker']['is_disabled'])
+             == ('marwoj-analyzer', True, 'mqtt.marwoj.net', 'MarWoj Analyzer (CoreScope)',
+                 False)),
+        Case('POST', brokers, 201, 'owner', setup=_quiet, name='preset disabled',
+             json={'preset': 'marwoj-analyzer', 'is_disabled': True},
+             check=lambda ctx, b: b['broker']['is_disabled']
+             and ctx.db.get_observer_broker(b['broker']['id'])['is_disabled']),
         Case('POST', brokers, 201, 'owner', setup=_quiet, name='custom',
              json={'name': 'Mine', 'host': 'mqtt.example', 'port': 8883, 'use_tls': True,
-                   'username': 'u', 'password': SECRET},
+                   'username': 'u', 'password': SECRET, 'is_disabled': True},
              check=lambda ctx, b: _no_secret(b) and b['broker']['has_password']
+             and b['broker']['is_disabled']
              and b['broker']['preset'] is None and b['broker']['port'] == 8883
              and ctx.db.get_observer_broker(b['broker']['id'])['password'] == SECRET),
         Case('POST', brokers, 400, 'owner', json={'preset': 'nope'},

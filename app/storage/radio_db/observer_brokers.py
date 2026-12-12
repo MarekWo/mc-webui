@@ -36,15 +36,18 @@ class ObserverBrokerRepository:
     def create_observer_broker(self, name: str, host: str, port: int = 1883,
                                username: str = '', password: str = '',
                                use_tls: bool = False, tls_verify: bool = True,
-                               preset: Optional[str] = None) -> int:
+                               preset: Optional[str] = None,
+                               is_disabled: bool = False) -> int:
         """Insert a new observer broker. Raises sqlite3.IntegrityError on duplicate name."""
         with self._connect() as conn:
             cursor = conn.execute(
                 """INSERT INTO observer_brokers
-                       (name, host, port, username, password, use_tls, tls_verify, preset)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                       (name, host, port, username, password, use_tls, tls_verify, preset,
+                        is_disabled)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (name, host, port, username, self._secrets.seal_input(password, LABEL_BROKER_PASSWORD),
-                 1 if use_tls else 0, 1 if tls_verify else 0, preset or None)
+                 1 if use_tls else 0, 1 if tls_verify else 0, preset or None,
+                 1 if is_disabled else 0)
             )
             return cursor.lastrowid
 
