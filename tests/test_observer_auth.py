@@ -313,3 +313,19 @@ def test_api_turns_a_preset_broker_back_into_a_typed_in_one(api):
 def test_api_refuses_an_unknown_preset(api):
     resp = api.post('/api/observer/brokers', json={'preset': 'nope'})
     assert resp.status_code == 400
+
+
+def test_verify_token_accepts_the_right_key_only(node_key):
+    key, pub = node_key
+    signing_input, _ = observer_auth.build_signing_input(pub, AUD, 1765500000)
+    token = observer_auth.assemble_token(signing_input, _sign(key, signing_input.encode()))
+    assert observer_auth.verify_token(token, pub)
+    other = ECC.generate(curve='Ed25519').public_key().export_key(format='raw').hex()
+    assert not observer_auth.verify_token(token, other)
+    assert not observer_auth.verify_token(token[:-2] + '00', pub)
+
+
+def test_a_signature_from_another_key_is_refused(manager):
+    manager.device_manager.key = ECC.generate(curve='Ed25519')
+    ci = manager._make_entry(_row())
+    assert ci['client'] is None and 'other than its public key' in ci['last_error']

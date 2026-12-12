@@ -89,3 +89,20 @@ def assemble_token(signing_input: str, signature: bytes) -> str:
         raise ValueError(f"expected a 64-byte Ed25519 signature, got "
                          f"{len(signature) if signature is not None else 'none'}")
     return f"{signing_input}.{bytes(signature).hex()}"
+
+
+def verify_token(token: str, public_key_hex: str) -> bool:
+    """True when the token's hex signature verifies with the node's public key.
+
+    Catches a radio that signs with a key other than the one in self_info
+    before a broker silently drops everything we publish.
+    """
+    from Crypto.Signature import eddsa
+    try:
+        signing_input, _, sig_hex = token.rpartition('.')
+        key = eddsa.import_public_key(bytes.fromhex(public_key_hex))
+        eddsa.new(key, 'rfc8032').verify(signing_input.encode('utf-8'),
+                                         bytes.fromhex(sig_hex))
+        return True
+    except (ValueError, TypeError):
+        return False
