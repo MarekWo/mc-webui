@@ -40,7 +40,9 @@ Protocol (also in the OpenAPI document):
 4. Live: ``event`` frames; for owners ``{"type": "operation", "event":
    "operation.started|progress|finished", "operation"}`` and, for the client
    that started it, ``{"type": "operation.result", "operation"}`` (never
-   sensitive kinds); ``{"type": "device_status", "status": {"connected"}}``.
+   sensitive kinds); ``{"type": "device_status", "status": {"connected"}}``;
+   for owners (revision 10) ``{"type": "observer_status", "status"}`` when
+   the MQTT observer's state changes (app/web/ws_hub.py observer_frame).
    ``{"type": "ping"}`` is answered ``{"type": "pong"}``; the server also
    pings at the protocol level every 25 s and closes 1008 when the pong is
    missing.

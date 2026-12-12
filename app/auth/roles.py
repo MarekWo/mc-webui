@@ -172,6 +172,7 @@ OWNER_READ = frozenset({
     'GET /api/v1/repeaters/<public_key>',
     'GET /api/v1/repeaters/sessions',              # revision 7
     'GET /api/v1/repeaters/<public_key>/session',  # revision 7
+    'GET /api/v1/observer',            # broker hosts, users, errors (revision 10)
 }) | OWNER_PAGES
 
 # Reads too long for a query string (one read marker per conversation).

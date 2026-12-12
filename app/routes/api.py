@@ -266,7 +266,6 @@ _contacts_detailed_cache_timestamp = 0
 CONTACTS_DETAILED_CACHE_TTL = 60  # seconds
 
 
-ANALYZER_PLACEHOLDER = '{packetHash}'
 
 
 def get_channels_cached(force_refresh=False):
@@ -4574,17 +4573,16 @@ def set_default_region_api(region_id):
 
 # =============================================================================
 # Analyzers (user-configured MeshCore Analyzer services) — Settings > Analyzer tab
+# Validation and writes: app/services/analyzers.py (shared with /api/v1).
 # =============================================================================
 
-def _validate_analyzer_url_template(url_template: str):
-    """Return (ok, error_msg). Validates the template the frontend will substitute."""
-    if not url_template:
-        return False, 'URL is required'
-    if not (url_template.startswith('http://') or url_template.startswith('https://')):
-        return False, 'URL must start with http:// or https://'
-    if ANALYZER_PLACEHOLDER not in url_template:
-        return False, f'URL must contain the {ANALYZER_PLACEHOLDER} placeholder'
-    return True, None
+def _analyzer_error(e):
+    from app.services import analyzers
+    if isinstance(e, analyzers.AnalyzerNotFound):
+        return jsonify({'success': False, 'error': str(e)}), 404
+    if isinstance(e, analyzers.AnalyzerExists):
+        return jsonify({'success': False, 'error': str(e)}), 409
+    return jsonify({'success': False, 'error': str(e)}), 400
 
 
 @api_bp.route('/analyzers', methods=['GET'])
@@ -4606,28 +4604,21 @@ def list_analyzers_api():
 @api_bp.route('/analyzers', methods=['POST'])
 def create_analyzer_api():
     """Create a new analyzer. Body: {name, url_template}."""
+    from app.services import analyzers
     try:
         data = request.get_json() or {}
         name = (data.get('name') or '').strip()
         url_template = (data.get('url_template') or '').strip()
-
         if not name:
             return jsonify({'success': False, 'error': 'Name is required'}), 400
-        ok, err = _validate_analyzer_url_template(url_template)
-        if not ok:
-            return jsonify({'success': False, 'error': err}), 400
-
         db = _get_db()
         if not db:
             return jsonify({'success': False, 'error': 'Database not available'}), 500
-
-        import sqlite3
         try:
-            aid = db.create_analyzer(name, url_template)
-        except sqlite3.IntegrityError:
-            return jsonify({'success': False, 'error': f'Analyzer "{name}" already exists'}), 409
-
-        return jsonify({'success': True, 'analyzer': db.get_analyzer(aid)}), 201
+            row = analyzers.create(db, name, url_template)
+        except ValueError as e:
+            return _analyzer_error(e)
+        return jsonify({'success': True, 'analyzer': row}), 201
     except Exception as e:
         logger.error(f"Error creating analyzer: {e}")
         return jsonify({'success': False, 'error': str(e)}), 500
@@ -4636,37 +4627,19 @@ def create_analyzer_api():
 @api_bp.route('/analyzers/<int:analyzer_id>', methods=['PUT'])
 def update_analyzer_api(analyzer_id):
     """Update an analyzer. Body: {name?, url_template?, is_disabled?}."""
+    from app.services import analyzers
     try:
         db = _get_db()
         if not db:
             return jsonify({'success': False, 'error': 'Database not available'}), 500
-
-        if db.get_analyzer(analyzer_id) is None:
-            return jsonify({'success': False, 'error': 'Analyzer not found'}), 404
-
         data = request.get_json() or {}
-        name = data.get('name')
-        url_template = data.get('url_template')
-        is_disabled = data.get('is_disabled')
-
-        if name is not None:
-            name = name.strip()
-            if not name:
-                return jsonify({'success': False, 'error': 'Name cannot be empty'}), 400
-        if url_template is not None:
-            url_template = url_template.strip()
-            ok, err = _validate_analyzer_url_template(url_template)
-            if not ok:
-                return jsonify({'success': False, 'error': err}), 400
-
-        import sqlite3
         try:
-            db.update_analyzer(analyzer_id, name=name, url_template=url_template,
-                               is_disabled=is_disabled)
-        except sqlite3.IntegrityError:
-            return jsonify({'success': False, 'error': f'Analyzer "{name}" already exists'}), 409
-
-        return jsonify({'success': True, 'analyzer': db.get_analyzer(analyzer_id)}), 200
+            row = analyzers.update(db, analyzer_id, name=data.get('name'),
+                                   url_template=data.get('url_template'),
+                                   is_disabled=data.get('is_disabled'))
+        except (LookupError, ValueError) as e:
+            return _analyzer_error(e)
+        return jsonify({'success': True, 'analyzer': row}), 200
     except Exception as e:
         logger.error(f"Error updating analyzer: {e}")
         return jsonify({'success': False, 'error': str(e)}), 500
@@ -4675,15 +4648,15 @@ def update_analyzer_api(analyzer_id):
 @api_bp.route('/analyzers/<int:analyzer_id>', methods=['DELETE'])
 def delete_analyzer_api(analyzer_id):
     """Delete an analyzer."""
+    from app.services import analyzers
     try:
         db = _get_db()
         if not db:
             return jsonify({'success': False, 'error': 'Database not available'}), 500
-
-        if db.get_analyzer(analyzer_id) is None:
-            return jsonify({'success': False, 'error': 'Analyzer not found'}), 404
-
-        db.delete_analyzer(analyzer_id)
+        try:
+            analyzers.delete(db, analyzer_id)
+        except LookupError as e:
+            return _analyzer_error(e)
         return jsonify({'success': True}), 200
     except Exception as e:
         logger.error(f"Error deleting analyzer: {e}")
@@ -4693,11 +4666,12 @@ def delete_analyzer_api(analyzer_id):
 @api_bp.route('/analyzers/default', methods=['DELETE'])
 def clear_default_analyzer_api():
     """Clear the default-analyzer flag."""
+    from app.services import analyzers
     try:
         db = _get_db()
         if not db:
             return jsonify({'success': False, 'error': 'Database not available'}), 500
-        db.set_default_analyzer(None)
+        analyzers.set_default(db, None)
         return jsonify({'success': True}), 200
     except Exception as e:
         logger.error(f"Error clearing default analyzer: {e}")
@@ -4707,16 +4681,16 @@ def clear_default_analyzer_api():
 @api_bp.route('/analyzers/<int:analyzer_id>/default', methods=['POST'])
 def set_default_analyzer_api(analyzer_id):
     """Mark an analyzer as default. Clears any previous default in the same transaction."""
+    from app.services import analyzers
     try:
         db = _get_db()
         if not db:
             return jsonify({'success': False, 'error': 'Database not available'}), 500
-
-        if db.get_analyzer(analyzer_id) is None:
-            return jsonify({'success': False, 'error': 'Analyzer not found'}), 404
-
-        db.set_default_analyzer(analyzer_id)
-        return jsonify({'success': True, 'analyzer': db.get_analyzer(analyzer_id)}), 200
+        try:
+            row = analyzers.set_default(db, analyzer_id)
+        except LookupError as e:
+            return _analyzer_error(e)
+        return jsonify({'success': True, 'analyzer': row}), 200
     except Exception as e:
         logger.error(f"Error setting default analyzer: {e}")
         return jsonify({'success': False, 'error': str(e)}), 500
@@ -4724,6 +4698,7 @@ def set_default_analyzer_api(analyzer_id):
 
 # =============================================================================
 # Observer (MQTT packet capture) — Settings > Observer tab
+# Validation and writes: app/services/observer_config.py (shared with /api/v1).
 # =============================================================================
 
 def _get_observer():
@@ -4731,85 +4706,13 @@ def _get_observer():
     return getattr(current_app, 'observer_manager', None)
 
 
-def _observer_reload():
-    """Apply config changes without an app restart (runs on a daemon thread)."""
-    obs = _get_observer()
-    if obs:
-        obs.reload()
-
-
-def _observer_broker_view(row):
-    """Broker row for API responses — never exposes the stored password."""
-    from app import observer_auth
-    preset = observer_auth.get_preset(row.get('preset'))
-    return {
-        'id': row['id'],
-        'name': row['name'],
-        'preset': row.get('preset') or '',
-        'token_auth': bool(preset and preset.get('auth') == 'token'),
-        'host': preset['host'] if preset else row['host'],
-        'port': preset['port'] if preset else row['port'],
-        'username': row.get('username', ''),
-        'has_password': bool(row.get('password')),
-        'use_tls': bool(row.get('use_tls')),
-        'tls_verify': bool(row.get('tls_verify', 1)),
-        'is_disabled': bool(row.get('is_disabled')),
-    }
-
-
-def _validate_observer_broker_fields(data, partial=False):
-    """Return (fields, error). Validates and normalizes broker fields from JSON.
-
-    ``preset``: an id from app/observer_auth.py PRESETS fills host, port and
-    TLS and clears username/password (the preset logs in by itself); ''
-    makes the broker a typed-in one again.
-    """
-    from app import observer_auth
-    fields = {}
-    if data.get('preset'):
-        preset = observer_auth.get_preset(data.get('preset'))
-        if not preset:
-            return None, f"Unknown preset '{data.get('preset')}'"
-        name = (data.get('name') or '').strip() or preset['label']
-        if 'name' in data or not partial:
-            fields['name'] = name
-        fields.update(preset=data['preset'], host=preset['host'], port=preset['port'],
-                      username='', password='', use_tls=bool(preset.get('tls')),
-                      tls_verify=True)
-        if 'is_disabled' in data:
-            fields['is_disabled'] = bool(data.get('is_disabled'))
-        return fields, None
-    if 'preset' in data:
-        fields['preset'] = ''
-    if 'name' in data or not partial:
-        name = (data.get('name') or '').strip()
-        if not name:
-            return None, 'Name is required'
-        fields['name'] = name
-    if 'host' in data or not partial:
-        host = (data.get('host') or '').strip()
-        if not host:
-            return None, 'Host is required'
-        fields['host'] = host
-    if 'port' in data or not partial:
-        try:
-            port = int(data.get('port') or 1883)
-        except (TypeError, ValueError):
-            return None, 'Port must be a number'
-        if not 1 <= port <= 65535:
-            return None, 'Port must be between 1 and 65535'
-        fields['port'] = port
-    if 'username' in data:
-        fields['username'] = (data.get('username') or '').strip()
-    if 'password' in data:
-        # Present key with empty string clears the password; absent key
-        # leaves it unchanged (the API never returns passwords, so the
-        # edit form can't round-trip them).
-        fields['password'] = data.get('password') or ''
-    for flag in ('use_tls', 'tls_verify', 'is_disabled'):
-        if flag in data:
-            fields[flag] = bool(data.get(flag))
-    return fields, None
+def _observer_error(e):
+    from app.services import observer_config
+    if isinstance(e, observer_config.BrokerNotFound):
+        return jsonify({'success': False, 'error': str(e)}), 404
+    if isinstance(e, observer_config.BrokerExists):
+        return jsonify({'success': False, 'error': str(e)}), 409
+    return jsonify({'success': False, 'error': str(e)}), 400
 
 
 @api_bp.route('/observer/settings', methods=['GET'])
@@ -4828,36 +4731,16 @@ def get_observer_settings_api():
 @api_bp.route('/observer/settings', methods=['POST'])
 def save_observer_settings_api():
     """Update observer settings (partial). Body: {enabled?, iata?, advert_interval_hours?}."""
+    from app.services import observer_config
     try:
         obs = _get_observer()
         db = _get_db()
         if not obs or not db:
             return jsonify({'success': False, 'error': 'Observer not available'}), 500
-
-        data = request.get_json() or {}
-        settings = obs.get_settings()
-
-        if 'enabled' in data:
-            settings['enabled'] = bool(data.get('enabled'))
-        if 'iata' in data:
-            iata = (data.get('iata') or '').strip().lower()
-            if iata and not re.fullmatch(r'[a-z]{3}', iata):
-                return jsonify({'success': False,
-                                'error': 'IATA must be empty or exactly 3 letters'}), 400
-            settings['iata'] = iata
-        if 'advert_interval_hours' in data:
-            try:
-                hours = int(data.get('advert_interval_hours') or 0)
-            except (TypeError, ValueError):
-                return jsonify({'success': False,
-                                'error': 'Advert interval must be a number'}), 400
-            if not 0 <= hours <= 8760:
-                return jsonify({'success': False,
-                                'error': 'Advert interval must be 0-8760 hours'}), 400
-            settings['advert_interval_hours'] = hours
-
-        db.set_setting_json(obs.SETTINGS_KEY, settings)
-        _observer_reload()
+        try:
+            settings = observer_config.save_settings(db, obs, request.get_json() or {})
+        except ValueError as e:
+            return _observer_error(e)
         return jsonify({'success': True, 'settings': settings}), 200
     except Exception as e:
         logger.error(f"Error saving observer settings: {e}")
@@ -4867,11 +4750,12 @@ def save_observer_settings_api():
 @api_bp.route('/observer/brokers', methods=['GET'])
 def list_observer_brokers_api():
     """List configured MQTT brokers (passwords omitted)."""
+    from app.services import observer_config
     try:
         db = _get_db()
         if not db:
             return jsonify({'success': False, 'error': 'Database not available'}), 500
-        brokers = [_observer_broker_view(r) for r in db.list_observer_brokers()]
+        brokers = [observer_config.broker_view(r) for r in db.list_observer_brokers()]
         return jsonify({'success': True, 'brokers': brokers}), 200
     except Exception as e:
         logger.error(f"Error listing observer brokers: {e}")
@@ -4882,32 +4766,16 @@ def list_observer_brokers_api():
 def create_observer_broker_api():
     """Create a broker. Body: {name, host, port?, username?, password?, use_tls?, tls_verify?}
     or {preset, name?} for a preset broker (app/observer_auth.py)."""
+    from app.services import observer_config
     try:
         db = _get_db()
         if not db:
             return jsonify({'success': False, 'error': 'Database not available'}), 500
-
-        data = request.get_json() or {}
-        fields, err = _validate_observer_broker_fields(data, partial=False)
-        if err:
-            return jsonify({'success': False, 'error': err}), 400
-
-        import sqlite3
         try:
-            bid = db.create_observer_broker(
-                fields['name'], fields['host'], fields['port'],
-                username=fields.get('username', ''),
-                password=fields.get('password', ''),
-                use_tls=fields.get('use_tls', False),
-                tls_verify=fields.get('tls_verify', True),
-                preset=fields.get('preset') or None)
-        except sqlite3.IntegrityError:
-            return jsonify({'success': False,
-                            'error': f'Broker "{fields["name"]}" already exists'}), 409
-
-        _observer_reload()
-        return jsonify({'success': True,
-                        'broker': _observer_broker_view(db.get_observer_broker(bid))}), 201
+            row = observer_config.create_broker(db, _get_observer(), request.get_json() or {})
+        except ValueError as e:
+            return _observer_error(e)
+        return jsonify({'success': True, 'broker': observer_config.broker_view(row)}), 201
     except Exception as e:
         logger.error(f"Error creating observer broker: {e}")
         return jsonify({'success': False, 'error': str(e)}), 500
@@ -4916,29 +4784,17 @@ def create_observer_broker_api():
 @api_bp.route('/observer/brokers/<int:broker_id>', methods=['PUT'])
 def update_observer_broker_api(broker_id):
     """Update a broker (partial). Omitted password stays unchanged, '' clears it."""
+    from app.services import observer_config
     try:
         db = _get_db()
         if not db:
             return jsonify({'success': False, 'error': 'Database not available'}), 500
-
-        if db.get_observer_broker(broker_id) is None:
-            return jsonify({'success': False, 'error': 'Broker not found'}), 404
-
-        data = request.get_json() or {}
-        fields, err = _validate_observer_broker_fields(data, partial=True)
-        if err:
-            return jsonify({'success': False, 'error': err}), 400
-
-        import sqlite3
         try:
-            db.update_observer_broker(broker_id, **fields)
-        except sqlite3.IntegrityError:
-            return jsonify({'success': False,
-                            'error': f'Broker "{fields.get("name")}" already exists'}), 409
-
-        _observer_reload()
-        return jsonify({'success': True,
-                        'broker': _observer_broker_view(db.get_observer_broker(broker_id))}), 200
+            row = observer_config.update_broker(db, _get_observer(), broker_id,
+                                                request.get_json() or {})
+        except (LookupError, ValueError) as e:
+            return _observer_error(e)
+        return jsonify({'success': True, 'broker': observer_config.broker_view(row)}), 200
     except Exception as e:
         logger.error(f"Error updating observer broker: {e}")
         return jsonify({'success': False, 'error': str(e)}), 500
@@ -4947,16 +4803,15 @@ def update_observer_broker_api(broker_id):
 @api_bp.route('/observer/brokers/<int:broker_id>', methods=['DELETE'])
 def delete_observer_broker_api(broker_id):
     """Delete a broker."""
+    from app.services import observer_config
     try:
         db = _get_db()
         if not db:
             return jsonify({'success': False, 'error': 'Database not available'}), 500
-
-        if db.get_observer_broker(broker_id) is None:
-            return jsonify({'success': False, 'error': 'Broker not found'}), 404
-
-        db.delete_observer_broker(broker_id)
-        _observer_reload()
+        try:
+            observer_config.delete_broker(db, _get_observer(), broker_id)
+        except LookupError as e:
+            return _observer_error(e)
         return jsonify({'success': True}), 200
     except Exception as e:
         logger.error(f"Error deleting observer broker: {e}")

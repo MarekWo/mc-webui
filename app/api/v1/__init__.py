@@ -26,5 +26,6 @@ from app.api.v1 import search  # noqa: E402,F401
 from app.api.v1 import settings  # noqa: E402,F401
 from app.api.v1 import rooms  # noqa: E402,F401
 from app.api.v1 import repeaters  # noqa: E402,F401
+from app.api.v1 import observer  # noqa: E402,F401  (revision 10)
 
 errors.install_blueprint(api_v1_bp)

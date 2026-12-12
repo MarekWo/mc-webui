@@ -90,6 +90,6 @@ def cases(Case):
         Case('GET', f'{V1}/analyzers', 200, 'viewer', setup=_analyzers,
              check=lambda ctx, b: {'id': ctx.vars['analyzer'], 'name': 'One',
                                    'url_template': 'https://a.example/{packetHash}',
-                                   'is_default': True} in b['analyzers']
+                                   'is_default': True, 'is_disabled': False} in b['analyzers']
              and 'Off' not in [a['name'] for a in b['analyzers']]),
     ]

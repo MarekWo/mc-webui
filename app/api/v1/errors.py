@@ -23,6 +23,8 @@ from werkzeug.exceptions import HTTPException
 
 from app.auth.service import AuthError
 from app.radio.commands import NotConnected, RadioError, RadioRejected, RadioTimeout, WrongThread
+from app.services.analyzers import AnalyzerExists
+from app.services.invalid import InvalidField
 from app.services.base import RadioBusy
 from app.services.channels import (ChannelChanged, ChannelExists, KeyUnknown, NoFreeSlot,
                                    ProtectedChannel)
@@ -32,6 +34,7 @@ from app.services.contact_admin import (ContactExists, ContactHidden, ContactsFu
                                         TooManyPaths)
 from app.services.messaging import FirmwareTooOld, NotResendable
 from app.services.notify_profiles import ProfileExists, TooManyProfiles
+from app.services.observer_config import BrokerExists
 from app.services.operations import NotCancellable, OperationCancelled, TooManyOperations
 from app.services.paths import NoAdvertPath
 from app.services.regions import RegionExists, RegionNotFound
@@ -64,6 +67,8 @@ EXCEPTIONS = {
     NotCancellable: (409, 'not_cancellable', None, 0),
     OperationCancelled: (409, 'cancelled', 'the operation was cancelled', 0),
     RegionExists: (409, 'conflict', None, 0),
+    AnalyzerExists: (409, 'conflict', None, 0),
+    BrokerExists: (409, 'conflict', None, 0),
     RegionMoveRefused: (409, 'conflict', None, 0),
     LoginRequired: (409, 'login_required', None, 0),
     AdminRequired: (409, 'admin_required', None, 0),
@@ -175,7 +180,11 @@ def error_for(exc: BaseException):
     status, code, message, retry = status_for(exc)
     if status >= 500 and not isinstance(exc, HTTPException):
         logger.exception("%s %s failed", request.method, request.path)
-    resp = error(code, status, message, retry)
+    extra = {}
+    if isinstance(exc, (InvalidField, AnalyzerExists, BrokerExists)):
+        # revision 10: the field at fault and a stable reason
+        extra = {'field': exc.field, 'reason': exc.reason}
+    resp = error(code, status, message, retry, **extra)
     if isinstance(exc, HTTPException) and exc.code == 405 and getattr(exc, 'valid_methods', None):
         resp.headers['Allow'] = ', '.join(exc.valid_methods)
     return resp

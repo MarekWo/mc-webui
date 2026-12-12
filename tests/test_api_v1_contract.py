@@ -732,7 +732,8 @@ CASES = [
 ]
 
 from tests import (v1_cases_channels, v1_cases_contacts, v1_cases_device,  # noqa: E402
-                   v1_cases_messages, v1_cases_repeaters, v1_cases_search)
+                   v1_cases_messages, v1_cases_observer, v1_cases_repeaters,
+                   v1_cases_search)
 
 CASES += v1_cases_messages.cases(Case)
 CASES += v1_cases_channels.cases(Case)
@@ -740,6 +741,7 @@ CASES += v1_cases_contacts.cases(Case)
 CASES += v1_cases_device.cases(Case)
 CASES += v1_cases_search.cases(Case)
 CASES += v1_cases_repeaters.cases(Case)
+CASES += v1_cases_observer.cases(Case)
 
 # (operationId, status): why no case drives it
 NOT_COVERED = {

@@ -94,6 +94,12 @@ SCHEMAS = {
                     'channel that is there'},
         'stored': {'type': 'boolean', 'description': 'On an error of PATCH /contacts/{public_key}: '
                    'true when the switches are stored and only the radio failed'},
+        'field': {'type': 'string', 'description': 'Revision 10, on a 400 invalid_request or '
+                  '409 conflict of the analyzer and observer writes: the body field at fault'},
+        'reason': {'type': 'string', 'description': 'Revision 10, with field: why, stable '
+                   'snake_case (required, invalid_type, invalid, out_of_range, unknown, '
+                   'invalid_scheme, missing_placeholder, taken; more may come). Show your '
+                   'own text for the pair, message otherwise'},
     }, required=['code', 'message'])}),
     'ServerInfo': obj({
         'name': S,
@@ -870,7 +876,8 @@ WS_PROTOCOL = '''A WebSocket (JSON text frames). Not callable as plain HTTP (400
    with its cursor), then {"type": "caught_up", "cursor", "mode": "notify",
    "ping_interval": <s>}. Live: one notify frame per alert, sent once the
    message is stored (each with its cursor), and nothing else unasked: no
-   event, operation, operation.result or device_status frames. A ping is
+   event, operation, operation.result, device_status or observer_status
+   frames. A ping is
    answered {"type": "pong", "cursor": <cursor>}: the position the alerts
    have been sent up to, so a quiet socket keeps a fresh resume point.
    Resuming from the newest cursor received gives every alert exactly once
@@ -918,6 +925,12 @@ WS_PROTOCOL = '''A WebSocket (JSON text frames). Not callable as plain HTTP (400
    {"type": "operation.result", "operation": <OperationWithResult>} (never for
    sensitive kinds: read those with GET /operations/{id});
    {"type": "device_status", "status": {"connected": <bool>}};
+   revision 10 (feature ws.observer_status), owners only: {"type":
+   "observer_status", "status": <ObserverLive> plus "brokers": [{"id",
+   "connected", "last_error"}]} when the MQTT observer's state changes
+   (not for the packet counters alone; at most every 2 s). Live only, no
+   replay: read GET /observer when its screen opens and after a reconnect;
+   brokers not in the frame are not running (disabled or the observer off);
    {"type": "notify", "notify": <NotifyFrame>} for an incoming message that
    calls for attention (R17: decided on the server from the channel's mute
    and notification profile; every DM; room posts unless the room is muted
@@ -953,6 +966,7 @@ from app.api.v1 import openapi_contacts  # noqa: E402,F401
 from app.api.v1 import openapi_device  # noqa: E402,F401
 from app.api.v1 import openapi_search  # noqa: E402,F401
 from app.api.v1 import openapi_repeaters  # noqa: E402,F401
+from app.api.v1 import openapi_observer  # noqa: E402,F401
 
 
 def build() -> dict:

@@ -15,6 +15,10 @@ read marker) may follow; its handler reads them from the event log. It gets
 no live ``notify``, operation or device-status frames; only a
 ``notify_settings`` frame when its device's switches change (revision 5).
 
+``observer_status`` (revision 10): the observer's live state, to owners that
+are not in notify mode, only when something but the packet counters changed
+(the observer publishes at most every 2 s while packets flow).
+
 No Flask here. Event rendering and the viewer filter are injected
 (app/services/sync.py), so this module stays testable without sockets.
 """
@@ -31,7 +35,8 @@ CLOSE_SHUTDOWN = 1001
 
 OPERATION_TOPICS = ('operation.started', 'operation.progress', 'operation.finished')
 NOTIFY_TOPIC = 'notify'
-TOPICS = ('sync.event', 'device_status', NOTIFY_TOPIC) + OPERATION_TOPICS
+OBSERVER_TOPIC = 'observer_status'
+TOPICS = ('sync.event', 'device_status', NOTIFY_TOPIC, OBSERVER_TOPIC) + OPERATION_TOPICS
 
 # Payload key (bool) of a notify for owners only; mirrors app.events.bus.
 _OWNER_ONLY = 'owner_only'
@@ -113,6 +118,18 @@ def notify_settings_frame(client: 'WsClient') -> dict:
     return {'type': 'notify_settings', 'notify_settings': notify_settings(client)}
 
 
+def observer_frame(payload: dict) -> dict:
+    """The allow-listed body of an observer_status frame (ObserverManager._live_status)."""
+    from app.api.v1.dto import observer_live
+    status = observer_live(payload)
+    status['brokers'] = [{
+        'id': b.get('id'),
+        'connected': bool(b.get('connected')),
+        'last_error': b.get('last_error') if isinstance(b.get('last_error'), str) else None,
+    } for b in payload.get('brokers') or () if isinstance(b, dict)]
+    return status
+
+
 def _default_render(event: dict) -> Tuple[Optional[str], Optional[int], dict]:
     return event.get('log'), event.get('seq'), {k: v for k, v in event.items() if k != 'seq'}
 
@@ -132,6 +149,7 @@ class WsHub:
         self._lock = threading.Lock()
         self._subs = []
         self._registered = 0
+        self._observer_last = None     # what the last observer_status frame said
 
     # -- wiring ------------------------------------------------------------
 
@@ -212,6 +230,24 @@ class WsHub:
             for c in self.clients():
                 if not c.notify_only:
                     c.offer((None, None, frame))
+        elif topic == OBSERVER_TOPIC:
+            self._fan_observer(payload)
+
+    def _fan_observer(self, payload: dict) -> None:
+        """Owners only: broker hosts' errors and the radio's identity."""
+        if not isinstance(payload, dict):
+            return
+        status = observer_frame(payload)
+        key = json.dumps({k: v for k, v in status.items()
+                          if k not in ('packets_seen', 'packets_published')}, sort_keys=True)
+        with self._lock:
+            if key == self._observer_last:
+                return
+            self._observer_last = key
+        frame = json.dumps({'type': 'observer_status', 'status': status}, default=str)
+        for c in self.clients():
+            if c.role == 'owner' and not c.notify_only:
+                c.offer((None, None, frame))
 
     def _fan_event(self, event: dict) -> None:
         log_id, seq, public = self._render(event)

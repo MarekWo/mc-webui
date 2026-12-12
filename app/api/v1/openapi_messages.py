@@ -28,9 +28,12 @@ SCHEMAS.update({
         'id': I, 'name': S,
         'url_template': {**S, 'description': 'Replace {packetHash} with packet_hash'},
         'is_default': B,
-    }),
+        'is_disabled': {**B, 'description': 'Revision 10. Always false but with '
+                        'include_disabled (owners)'},
+    }, optional=('is_disabled',)),
     'AnalyzerList': obj({'analyzers': {**array(ref('Analyzer')),
-                                       'description': 'The enabled ones'}}),
+                                       'description': 'The enabled ones, sorted by name '
+                                       '(case ignored)'}}),
 })
 
 MESSAGE_ID = {'message_id': {'type': 'string', 'description': 'cm:<n> | dm:<n>'}}
@@ -51,6 +54,10 @@ op('POST', f'{V1}/messages/{{message_id}}/resend', 'resendMessage',
                'as for sendMessage.')['requestBody']['required'] = False
 op('GET', f'{V1}/analyzers', 'listAnalyzers', 'Packet analyzer links', tag='conversations',
    role='viewer', ok=(200, 'AnalyzerList'),
+   query={'include_disabled': ({'type': 'boolean'},
+                               'Revision 10, owners: the switched-off ones too (with '
+                               'is_disabled), for Settings > Analyzer. Ignored for viewers')},
    description='Enabled ones only: an analyzer switched off in the web UI is not listed. '
                'Owners learn of changes from analyzer.* events; viewers read it again when '
-               'needed.')
+               'needed. Writes (revision 10, feature analyzers.write): POST /analyzers, '
+               'PATCH and DELETE /analyzers/{analyzer_id}, PUT and DELETE /analyzers/default.')

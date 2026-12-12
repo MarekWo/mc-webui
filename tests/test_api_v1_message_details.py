@@ -591,4 +591,4 @@ def test_analyzers(client, db):
     db.update_analyzer(off, is_disabled=True)
     assert client.get('/api/v1/analyzers').get_json() == {'analyzers': [
         {'id': one, 'name': 'B', 'url_template': 'https://b.example/{packetHash}',
-         'is_default': True}]}
+         'is_default': True, 'is_disabled': False}]}

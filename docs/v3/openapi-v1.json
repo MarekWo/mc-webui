@@ -21,6 +21,10 @@
           "is_default": {
             "type": "boolean"
           },
+          "is_disabled": {
+            "description": "Revision 10. Always false but with include_disabled (owners)",
+            "type": "boolean"
+          },
           "name": {
             "type": "string"
           },
@@ -37,10 +41,54 @@
         ],
         "type": "object"
       },
+      "AnalyzerCreate": {
+        "properties": {
+          "is_disabled": {
+            "description": "Default false",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "Unique (case ignored); trimmed, not empty",
+            "type": "string"
+          },
+          "url_template": {
+            "description": "http:// or https://, with the {packetHash} placeholder",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "url_template"
+        ],
+        "type": "object"
+      },
+      "AnalyzerDefault": {
+        "properties": {
+          "id": {
+            "description": "The analyzer to make the default (the previous one stops being it)",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "AnalyzerEnvelope": {
+        "properties": {
+          "analyzer": {
+            "$ref": "#/components/schemas/Analyzer"
+          }
+        },
+        "required": [
+          "analyzer"
+        ],
+        "type": "object"
+      },
       "AnalyzerList": {
         "properties": {
           "analyzers": {
-            "description": "The enabled ones",
+            "description": "The enabled ones, sorted by name (case ignored)",
             "items": {
               "$ref": "#/components/schemas/Analyzer"
             },
@@ -50,6 +98,21 @@
         "required": [
           "analyzers"
         ],
+        "type": "object"
+      },
+      "AnalyzerUpdate": {
+        "description": "Absent fields are unchanged",
+        "properties": {
+          "is_disabled": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "url_template": {
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "AuthSettings": {
@@ -1395,8 +1458,16 @@
                 "description": "Stable machine-readable code, snake_case",
                 "type": "string"
               },
+              "field": {
+                "description": "Revision 10, on a 400 invalid_request or 409 conflict of the analyzer and observer writes: the body field at fault",
+                "type": "string"
+              },
               "message": {
                 "description": "Human-readable, may change",
+                "type": "string"
+              },
+              "reason": {
+                "description": "Revision 10, with field: why, stable snake_case (required, invalid_type, invalid, out_of_range, unknown, invalid_scheme, missing_placeholder, taken; more may come). Show your own text for the pair, message otherwise",
                 "type": "string"
               },
               "required_role": {
@@ -1986,6 +2057,398 @@
             "type": "boolean"
           }
         },
+        "type": "object"
+      },
+      "Observer": {
+        "properties": {
+          "brokers": {
+            "items": {
+              "$ref": "#/components/schemas/ObserverBroker"
+            },
+            "type": "array"
+          },
+          "presets": {
+            "description": "Brokers the server knows how to log in to; the list grows with server releases",
+            "items": {
+              "$ref": "#/components/schemas/ObserverPreset"
+            },
+            "type": "array"
+          },
+          "settings": {
+            "$ref": "#/components/schemas/ObserverSettings"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ObserverStatus"
+          }
+        },
+        "required": [
+          "brokers",
+          "presets",
+          "settings",
+          "status"
+        ],
+        "type": "object"
+      },
+      "ObserverBroker": {
+        "properties": {
+          "connected": {
+            "description": "Live, when read",
+            "type": "boolean"
+          },
+          "has_password": {
+            "description": "A password is stored. It is never returned",
+            "type": "boolean"
+          },
+          "host": {
+            "description": "The preset's for a preset broker",
+            "type": "string"
+          },
+          "id": {
+            "type": "integer"
+          },
+          "is_disabled": {
+            "type": "boolean"
+          },
+          "last_error": {
+            "description": "The last connection or login failure, in English, for display; null: none",
+            "nullable": true,
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "port": {
+            "nullable": true,
+            "type": "integer"
+          },
+          "preset": {
+            "description": "The preset id (see presets); null: a broker typed in by hand",
+            "nullable": true,
+            "type": "string"
+          },
+          "tls_verify": {
+            "type": "boolean"
+          },
+          "token_auth": {
+            "description": "Logs in with a token the radio signs (the preset's auth is token); username and password are not used",
+            "type": "boolean"
+          },
+          "use_tls": {
+            "type": "boolean"
+          },
+          "username": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "connected",
+          "has_password",
+          "host",
+          "id",
+          "is_disabled",
+          "last_error",
+          "name",
+          "port",
+          "preset",
+          "tls_verify",
+          "token_auth",
+          "use_tls",
+          "username"
+        ],
+        "type": "object"
+      },
+      "ObserverBrokerCreate": {
+        "properties": {
+          "host": {
+            "description": "Required without a preset",
+            "type": "string"
+          },
+          "is_disabled": {
+            "type": "boolean"
+          },
+          "name": {
+            "description": "Unique. Required without a preset; with one it defaults to the preset's label",
+            "type": "string"
+          },
+          "password": {
+            "description": "Write-only",
+            "nullable": true,
+            "type": "string"
+          },
+          "port": {
+            "description": "1..65535, default 1883",
+            "type": "integer"
+          },
+          "preset": {
+            "description": "A preset id from GET /observer presets: host, port and TLS are the preset's and username/password are cleared (the other fields but name and is_disabled are ignored). Unknown: 400",
+            "nullable": true,
+            "type": "string"
+          },
+          "tls_verify": {
+            "description": "Default true",
+            "type": "boolean"
+          },
+          "use_tls": {
+            "description": "Default false",
+            "type": "boolean"
+          },
+          "username": {
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "ObserverBrokerEnvelope": {
+        "properties": {
+          "broker": {
+            "$ref": "#/components/schemas/ObserverBroker"
+          }
+        },
+        "required": [
+          "broker"
+        ],
+        "type": "object"
+      },
+      "ObserverBrokerList": {
+        "properties": {
+          "brokers": {
+            "items": {
+              "$ref": "#/components/schemas/ObserverBroker"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "brokers"
+        ],
+        "type": "object"
+      },
+      "ObserverBrokerUpdate": {
+        "description": "Absent fields are unchanged",
+        "properties": {
+          "host": {
+            "type": "string"
+          },
+          "is_disabled": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "password": {
+            "description": "Absent: unchanged; empty or null: cleared",
+            "nullable": true,
+            "type": "string"
+          },
+          "port": {
+            "type": "integer"
+          },
+          "preset": {
+            "description": "A preset id makes it that preset's broker (as on create); empty or null makes it a typed-in broker again (then send host and the rest too)",
+            "nullable": true,
+            "type": "string"
+          },
+          "tls_verify": {
+            "type": "boolean"
+          },
+          "use_tls": {
+            "type": "boolean"
+          },
+          "username": {
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "ObserverLive": {
+        "properties": {
+          "enabled": {
+            "description": "As the manager applied it (may trail settings for a moment after a change)",
+            "type": "boolean"
+          },
+          "origin": {
+            "description": "The radio name packets are published under",
+            "nullable": true,
+            "type": "string"
+          },
+          "origin_id": {
+            "description": "The radio public key (64 hex, uppercase)",
+            "nullable": true,
+            "type": "string"
+          },
+          "packets_published": {
+            "type": "integer"
+          },
+          "packets_seen": {
+            "description": "Since the server started",
+            "type": "integer"
+          },
+          "reason": {
+            "description": "Why nothing is published, in English, for display: disabled, waiting for device connection, no active brokers configured; null: publishing",
+            "nullable": true,
+            "type": "string"
+          },
+          "running": {
+            "description": "Broker clients are started",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled",
+          "origin",
+          "origin_id",
+          "packets_published",
+          "packets_seen",
+          "reason",
+          "running"
+        ],
+        "type": "object"
+      },
+      "ObserverPreset": {
+        "properties": {
+          "approval_contact": {
+            "description": "Who to ask when the service keeps the radio's key waiting for approval. Optional data: null or absent when the service needs no contact; a refused login shows in last_error",
+            "nullable": true,
+            "type": "string"
+          },
+          "auth": {
+            "description": "token: logs in with a token the radio signs. Other values may come",
+            "type": "string"
+          },
+          "host": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "port": {
+            "nullable": true,
+            "type": "integer"
+          },
+          "requires_iata": {
+            "description": "Publishing to it needs settings.iata",
+            "type": "boolean"
+          },
+          "url": {
+            "description": "Web page of the service behind the broker",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "auth",
+          "host",
+          "id",
+          "label",
+          "port",
+          "requires_iata",
+          "url"
+        ],
+        "type": "object"
+      },
+      "ObserverSettings": {
+        "properties": {
+          "advert_interval_hours": {
+            "description": "Send a flood advert every so many hours while enabled; 0: never (0..8760)",
+            "type": "integer"
+          },
+          "enabled": {
+            "description": "Capture packets and publish them to the brokers",
+            "type": "boolean"
+          },
+          "iata": {
+            "description": "Three lowercase letters (airport code of the area) or empty. Brokers whose preset requires_iata need it",
+            "type": "string"
+          }
+        },
+        "required": [
+          "advert_interval_hours",
+          "enabled",
+          "iata"
+        ],
+        "type": "object"
+      },
+      "ObserverSettingsEnvelope": {
+        "properties": {
+          "settings": {
+            "$ref": "#/components/schemas/ObserverSettings"
+          }
+        },
+        "required": [
+          "settings"
+        ],
+        "type": "object"
+      },
+      "ObserverSettingsUpdate": {
+        "description": "Absent fields are unchanged",
+        "properties": {
+          "advert_interval_hours": {
+            "description": "0..8760",
+            "type": "integer"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "iata": {
+            "description": "Trimmed and lowercased; empty or 3 letters",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "ObserverStatus": {
+        "properties": {
+          "enabled": {
+            "description": "As the manager applied it (may trail settings for a moment after a change)",
+            "type": "boolean"
+          },
+          "last_advert_at": {
+            "description": "Unix seconds of the last observer advert; null: none yet",
+            "nullable": true,
+            "type": "integer"
+          },
+          "origin": {
+            "description": "The radio name packets are published under",
+            "nullable": true,
+            "type": "string"
+          },
+          "origin_id": {
+            "description": "The radio public key (64 hex, uppercase)",
+            "nullable": true,
+            "type": "string"
+          },
+          "packets_published": {
+            "type": "integer"
+          },
+          "packets_seen": {
+            "description": "Since the server started",
+            "type": "integer"
+          },
+          "reason": {
+            "description": "Why nothing is published, in English, for display: disabled, waiting for device connection, no active brokers configured; null: publishing",
+            "nullable": true,
+            "type": "string"
+          },
+          "running": {
+            "description": "Broker clients are started",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled",
+          "last_advert_at",
+          "origin",
+          "origin_id",
+          "packets_published",
+          "packets_seen",
+          "reason",
+          "running"
+        ],
         "type": "object"
       },
       "OpenApiDocument": {
@@ -4829,8 +5292,19 @@
   "paths": {
     "/api/v1/analyzers": {
       "get": {
-        "description": "Enabled ones only: an analyzer switched off in the web UI is not listed. Owners learn of changes from analyzer.* events; viewers read it again when needed.",
+        "description": "Enabled ones only: an analyzer switched off in the web UI is not listed. Owners learn of changes from analyzer.* events; viewers read it again when needed. Writes (revision 10, feature analyzers.write): POST /analyzers, PATCH and DELETE /analyzers/{analyzer_id}, PUT and DELETE /analyzers/default.",
         "operationId": "listAnalyzers",
+        "parameters": [
+          {
+            "description": "Revision 10, owners: the switched-off ones too (with is_disabled), for Settings > Analyzer. Ignored for viewers",
+            "in": "query",
+            "name": "include_disabled",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -4854,6 +5328,294 @@
           "conversations"
         ],
         "x-mc-role": "viewer"
+      },
+      "post": {
+        "description": "Revision 10 (feature analyzers.write). 400: a missing or bad field. 409 conflict: the name is taken. An analyzer.changed event follows.",
+        "operationId": "createAnalyzer",
+        "parameters": [
+          {
+            "description": "Public key of the radio this write is meant for; another radio: 409 radio_changed, nothing is done",
+            "in": "header",
+            "name": "X-MC-Radio",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnalyzerCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalyzerEnvelope"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Add a packet analyzer link",
+        "tags": [
+          "settings"
+        ],
+        "x-mc-role": "owner"
+      }
+    },
+    "/api/v1/analyzers/default": {
+      "delete": {
+        "description": "Revision 10. Answers all analyzers, switched-off ones included.",
+        "operationId": "clearDefaultAnalyzer",
+        "parameters": [
+          {
+            "description": "Public key of the radio this write is meant for; another radio: 409 radio_changed, nothing is done",
+            "in": "header",
+            "name": "X-MC-Radio",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalyzerList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "No default analyzer",
+        "tags": [
+          "settings"
+        ],
+        "x-mc-role": "owner"
+      },
+      "put": {
+        "description": "Revision 10. At most one is the default. Answers all analyzers, switched-off ones included.",
+        "operationId": "setDefaultAnalyzer",
+        "parameters": [
+          {
+            "description": "Public key of the radio this write is meant for; another radio: 409 radio_changed, nothing is done",
+            "in": "header",
+            "name": "X-MC-Radio",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnalyzerDefault"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalyzerList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Choose the default analyzer",
+        "tags": [
+          "settings"
+        ],
+        "x-mc-role": "owner"
+      }
+    },
+    "/api/v1/analyzers/{analyzer_id}": {
+      "delete": {
+        "description": "Revision 10. Answers all analyzers, switched-off ones included.",
+        "operationId": "deleteAnalyzer",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "analyzer_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Public key of the radio this write is meant for; another radio: 409 radio_changed, nothing is done",
+            "in": "header",
+            "name": "X-MC-Radio",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalyzerList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Remove an analyzer",
+        "tags": [
+          "settings"
+        ],
+        "x-mc-role": "owner"
+      },
+      "patch": {
+        "description": "Revision 10. 409 conflict: the name is taken. A switched-off analyzer keeps is_default but is not offered for message links.",
+        "operationId": "updateAnalyzer",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "analyzer_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Public key of the radio this write is meant for; another radio: 409 radio_changed, nothing is done",
+            "in": "header",
+            "name": "X-MC-Radio",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnalyzerUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalyzerEnvelope"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Rename, change the link or switch an analyzer on or off",
+        "tags": [
+          "settings"
+        ],
+        "x-mc-role": "owner"
       }
     },
     "/api/v1/auth/demo-device": {
@@ -8383,6 +9145,281 @@
         "x-mc-role": "viewer"
       }
     },
+    "/api/v1/observer": {
+      "get": {
+        "description": "Revision 10 (feature observer). The web UI's Settings > Observer. Live state: the observer_status frame of /ws (owners, revision 10) carries the ObserverLive fields and per broker id, connected and last_error, when they change (not the packet counters alone); no replay, so read this when a screen opens and after a reconnect. Configuration changes come as events: observer_broker.changed and .removed (id: the broker id), setting.changed with id observer_settings. Passwords and tokens are never returned (has_password).",
+        "operationId": "getObserver",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Observer"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "The MQTT observer: settings, live status, brokers and presets",
+        "tags": [
+          "settings"
+        ],
+        "x-mc-role": "owner"
+      }
+    },
+    "/api/v1/observer/brokers": {
+      "post": {
+        "description": "Revision 10. A preset ({\"preset\": \"<id>\"}) or a broker typed in by hand (name, host...). 409 conflict: the name is taken. It connects in the background: watch connected and last_error.",
+        "operationId": "createObserverBroker",
+        "parameters": [
+          {
+            "description": "Public key of the radio this write is meant for; another radio: 409 radio_changed, nothing is done",
+            "in": "header",
+            "name": "X-MC-Radio",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ObserverBrokerCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObserverBrokerEnvelope"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Add an MQTT broker",
+        "tags": [
+          "settings"
+        ],
+        "x-mc-role": "owner"
+      }
+    },
+    "/api/v1/observer/brokers/{broker_id}": {
+      "delete": {
+        "description": "Revision 10. Answers the brokers left.",
+        "operationId": "deleteObserverBroker",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "broker_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Public key of the radio this write is meant for; another radio: 409 radio_changed, nothing is done",
+            "in": "header",
+            "name": "X-MC-Radio",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObserverBrokerList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Remove an MQTT broker",
+        "tags": [
+          "settings"
+        ],
+        "x-mc-role": "owner"
+      },
+      "patch": {
+        "description": "Revision 10. Partial; the password stays unless sent. 409 conflict: the name is taken.",
+        "operationId": "updateObserverBroker",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "broker_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Public key of the radio this write is meant for; another radio: 409 radio_changed, nothing is done",
+            "in": "header",
+            "name": "X-MC-Radio",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ObserverBrokerUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObserverBrokerEnvelope"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Change an MQTT broker",
+        "tags": [
+          "settings"
+        ],
+        "x-mc-role": "owner"
+      }
+    },
+    "/api/v1/observer/settings": {
+      "patch": {
+        "description": "Revision 10. Applied at once, without a restart (the brokers reconnect in the background).",
+        "operationId": "updateObserverSettings",
+        "parameters": [
+          {
+            "description": "Public key of the radio this write is meant for; another radio: 409 radio_changed, nothing is done",
+            "in": "header",
+            "name": "X-MC-Radio",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ObserverSettingsUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObserverSettingsEnvelope"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Change the observer settings",
+        "tags": [
+          "settings"
+        ],
+        "x-mc-role": "owner"
+      }
+    },
     "/api/v1/openapi.json": {
       "get": {
         "operationId": "getOpenApi",
@@ -9855,7 +10892,7 @@
     },
     "/api/v1/ws": {
       "get": {
-        "description": "A WebSocket (JSON text frames). Not callable as plain HTTP (400).\n\n1. Connect to ws(s)://<server>/api/v1/ws. Past a connection limit it closes\n   1013 (retry later): sockets before their auth frame 8 in all and 4 per\n   address, 8 per address in all, and the long-lived limit of the server,\n   of which viewers get half. For a handshake that carries a valid X-MC-Token\n   (recommended for apps) or session cookie only the last one applies; the\n   auth frame is needed all the same. A browser page of another origin is closed 1008.\n2. With auth on, send within 3 s {\"type\": \"auth\", \"token\": \"<device token>\"}\n   (apps) or {\"type\": \"auth\", \"csrf\": \"<CSRF value>\"} (a browser page; the\n   session cookie travels with the handshake). Anything else, a bad\n   credential or nothing in time: close 4001. With auth off nothing is\n   needed (an auth frame is ignored). The server answers\n   {\"type\": \"ready\", \"role\": \"owner|viewer\", \"auth\": \"on|off\", \"ping_interval\": 25,\n   \"radio\": \"<public key>|null\"}.\n3. Within 10 s (else 1008) send {\"type\": \"resume\", \"cursor\": \"<cursor>\"} with the cursor of /sync or\n   of the last event received. The server replays the events after it as\n   {\"type\": \"event\", \"event\": <SyncEvent>} and then sends\n   {\"type\": \"caught_up\", \"cursor\": \"<cursor>\"}. Without a usable cursor it\n   sends {\"type\": \"resync_required\", \"cursor\": \"<head>\", \"reason\", \"radio\"} first\n   (as in /sync): keep that cursor, re-read the resources. Nothing is lost or repeated between the\n   replay and the live events. A replay longer than 20 pages of /sync is\n   cut with 4008: catch up with /sync, then resume.\n   Optional fields of resume (revision 3; features ws.notify_mode and\n   ws.ping_interval): \"mode\": \"all\" (the default, everything below) or\n   \"notify\", and, with \"notify\" only, \"ping_interval\": <integer seconds>.\n   As on an older server, an unknown mode gives the full stream and a\n   ping_interval that is not an integer, or outside notify mode, is\n   ignored. An older server ignores both fields and streams everything:\n   check the features, or that caught_up says \"mode\": \"notify\".\n   Revision 5 (feature ws.notify_read_markers), with \"notify\" only:\n   \"read_markers\": true (anything else counts as absent).\n3a. Notify mode, for a background service that only shows alerts. Use a\n   notification cursor here, not the cursor of the app's /sync cache: the\n   one of the last alert or caught_up/pong of a notify socket, or the\n   cursor of GET /notifications. The server sends the alerts after the\n   cursor as {\"type\": \"notify\", \"notify\": <NotifyFrame>} (the items of GET\n   /notifications?since=<cursor>, same rules and device switches; each\n   with its cursor), then {\"type\": \"caught_up\", \"cursor\", \"mode\": \"notify\",\n   \"ping_interval\": <s>}. Live: one notify frame per alert, sent once the\n   message is stored (each with its cursor), and nothing else unasked: no\n   event, operation, operation.result or device_status frames. A ping is\n   answered {\"type\": \"pong\", \"cursor\": <cursor>}: the position the alerts\n   have been sent up to, so a quiet socket keeps a fresh resume point.\n   Resuming from the newest cursor received gives every alert exactly once\n   (an alert read meanwhile elsewhere is not sent; de-duplicating by\n   (radio, message) costs nothing). Without a usable cursor:\n   resync_required (as above, no alerts replayed) and caught_up; continue\n   from that cursor. Far behind (more than about 20000 events to scan): the\n   alerts of the first 20000 or so, then {\"type\": \"progress\", \"cursor\"} (how\n   far they were sent) and close 4008: resume from that cursor (or page\n   GET /notifications from it). Rules of the alerts are those of GET\n   /notifications: a room's re-sent backlog counts as old when it was more\n   than 15 minutes old on arrival (live frames of the full stream use the\n   room login time). ping_interval is honoured for paired devices (device\n   tokens) only, others get 25; it is clamped\n   to 25..300 s and takes effect after the next server ping; the server\n   then closes 1008 when a ping stays unanswered for that long, so a dead\n   peer is noticed within twice it. Behind a proxy with an idle timeout\n   (nginx's default is 60 s) keep your own ping frames shorter than that\n   timeout. A new notify socket of the same paired device closes the older\n   one with 4010.\n   Revision 5 (feature ws.notify_settings): caught_up also carries\n   \"notify_settings\": {\"enabled\": <bool>, \"sound\": <bool>}, the switches the\n   alerts follow (a paired device's own, PATCH /notifications/settings;\n   other clients always true). With enabled false no alert is sent, and\n   the ones of that time are not sent later either: the cursor moves on.\n   While connected, a change sends {\"type\": \"notify_settings\",\n   \"notify_settings\": {\"enabled\", \"sound\"}} (the state when sent).\n   Revision 5 (feature ws.notify_read_markers), when the resume asked for\n   read_markers: caught_up says \"read_markers\": true, and each read marker\n   that moves comes as {\"type\": \"read\", \"conversation\": \"<id>\", \"ts\":\n   <unix seconds>, \"cursor\": \"<cursor>\"}: the missed ones on resume, then\n   live, in log order with the alerts, each with its cursor (a notification\n   cursor, as an alert's). Read markers are the server's, one per\n   conversation for all clients: one moved by any client (the web page, the\n   app) is sent. Clear the alerts of that conversation whose ts is at or\n   before it. A viewer gets those of conversations it may read only:\n   channels, and DMs with chat contacts and shared rooms (not prefix\n   conversations). Keep the highest ts per conversation: the same or a\n   lower one can come again (a marker set twice, or the one kept under\n   the sender's key prefix of a DM).\n4. Live frames: event (as above; viewers do not get owner-only types, see\n   /sync), and for owners {\"type\": \"operation\", \"event\":\n   \"operation.started|operation.progress|operation.finished\", \"operation\":\n   <Operation>} (<OperationProgress> in operation.progress: with info); the client that started an operation also gets\n   {\"type\": \"operation.result\", \"operation\": <OperationWithResult>} (never for\n   sensitive kinds: read those with GET /operations/{id});\n   {\"type\": \"device_status\", \"status\": {\"connected\": <bool>}};\n   {\"type\": \"notify\", \"notify\": <NotifyFrame>} for an incoming message that\n   calls for attention (R17: decided on the server from the channel's mute\n   and notification profile; every DM; room posts unless the room is muted\n   or the post is part of the backlog a room re-sends after a login). Live only: not in /sync, no cursor,\n   nothing replayed after a reconnect (GET /notifications?since=). Viewers get only\n   what they may read; a paired device with notifications off gets none.\n   {\"type\": \"ping\"} is answered {\"type\": \"pong\"}; unexpected frames get\n   {\"type\": \"error\", \"code\", \"message\"}. The server pings at protocol level\n   every 25 s and closes 1008 without a pong. Client frames are at most 4096\n   bytes (1009); one that keeps sending without reading is closed 1008.\n\nClose codes: 1001 server shutting down; 1008 origin or missing pong; 1009\nframe too big; 1011 internal error; 1013 busy; 4001 authentication failed\nor the credential was revoked (do not retry with it); 4008 lagging (the\nclient did not keep up or stopped reading for 10 s: catch up with /sync from\nthe last cursor and resume); 4009 the\nevent log changed (radio swapped or restored: resync); 4010 replaced by a newer\nnotify-mode socket of the same paired device (do not reconnect this one).",
+        "description": "A WebSocket (JSON text frames). Not callable as plain HTTP (400).\n\n1. Connect to ws(s)://<server>/api/v1/ws. Past a connection limit it closes\n   1013 (retry later): sockets before their auth frame 8 in all and 4 per\n   address, 8 per address in all, and the long-lived limit of the server,\n   of which viewers get half. For a handshake that carries a valid X-MC-Token\n   (recommended for apps) or session cookie only the last one applies; the\n   auth frame is needed all the same. A browser page of another origin is closed 1008.\n2. With auth on, send within 3 s {\"type\": \"auth\", \"token\": \"<device token>\"}\n   (apps) or {\"type\": \"auth\", \"csrf\": \"<CSRF value>\"} (a browser page; the\n   session cookie travels with the handshake). Anything else, a bad\n   credential or nothing in time: close 4001. With auth off nothing is\n   needed (an auth frame is ignored). The server answers\n   {\"type\": \"ready\", \"role\": \"owner|viewer\", \"auth\": \"on|off\", \"ping_interval\": 25,\n   \"radio\": \"<public key>|null\"}.\n3. Within 10 s (else 1008) send {\"type\": \"resume\", \"cursor\": \"<cursor>\"} with the cursor of /sync or\n   of the last event received. The server replays the events after it as\n   {\"type\": \"event\", \"event\": <SyncEvent>} and then sends\n   {\"type\": \"caught_up\", \"cursor\": \"<cursor>\"}. Without a usable cursor it\n   sends {\"type\": \"resync_required\", \"cursor\": \"<head>\", \"reason\", \"radio\"} first\n   (as in /sync): keep that cursor, re-read the resources. Nothing is lost or repeated between the\n   replay and the live events. A replay longer than 20 pages of /sync is\n   cut with 4008: catch up with /sync, then resume.\n   Optional fields of resume (revision 3; features ws.notify_mode and\n   ws.ping_interval): \"mode\": \"all\" (the default, everything below) or\n   \"notify\", and, with \"notify\" only, \"ping_interval\": <integer seconds>.\n   As on an older server, an unknown mode gives the full stream and a\n   ping_interval that is not an integer, or outside notify mode, is\n   ignored. An older server ignores both fields and streams everything:\n   check the features, or that caught_up says \"mode\": \"notify\".\n   Revision 5 (feature ws.notify_read_markers), with \"notify\" only:\n   \"read_markers\": true (anything else counts as absent).\n3a. Notify mode, for a background service that only shows alerts. Use a\n   notification cursor here, not the cursor of the app's /sync cache: the\n   one of the last alert or caught_up/pong of a notify socket, or the\n   cursor of GET /notifications. The server sends the alerts after the\n   cursor as {\"type\": \"notify\", \"notify\": <NotifyFrame>} (the items of GET\n   /notifications?since=<cursor>, same rules and device switches; each\n   with its cursor), then {\"type\": \"caught_up\", \"cursor\", \"mode\": \"notify\",\n   \"ping_interval\": <s>}. Live: one notify frame per alert, sent once the\n   message is stored (each with its cursor), and nothing else unasked: no\n   event, operation, operation.result, device_status or observer_status\n   frames. A ping is\n   answered {\"type\": \"pong\", \"cursor\": <cursor>}: the position the alerts\n   have been sent up to, so a quiet socket keeps a fresh resume point.\n   Resuming from the newest cursor received gives every alert exactly once\n   (an alert read meanwhile elsewhere is not sent; de-duplicating by\n   (radio, message) costs nothing). Without a usable cursor:\n   resync_required (as above, no alerts replayed) and caught_up; continue\n   from that cursor. Far behind (more than about 20000 events to scan): the\n   alerts of the first 20000 or so, then {\"type\": \"progress\", \"cursor\"} (how\n   far they were sent) and close 4008: resume from that cursor (or page\n   GET /notifications from it). Rules of the alerts are those of GET\n   /notifications: a room's re-sent backlog counts as old when it was more\n   than 15 minutes old on arrival (live frames of the full stream use the\n   room login time). ping_interval is honoured for paired devices (device\n   tokens) only, others get 25; it is clamped\n   to 25..300 s and takes effect after the next server ping; the server\n   then closes 1008 when a ping stays unanswered for that long, so a dead\n   peer is noticed within twice it. Behind a proxy with an idle timeout\n   (nginx's default is 60 s) keep your own ping frames shorter than that\n   timeout. A new notify socket of the same paired device closes the older\n   one with 4010.\n   Revision 5 (feature ws.notify_settings): caught_up also carries\n   \"notify_settings\": {\"enabled\": <bool>, \"sound\": <bool>}, the switches the\n   alerts follow (a paired device's own, PATCH /notifications/settings;\n   other clients always true). With enabled false no alert is sent, and\n   the ones of that time are not sent later either: the cursor moves on.\n   While connected, a change sends {\"type\": \"notify_settings\",\n   \"notify_settings\": {\"enabled\", \"sound\"}} (the state when sent).\n   Revision 5 (feature ws.notify_read_markers), when the resume asked for\n   read_markers: caught_up says \"read_markers\": true, and each read marker\n   that moves comes as {\"type\": \"read\", \"conversation\": \"<id>\", \"ts\":\n   <unix seconds>, \"cursor\": \"<cursor>\"}: the missed ones on resume, then\n   live, in log order with the alerts, each with its cursor (a notification\n   cursor, as an alert's). Read markers are the server's, one per\n   conversation for all clients: one moved by any client (the web page, the\n   app) is sent. Clear the alerts of that conversation whose ts is at or\n   before it. A viewer gets those of conversations it may read only:\n   channels, and DMs with chat contacts and shared rooms (not prefix\n   conversations). Keep the highest ts per conversation: the same or a\n   lower one can come again (a marker set twice, or the one kept under\n   the sender's key prefix of a DM).\n4. Live frames: event (as above; viewers do not get owner-only types, see\n   /sync), and for owners {\"type\": \"operation\", \"event\":\n   \"operation.started|operation.progress|operation.finished\", \"operation\":\n   <Operation>} (<OperationProgress> in operation.progress: with info); the client that started an operation also gets\n   {\"type\": \"operation.result\", \"operation\": <OperationWithResult>} (never for\n   sensitive kinds: read those with GET /operations/{id});\n   {\"type\": \"device_status\", \"status\": {\"connected\": <bool>}};\n   revision 10 (feature ws.observer_status), owners only: {\"type\":\n   \"observer_status\", \"status\": <ObserverLive> plus \"brokers\": [{\"id\",\n   \"connected\", \"last_error\"}]} when the MQTT observer's state changes\n   (not for the packet counters alone; at most every 2 s). Live only, no\n   replay: read GET /observer when its screen opens and after a reconnect;\n   brokers not in the frame are not running (disabled or the observer off);\n   {\"type\": \"notify\", \"notify\": <NotifyFrame>} for an incoming message that\n   calls for attention (R17: decided on the server from the channel's mute\n   and notification profile; every DM; room posts unless the room is muted\n   or the post is part of the backlog a room re-sends after a login). Live only: not in /sync, no cursor,\n   nothing replayed after a reconnect (GET /notifications?since=). Viewers get only\n   what they may read; a paired device with notifications off gets none.\n   {\"type\": \"ping\"} is answered {\"type\": \"pong\"}; unexpected frames get\n   {\"type\": \"error\", \"code\", \"message\"}. The server pings at protocol level\n   every 25 s and closes 1008 without a pong. Client frames are at most 4096\n   bytes (1009); one that keeps sending without reading is closed 1008.\n\nClose codes: 1001 server shutting down; 1008 origin or missing pong; 1009\nframe too big; 1011 internal error; 1013 busy; 4001 authentication failed\nor the credential was revoked (do not retry with it); 4008 lagging (the\nclient did not keep up or stopped reading for 10 s: catch up with /sync from\nthe last cursor and resume); 4009 the\nevent log changed (radio swapped or restored: resync); 4010 replaced by a newer\nnotify-mode socket of the same paired device (do not reconnect this one).",
         "operationId": "openEventStream",
         "responses": {
           "101": {

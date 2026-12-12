@@ -302,3 +302,33 @@ def test_racing_notify_sockets_of_a_device_never_close_each_other():
     assert hub.replace_notify(old2) == 0       # the older one closes itself
     assert old2.closing[0] == ws_hub.CLOSE_REPLACED
     assert hub.replace_notify(new2) == 0 and new2.closing is None
+
+
+def _live(connected=False, seen=0, error=None):
+    return {'enabled': True, 'running': True, 'reason': None, 'origin': 'MarWoj',
+            'origin_id': 'AB' * 32, 'iata': 'waw', 'packets_seen': seen,
+            'packets_published': seen,
+            'brokers': [{'id': 1, 'name': 'Home', 'connected': connected,
+                         'last_error': error, 'password': 'x'}]}
+
+
+def test_observer_status_reaches_owners_only_and_only_on_change():
+    """Revision 10: owners outside notify mode; packet counters alone send nothing."""
+    hub = WsHub()
+    owner, viewer, quiet = client(), client(role='viewer', key='device:2'), client(key='device:3')
+    quiet.notify_only = True
+    for c in (owner, viewer, quiet):
+        hub.register(c)
+    hub.on_bus('observer_status', _live())
+    hub.on_bus('observer_status', _live(seen=5))                 # counters only
+    hub.on_bus('observer_status', _live(connected=True, seen=6))
+    hub.on_bus('observer_status', _live(connected=False, error='login refused', seen=7))
+    frames = [json.loads(f) for _, _, f in owner.get(0)[0]]
+    assert [f['type'] for f in frames] == ['observer_status'] * 3
+    assert [(f['status']['packets_seen'], f['status']['brokers']) for f in frames] == [
+        (0, [{'id': 1, 'connected': False, 'last_error': None}]),
+        (6, [{'id': 1, 'connected': True, 'last_error': None}]),
+        (7, [{'id': 1, 'connected': False, 'last_error': 'login refused'}])]
+    assert set(frames[0]['status']) == {'enabled', 'running', 'reason', 'origin', 'origin_id',
+                                        'packets_seen', 'packets_published', 'brokers'}
+    assert viewer.get(0)[0] == [] and quiet.get(0)[0] == []

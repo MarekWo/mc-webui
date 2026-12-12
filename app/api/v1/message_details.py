@@ -1,4 +1,4 @@
-"""Echoes and resend of a channel message, analyzer links (G1).
+"""Echoes and resend of a channel message (G1); analyzer links: observer.py.
 
 ``POST /messages/{id}/resend {client_id?}`` puts the stored packet of an own
 channel message on air again. Viewers may with viewer_can_send, as on 2.x.
@@ -57,8 +57,3 @@ def resend_message(message_id):
     send_once(current_app.db, caller, client_id, message_id, RESEND, resend)
     return sent_message(service, message_id, 200)
 
-
-@api_v1_bp.route('/analyzers', methods=['GET'])
-def list_analyzers():
-    return jsonify({'analyzers': [dto.analyzer(a) for a in current_app.db.list_analyzers()
-                                  if not a.get('is_disabled')]})

@@ -171,6 +171,74 @@ def analyzer(row: Dict) -> Dict:
         'name': row.get('name') or '',
         'url_template': row.get('url_template') or '',
         'is_default': bool(row.get('is_default')),
+        'is_disabled': bool(row.get('is_disabled')),     # revision 10
+    }
+
+
+# -- observer (revision 10) ---------------------------------------------------------
+
+def observer_settings(s: Dict) -> Dict:
+    return {
+        'enabled': bool(s.get('enabled')),
+        'iata': _str(s.get('iata')) or '',
+        'advert_interval_hours': _int(s.get('advert_interval_hours')) or 0,
+    }
+
+
+def observer_broker(b: Dict) -> Dict:
+    """A broker of ObserverManager.get_status(): never a password or token."""
+    return {
+        'id': b['id'],
+        'name': b.get('name') or '',
+        'preset': b.get('preset') or None,
+        'token_auth': bool(b.get('token_auth')),
+        'host': b.get('host') or '',
+        'port': _int(b.get('port')),
+        'username': b.get('username') or '',
+        'has_password': bool(b.get('has_password')),
+        'use_tls': bool(b.get('use_tls')),
+        'tls_verify': bool(b.get('tls_verify')),
+        'is_disabled': bool(b.get('is_disabled')),
+        'connected': bool(b.get('connected')),
+        'last_error': _str(b.get('last_error')) or None,
+    }
+
+
+def observer_preset(p: Dict) -> Dict:
+    return {
+        'id': p['id'],
+        'label': p.get('label') or p['id'],
+        'url': p.get('url') or None,
+        'host': p.get('host') or '',
+        'port': _int(p.get('port')),
+        'auth': p.get('auth') or 'none',
+        'requires_iata': bool(p.get('requires_iata')),
+        'approval_contact': p.get('approval_contact') or None,
+    }
+
+
+def observer_live(s: Dict) -> Dict:
+    """The live part of the status (also the /ws observer_status frame)."""
+    return {
+        'enabled': bool(s.get('enabled')),
+        'running': bool(s.get('running')),
+        'reason': _str(s.get('reason')) or None,
+        'origin': _str(s.get('origin')) or None,
+        'origin_id': _str(s.get('origin_id')) or None,
+        'packets_seen': _int(s.get('packets_seen')) or 0,
+        'packets_published': _int(s.get('packets_published')) or 0,
+    }
+
+
+def observer(status: Dict) -> Dict:
+    """GET /observer from ObserverManager.get_status()."""
+    live = observer_live(status)
+    live['last_advert_at'] = _int(status.get('last_advert_at')) or None
+    return {
+        'settings': observer_settings(status.get('settings') or {}),
+        'status': live,
+        'brokers': [observer_broker(b) for b in status.get('brokers') or ()],
+        'presets': [observer_preset(p) for p in status.get('presets') or ()],
     }
 
 

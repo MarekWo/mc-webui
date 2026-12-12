@@ -14,7 +14,7 @@ from app.auth.guard import TOKEN_HEADER
 API_VERSION = 1
 # Grows with every additive change of v1 (J4). Clients still test features;
 # the revision is for messages ("update the server") and support.
-API_REVISION = 9
+API_REVISION = 10
 # Oldest app release this server still serves, or None: the server's half of
 # "which side must be updated". Set only when v1 drops something an app needs.
 MIN_APP = None
@@ -44,6 +44,9 @@ FEATURES = ['auth', 'pairing', 'openapi', 'sync', 'conversations', 'contacts', '
             # POST only and refuses requests sent by another site (security review);
             # device/stats gains battery_read_at (battery read every 5 min while
             # connected); a direct conversation's favorite is the contact's flag.
+FEATURES += [
+    # revision 10: Settings > Analyzer and > Observer natively (owners)
+    'analyzers.write', 'observer', 'ws.observer_status']
 # Revision 6, only while MC_DEMO is on: POST /api/v1/auth/demo-device
 DEMO_FEATURES = ['auth.demo_device']
 
