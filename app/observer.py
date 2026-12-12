@@ -316,9 +316,12 @@ class ObserverManager:
                 self._started = any(ci.get('client') for ci in new_clients)
                 if any(ci.get('token_auth') for ci in new_clients):
                     self._start_token_thread()
+                waiting = sum(1 for ci in new_clients if ci.get('client') is None)
                 if new_clients:
-                    logger.info(f"Observer running with {len(new_clients)} MQTT client(s), "
-                                f"packets topic: {self._topic('packets')}")
+                    logger.info(f"Observer running with {len(new_clients) - waiting} MQTT "
+                                f"client(s)" + (f", {waiting} waiting (see broker status)"
+                                                if waiting else "")
+                                + f", packets topic: {self._topic('packets')}")
                 else:
                     logger.info("Observer enabled but no active brokers configured")
             except Exception as e:
@@ -465,6 +468,8 @@ class ObserverManager:
             reason = payload.get('reason') if isinstance(payload, dict) else None
             raise RuntimeError(f"device did not sign ({reason or payload or 'no reply'})")
         token = observer_auth.assemble_token(signing_input, payload['signature'])
+        if not observer_auth.verify_token(token, self._origin_id):
+            raise RuntimeError('the radio signed with a key other than its public key')
         self._tokens[key] = (token, iat, exp)
         logger.info(f"Observer: new token for {audience}, valid until "
                     f"{datetime.fromtimestamp(exp, timezone.utc).isoformat()}")
