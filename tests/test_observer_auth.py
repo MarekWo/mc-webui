@@ -341,17 +341,17 @@ def test_marwoj_preset_is_tcp_tls_with_its_own_audience(manager):
     assert (preset['host'], preset['port'], preset['transport']) == ('mqtt.marwoj.net', 8883, 'tcp')
     assert preset['tls'] and preset['audience'] == 'mqtt.marwoj.net'
     entry = next(p for p in observer_auth.public_presets() if p['id'] == 'marwoj-analyzer')
-    assert entry['approval_contact'] == 'observer@marwoj.net'
+    assert entry['approval_contact'] == ''  # the broker accepts new keys at once
     ci = manager._make_entry(_row(preset='marwoj-analyzer', id=2, name='MarWoj'))
     assert json.loads(_b64d(ci['token'].split('.')[1]))['aud'] == 'mqtt.marwoj.net'
     assert (ci['host'], ci['port']) == ('mqtt.marwoj.net', 8883)
 
 
-def test_token_refusal_says_bad_token_or_unapproved_key():
+def test_token_refusal_says_bad_token_or_key_not_accepted():
     obs = ObserverManager(_FakeDB())
     ci = {'name': 'MarWoj', 'connected': False, 'last_error': None, 'token_auth': True}
     obs._on_connect_cb(None, ci, {}, SimpleNamespace(value=135, is_failure=True))
-    assert 'not approved' in ci['last_error'] and ci['auth_failed']
+    assert 'not accepted' in ci['last_error'] and ci['auth_failed']
 
 
 def test_a_failed_signing_attempt_is_retried(manager):
@@ -371,4 +371,4 @@ def test_disconnect_after_a_refusal_keeps_the_refusal_message():
     ci = {'name': 'MarWoj', 'connected': False, 'last_error': None, 'token_auth': True}
     obs._on_connect_cb(None, ci, {}, SimpleNamespace(value=135, is_failure=True))
     obs._on_disconnect_cb(None, ci, {}, 'Unspecified error')
-    assert 'not approved' in ci['last_error']
+    assert 'not accepted' in ci['last_error']

@@ -13,7 +13,7 @@ For deep technical notes, see [architecture.md](architecture.md). For the full g
 ### New
 
 - **Observer: ready-made broker for MeshCore Analyzer EU, no login needed.** In Settings → Observer → Add broker, pick **MeshCore Analyzer EU** from the new **Broker type** list and set a location code (IATA). There is nothing else to type: the broker accepts a token your radio signs with its own key (the private key never leaves the radio), and the app renews it daily. Your observer then shows up on [meshcore-analyzer.eu](https://meshcore-analyzer.eu/). Requires firmware that can sign on request.
-- **Observer: ready-made broker for MarWoj Analyzer (CoreScope).** The same no-password login for [analyzer.marwoj.net](https://analyzer.marwoj.net/). This broker takes approved nodes only: the form shows your node's public key and where to send it, and the observer connects on its own once the key is approved.
+- **Observer: ready-made broker for MarWoj Analyzer (CoreScope).** The same no-password login for [analyzer.marwoj.net](https://analyzer.marwoj.net/). New nodes are accepted at once: pick the preset, set a location code (IATA), and your packets appear on the analyzer.
 
 ### Fixes
 
