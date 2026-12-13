@@ -381,3 +381,14 @@ def test_disconnect_after_a_refusal_keeps_the_refusal_message():
     obs._on_connect_cb(None, ci, {}, SimpleNamespace(value=135, is_failure=True))
     obs._on_disconnect_cb(None, ci, {}, 'Unspecified error')
     assert 'not accepted' in ci['last_error']
+
+
+@pytest.mark.parametrize('demo, target', [(False, {}), (True, {'to': 'demo_owner'})])
+def test_status_event_goes_to_unlocked_clients_only_in_demo(db, monkeypatch, demo, target):
+    from app import demo_guard
+    monkeypatch.setattr(demo_guard, 'is_demo', lambda: demo)
+    emits = []
+    sio = SimpleNamespace(emit=lambda event, data, **kw: emits.append((event, kw)))
+    manager = ObserverManager(db, sio)
+    manager._emit_status(force=True)
+    assert emits == [('observer_status', {'namespace': '/chat', **target})]

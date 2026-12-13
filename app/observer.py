@@ -737,8 +737,12 @@ class ObserverManager:
             return
         self._last_status_emit = now
         try:
+            # Broker names, their errors and the radio's key: in demo mode
+            # only unlocked clients get them, never visitors.
+            from app import demo_guard
+            target = {'to': demo_guard.OWNER_ROOM} if demo_guard.is_demo() else {}
             self.socketio.emit('observer_status', self._live_status(),
-                               namespace='/chat')
+                               namespace='/chat', **target)
         except Exception as e:
             logger.debug(f"Observer: status emit failed: {e}")
 
