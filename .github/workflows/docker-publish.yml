@@ -2,7 +2,7 @@ name: Build and Push mc-webui image
 
 on:
   push:
-    branches: [main, dev]
+    branches: [main, dev, v3]
   workflow_dispatch: # Manual trigger
 
 env:

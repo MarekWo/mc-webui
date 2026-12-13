@@ -315,6 +315,8 @@ docker compose up -d
 To switch between stable and dev, set the image in `.env` (not in `docker-compose.yml`):
 - Stable: `MC_IMAGE=mawoj/mc-webui:latest` — the default when unset
 - Development: `MC_IMAGE=mawoj/mc-webui:dev`
+- 3.0 preview (`/api/v1`, needed by the mc-app Android app): `MC_IMAGE=mawoj/mc-webui:v3`.
+  It needs the 3.0 compose file: run the `curl` command below with `v3` in place of `main`.
 
 Then `docker compose pull && docker compose up -d`.
 
