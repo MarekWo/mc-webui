@@ -16,6 +16,7 @@ work. Remarks are logged here as they come in; fixes land on the
 | T3 | 2026-12-13 | Chats list: swipe actions (mark read, delete channel with confirmation) | app | idea | in mc-app `b7456ab` (+`59c7826`), on Marek's phone for checking |
 | T4 | 2026-12-13 | Contacts list: swipe actions (device/app storage toggle, map, repeater admin, ping) | app | idea | in mc-app `e05eb0c` (+`59c7826`), on Marek's phone for checking |
 | T5 | 2026-12-13 | Conversation screen: horizontal swipe opens the neighbouring chat in the Chats order | app | idea | in mc-app `567f630` (+`59c7826`), on Marek's phone for checking |
+| T6 | 2026-12-13 | Tester Daniel: app opens only the web UI ("web UI only", server 2026.12.06+f47d26e) | both | polish | diagnosed: server on `dev`, not `v3`; app re-probe idea open |
 
 ## T1: every contact shows the same "last seen"
 
@@ -65,3 +66,16 @@ Marek's phone 2026-12-13. Deviations: no left swipe on DMs (nothing safe to
 delete); ping offered for every contact on the radio, as on the contact page;
 "mark all read" follows the search text too; the chat-to-chat swipe works only
 from the Chats list and ignores swipes starting within 24 dp of the edges.
+
+## T6: "web UI only" for a tester on the latest server
+
+Not the IP address or plain HTTP. The app probes `GET /api/v1/server`; a 404
+without JSON makes it a legacy server, saved with `webOnly`, which opens the
+web UI only (`server_probe.dart`). Build `2026.12.06+f47d26e` is a `dev`
+first-parent commit: the tester runs the 2.x line, which has no `/api/v1`.
+"Latest version" there means the latest `dev`, not `v3`.
+
+Fix on his side: switch the install to `v3` and rebuild, then remove the
+server in the app and add it again, because `webOnly` is stored and never
+probed again. App idea: re-probe a `webOnly` server when it is opened or
+from its menu, and say in the legacy subtitle that `/api/v1` needs v3.
