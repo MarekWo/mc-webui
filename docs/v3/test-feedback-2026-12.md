@@ -12,6 +12,10 @@ work. Remarks are logged here as they come in; fixes land on the
 | Id | Date | Remark (short) | Area | Severity | Status |
 |---|---|---|---|---|---|
 | T1 | 2026-12-11 | mc-app contact list: every repeater shows the same "5 min ago · flood" (tester screenshot, 16:24) | server | bug | fixed in `50a6cf6` |
+| T2 | 2026-12-13 | Chats tab menu: "Mark all as read" with a confirmation | app | idea | handed to mc-app |
+| T3 | 2026-12-13 | Chats list: swipe actions (mark read, delete channel with confirmation) | app | idea | handed to mc-app |
+| T4 | 2026-12-13 | Contacts list: swipe actions (device/app storage toggle, map, repeater admin, ping) | app | idea | handed to mc-app |
+| T5 | 2026-12-13 | Conversation screen: horizontal swipe opens the neighbouring chat in the Chats order | app | idea | handed to mc-app |
 
 ## T1: every contact shows the same "last seen"
 
@@ -34,3 +38,24 @@ The web UI's contact list shows `last_advert`, not `last_seen`, so it does
 not change; the cached-contacts list and the map popups become more accurate.
 No API change, no new revision, no app build. Rows already stamped by
 earlier syncs keep their shared value until the contact is heard again.
+
+## T2-T5: mc-app gestures and bulk read (2026-12-13)
+
+Marek's proposals (not bugs), to be built, tried on his phone, then released
+as a new beta once he confirms.
+
+- **T2** Chats tab overflow menu gets "Mark all as read"; asks first, then
+  clears the unread markers of the conversations the current view shows.
+  The Chats tab holds channels and DMs; rooms have their own tab.
+  Proposal: include DMs (the goal is clearing the badges you see), follow
+  the active filter. Server: `POST /api/v1/conversations/{id}/read` per
+  conversation, no API change needed.
+- **T3** Chats list swipe: two actions fire directly (proposal: swipe right
+  = mark read, swipe left = delete channel after a confirmation; channel
+  settings stay on long press). More than two would reveal up to 3 icons.
+- **T4** Contacts list swipe: device/app storage toggle, show on map,
+  repeater admin and ping (repeaters only). Proposal: swipe right = the
+  storage toggle, swipe left = up to 3 icons by contact type.
+- **T5** Conversation screen: a horizontal swipe opens the previous/next
+  chat in the Chats tab order. Must not clash with Android's edge back
+  gesture or existing in-chat gestures.
