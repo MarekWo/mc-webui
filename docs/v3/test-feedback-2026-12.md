@@ -12,10 +12,10 @@ work. Remarks are logged here as they come in; fixes land on the
 | Id | Date | Remark (short) | Area | Severity | Status |
 |---|---|---|---|---|---|
 | T1 | 2026-12-11 | mc-app contact list: every repeater shows the same "5 min ago · flood" (tester screenshot, 16:24) | server | bug | fixed in `50a6cf6` |
-| T2 | 2026-12-13 | Chats tab menu: "Mark all as read" with a confirmation | app | idea | handed to mc-app |
-| T3 | 2026-12-13 | Chats list: swipe actions (mark read, delete channel with confirmation) | app | idea | handed to mc-app |
-| T4 | 2026-12-13 | Contacts list: swipe actions (device/app storage toggle, map, repeater admin, ping) | app | idea | handed to mc-app |
-| T5 | 2026-12-13 | Conversation screen: horizontal swipe opens the neighbouring chat in the Chats order | app | idea | handed to mc-app |
+| T2 | 2026-12-13 | Chats tab menu: "Mark all as read" with a confirmation | app | idea | in mc-app `1b3b254` (+`59c7826`), on Marek's phone for checking |
+| T3 | 2026-12-13 | Chats list: swipe actions (mark read, delete channel with confirmation) | app | idea | in mc-app `b7456ab` (+`59c7826`), on Marek's phone for checking |
+| T4 | 2026-12-13 | Contacts list: swipe actions (device/app storage toggle, map, repeater admin, ping) | app | idea | in mc-app `e05eb0c` (+`59c7826`), on Marek's phone for checking |
+| T5 | 2026-12-13 | Conversation screen: horizontal swipe opens the neighbouring chat in the Chats order | app | idea | in mc-app `567f630` (+`59c7826`), on Marek's phone for checking |
 
 ## T1: every contact shows the same "last seen"
 
@@ -59,3 +59,9 @@ as a new beta once he confirms.
 - **T5** Conversation screen: a horizontal swipe opens the previous/next
   chat in the Chats tab order. Must not clash with Android's edge back
   gesture or existing in-chat gestures.
+
+mc-app branch `claude/focused-dewdney-3a65db` (not pushed), dev build on
+Marek's phone 2026-12-13. Deviations: no left swipe on DMs (nothing safe to
+delete); ping offered for every contact on the radio, as on the contact page;
+"mark all read" follows the search text too; the chat-to-chat swipe works only
+from the Chats list and ignores swipes starting within 24 dp of the edges.
