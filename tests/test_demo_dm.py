@@ -310,6 +310,31 @@ def test_real_socketio_delivers_a_room_push_to_owners_only(demo_app):
         owner.disconnect(namespace='/chat')
 
 
+def test_observer_status_reaches_owners_only(demo_app):
+    """Broker names, their errors and the radio's key never reach a viewer."""
+    from app.web.socketio_bridge import SocketIOBridge
+    from app.main import socketio
+
+    token = demo_app.auth.pair_with_password(PASSWORD, 'owner', role='owner')['token']
+    with demo_app.test_client() as v_http, demo_app.test_client() as o_http:
+        visitor = _socket(demo_app, v_http)
+        owner = _socket(demo_app, o_http, headers={'X-MC-Token': token})
+        for c in (visitor, owner):
+            c.get_received('/chat')
+        status = {'enabled': True, 'brokers': [{'id': 1, 'name': 'Home', 'connected': False,
+                                                'last_error': 'login refused'}]}
+        SocketIOBridge(socketio)('observer_status', status)
+
+        def received(c):
+            return [r['args'][0] for r in c.get_received('/chat')
+                    if r['name'] == 'observer_status']
+
+        assert received(owner) == [status]
+        assert received(visitor) == []
+        visitor.disconnect(namespace='/chat')
+        owner.disconnect(namespace='/chat')
+
+
 def test_auth_off_socket_joins_the_owner_room(make_app):
     from app.main import socketio
     app = make_app(auth='off')

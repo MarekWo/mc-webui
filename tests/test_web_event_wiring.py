@@ -19,8 +19,10 @@ def test_every_routed_topic_reaches_socketio_unchanged(wired, topic):
     payload = {'k': 1}
     bus.publish(topic, payload)
     event, namespace = socketio_bridge.ROUTES[topic]
+    room = ({'to': socketio_bridge.OWNER_ROOM} if topic in socketio_bridge.OWNER_TOPICS
+            else {})
     assert [(e.event, e.data, e.namespace, e.kwargs) for e in sio.emits] == [
-        (event, payload, namespace, {})]
+        (event, payload, namespace, room)]
 
 
 def test_namespaces():

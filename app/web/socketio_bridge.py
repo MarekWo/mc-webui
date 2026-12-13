@@ -17,6 +17,11 @@ from app.events.bus import OWNER_ONLY
 # visitors) never see those threads (R16, dev 0969b2e).
 OWNER_ROOM = 'owners'
 
+# Topics that only ever go to OWNER_ROOM: the observer's live state names the
+# MQTT brokers, their connection errors and the radio's key, which GET
+# /api/observer/status keeps from viewers too (app/auth/roles.py OWNER_READ).
+OWNER_TOPICS = frozenset({'observer_status'})
+
 ROUTES = {
     'device_name': ('device_name', CHAT),
     'device_status': ('device_status', CHAT),
@@ -50,6 +55,9 @@ class SocketIOBridge:
                 payload = dict(payload, notify=self.notifications.annotate(payload))
             except Exception:
                 pass            # the message still goes out; the UI fails open
+        if topic in OWNER_TOPICS:
+            self.socketio.emit(event, payload, namespace=namespace, to=OWNER_ROOM)
+            return
         if isinstance(payload, dict) and OWNER_ONLY in payload:
             owner_only = payload[OWNER_ONLY]
             payload = {k: v for k, v in payload.items() if k != OWNER_ONLY}
