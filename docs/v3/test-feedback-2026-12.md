@@ -12,10 +12,10 @@ work. Remarks are logged here as they come in; fixes land on the
 | Id | Date | Remark (short) | Area | Severity | Status |
 |---|---|---|---|---|---|
 | T1 | 2026-12-11 | mc-app contact list: every repeater shows the same "5 min ago · flood" (tester screenshot, 16:24) | server | bug | fixed in `50a6cf6` |
-| T2 | 2026-12-13 | Chats tab menu: "Mark all as read" with a confirmation | app | idea | in mc-app `1b3b254` (+`59c7826`), on Marek's phone for checking |
-| T3 | 2026-12-13 | Chats list: swipe actions (mark read, delete channel with confirmation) | app | idea | in mc-app `b7456ab` (+`59c7826`), on Marek's phone for checking |
-| T4 | 2026-12-13 | Contacts list: swipe actions (device/app storage toggle, map, repeater admin, ping) | app | idea | in mc-app `e05eb0c` (+`59c7826`), on Marek's phone for checking |
-| T5 | 2026-12-13 | Conversation screen: horizontal swipe opens the neighbouring chat in the Chats order | app | idea | in mc-app `567f630` (+`59c7826`), on Marek's phone for checking |
+| T2 | 2026-12-13 | Chats tab menu: "Mark all as read" with a confirmation | app | idea | in mc-app `1b3b254` (+`59c7826`), released in 1.0.0-beta.16 |
+| T3 | 2026-12-13 | Chats list: swipe actions (mark read, delete channel with confirmation) | app | idea | in mc-app `b7456ab` (+`59c7826`), released in 1.0.0-beta.16 |
+| T4 | 2026-12-13 | Contacts list: swipe actions (device/app storage toggle, map, repeater admin, ping) | app | idea | in mc-app `e05eb0c` (+`59c7826`), released in 1.0.0-beta.16 |
+| T5 | 2026-12-13 | Conversation screen: horizontal swipe opens the neighbouring chat in the Chats order | app | idea | in mc-app `567f630` (+`59c7826`), released in 1.0.0-beta.16 |
 | T6 | 2026-12-13 | Tester Daniel: app opens only the web UI ("web UI only", server 2026.12.06+f47d26e) | both | polish | diagnosed: server on `dev`, not `v3`; app re-probe idea open |
 
 ## T1: every contact shows the same "last seen"
