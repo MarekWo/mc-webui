@@ -18,6 +18,7 @@ work. Remarks are logged here as they come in; fixes land on the
 | T5 | 2026-12-13 | Conversation screen: horizontal swipe opens the neighbouring chat in the Chats order | app | idea | in mc-app `567f630` (+`59c7826`), released in 1.0.0-beta.16 |
 | T6 | 2026-12-13 | Tester Daniel: app opens only the web UI ("web UI only", server 2026.12.06+f47d26e) | both | polish | diagnosed: server on `dev`, not `v3`; app re-probe idea open |
 | T7 | 2026-12-13 | Many users run the published Docker image, not a source build; no image exists for `v3` | server | bug | fixed in `c1207ff` (needs a `v3` push to publish) |
+| T8 | 2026-12-14 | Web Socket.IO `observer_status` went to every client, demo viewers included (from the rev 10 session, via PM) | server | bug (security) | fixed in `afa09f7` (v3, pushed, on the test server) and `77114c2` (dev) |
 
 ## T1: every contact shows the same "last seen"
 
@@ -90,3 +91,15 @@ push to `v3` publishes `mawoj/mc-webui:v3` and `ghcr.io/marekwo/mc-webui:v3`
 (plus `v3-<build>`). An image user switches with `MC_IMAGE=mawoj/mc-webui:v3`
 in `.env`, the compose file downloaded from the `v3` branch, then
 `docker compose pull && docker compose up -d` (README).
+
+## T8: observer_status broadcast to every web client
+
+The live observer state (broker names, `last_error`, the radio's public key)
+was emitted to every `/chat` socket, demo visitors and viewers included,
+while `GET /api/observer/status` is owner-only. Already fixed before it
+reached this log: `afa09f7` on `v3` sends the topic to the `owners` room only
+(`OWNER_TOPICS` in `app/web/socketio_bridge.py`, regression test
+`test_observer_status_reaches_owners_only`); `77114c2` on `dev` sends it to
+the `demo_owner` room in demo mode. `/api/v1/ws` already sent it to owners
+only. `app/observer_auth.py` untouched. The test server runs `afa09f7`; the
+demo box was not checked (needs Marek's yes).
