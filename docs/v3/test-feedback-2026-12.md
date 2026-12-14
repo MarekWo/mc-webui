@@ -21,6 +21,7 @@ work. Remarks are logged here as they come in; fixes land on the
 | T8 | 2026-12-14 | Web Socket.IO `observer_status` went to every client, demo viewers included (from the rev 10 session, via PM) | server | bug (security) | fixed in `afa09f7` (v3, pushed, on the test server and the demo box) and `77114c2` (dev) |
 | T9 | 2026-12-14 | Contact path editor ("Set path") takes only typed hex hops; pick repeaters by name search and on the map, as in Trace path | app | polish | in mc-app `ebe477e` (+`96307e7`) on branch `claude/elegant-shamir-fe24fc`, checked on the phone; not merged, no release yet |
 | T10 | 2026-12-15 | WebView → mc-app migration, part 1: native repeater CLI console (history, clear, results) instead of the web one | app | idea | in mc-app `7668fae` (+`294d54e`, `8440992`) on branch `claude/zen-colden-835339` (on top of T9), phone-checked, accepted; not merged, no release |
+| T11 | 2026-12-15 | WebView → mc-app migration, part 2: native repeater neighbours ("Sąsiedzi") | app | idea | handed to mc-app |
 
 ## T1: every contact shows the same "last seen"
 
