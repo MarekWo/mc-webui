@@ -18,7 +18,7 @@ work. Remarks are logged here as they come in; fixes land on the
 | T5 | 2026-12-13 | Conversation screen: horizontal swipe opens the neighbouring chat in the Chats order | app | idea | in mc-app `567f630` (+`59c7826`), released in 1.0.0-beta.16 |
 | T6 | 2026-12-13 | Tester Daniel: app opens only the web UI ("web UI only", server 2026.12.06+f47d26e) | both | polish | diagnosed: server on `dev`, not `v3`; app re-probe idea open |
 | T7 | 2026-12-13 | Many users run the published Docker image, not a source build; no image exists for `v3` | server | bug | fixed in `c1207ff` (needs a `v3` push to publish) |
-| T8 | 2026-12-14 | Web Socket.IO `observer_status` went to every client, demo viewers included (from the rev 10 session, via PM) | server | bug (security) | fixed in `afa09f7` (v3, pushed, on the test server) and `77114c2` (dev) |
+| T8 | 2026-12-14 | Web Socket.IO `observer_status` went to every client, demo viewers included (from the rev 10 session, via PM) | server | bug (security) | fixed in `afa09f7` (v3, pushed, on the test server and the demo box) and `77114c2` (dev) |
 
 ## T1: every contact shows the same "last seen"
 
@@ -102,4 +102,5 @@ reached this log: `afa09f7` on `v3` sends the topic to the `owners` room only
 `test_observer_status_reaches_owners_only`); `77114c2` on `dev` sends it to
 the `demo_owner` room in demo mode. `/api/v1/ws` already sent it to owners
 only. `app/observer_auth.py` untouched. The test server runs `afa09f7`. The
-demo box (checked 2026-12-14) still runs `9396e0f`, without the fix.
+demo box ran `9396e0f`, without the fix, until Marek's yes on 2026-12-14:
+`mcupdate` brought it to `c2151a3` (fix included, healthy, radio receiving).
