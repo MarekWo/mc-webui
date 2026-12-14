@@ -19,10 +19,10 @@ work. Remarks are logged here as they come in; fixes land on the
 | T6 | 2026-12-13 | Tester Daniel: app opens only the web UI ("web UI only", server 2026.12.06+f47d26e) | both | polish | diagnosed: server on `dev`, not `v3`; app re-probe idea open |
 | T7 | 2026-12-13 | Many users run the published Docker image, not a source build; no image exists for `v3` | server | bug | fixed in `c1207ff` (needs a `v3` push to publish) |
 | T8 | 2026-12-14 | Web Socket.IO `observer_status` went to every client, demo viewers included (from the rev 10 session, via PM) | server | bug (security) | fixed in `afa09f7` (v3, pushed, on the test server and the demo box) and `77114c2` (dev) |
-| T9 | 2026-12-14 | Contact path editor ("Set path") takes only typed hex hops; pick repeaters by name search and on the map, as in Trace path | app | polish | in mc-app `ebe477e` (+`96307e7`) on branch `claude/elegant-shamir-fe24fc`, checked on the phone; not merged, no release yet |
-| T10 | 2026-12-15 | WebView → mc-app migration, part 1: native repeater CLI console (history, clear, results) instead of the web one | app | idea | in mc-app `7668fae` (+`294d54e`, `8440992`) on branch `claude/zen-colden-835339` (on top of T9), phone-checked, accepted; not merged, no release |
-| T11 | 2026-12-15 | WebView → mc-app migration, part 2: native repeater neighbours ("Sąsiedzi") | app | idea | in mc-app `5090256`..`1e863a1` on branch `claude/webview-neighbours` (on top of T9 + T10), phone-checked, accepted; not merged, no release |
-| T12 | 2026-12-15 | Repeater console title "<name>: Command line" is cut off on a phone (same fix as the neighbours two-line title) | app | polish | fixed in mc-app `be755e6` (branch `claude/webview-neighbours`), phone-checked |
+| T9 | 2026-12-14 | Contact path editor ("Set path") takes only typed hex hops; pick repeaters by name search and on the map, as in Trace path | app | polish | released in 1.0.0-beta.17 (`8e1c328`) |
+| T10 | 2026-12-15 | WebView → mc-app migration, part 1: native repeater CLI console (history, clear, results) instead of the web one | app | idea | released in 1.0.0-beta.17 (`8e1c328`) |
+| T11 | 2026-12-15 | WebView → mc-app migration, part 2: native repeater neighbours ("Sąsiedzi") | app | idea | released in 1.0.0-beta.17 (`8e1c328`) |
+| T12 | 2026-12-15 | Repeater console title "<name>: Command line" is cut off on a phone (same fix as the neighbours two-line title) | app | polish | released in 1.0.0-beta.17 (`8e1c328`) |
 
 ## T1: every contact shows the same "last seen"
 
