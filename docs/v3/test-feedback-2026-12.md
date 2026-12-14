@@ -19,6 +19,7 @@ work. Remarks are logged here as they come in; fixes land on the
 | T6 | 2026-12-13 | Tester Daniel: app opens only the web UI ("web UI only", server 2026.12.06+f47d26e) | both | polish | diagnosed: server on `dev`, not `v3`; app re-probe idea open |
 | T7 | 2026-12-13 | Many users run the published Docker image, not a source build; no image exists for `v3` | server | bug | fixed in `c1207ff` (needs a `v3` push to publish) |
 | T8 | 2026-12-14 | Web Socket.IO `observer_status` went to every client, demo viewers included (from the rev 10 session, via PM) | server | bug (security) | fixed in `afa09f7` (v3, pushed, on the test server and the demo box) and `77114c2` (dev) |
+| T9 | 2026-12-14 | Contact path editor ("Set path") takes only typed hex hops; pick repeaters by name search and on the map, as in Trace path | app | polish | handed to mc-app |
 
 ## T1: every contact shows the same "last seen"
 
@@ -104,3 +105,11 @@ the `demo_owner` room in demo mode. `/api/v1/ws` already sent it to owners
 only. `app/observer_auth.py` untouched. The test server runs `afa09f7`. The
 demo box ran `9396e0f`, without the fix, until Marek's yes on 2026-12-14:
 `mcupdate` brought it to `c2151a3` (fix included, healthy, radio receiving).
+
+## T9: pick path hops by name or on the map
+
+Contact page → Paths → "Set path" asks for hop hashes typed as hex
+(`ee6ccf`, 1/2/3-byte width). Marek wants the same pickers the Radio tab's
+Trace path tool has ("Add repeater" with a name search, "Pick on map"), for
+every contact type with a path: repeaters, companions (DM) and rooms. Commit
+only; the next beta waits for further changes Marek has planned.
