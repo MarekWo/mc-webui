@@ -23,6 +23,7 @@ work. Remarks are logged here as they come in; fixes land on the
 | T10 | 2026-12-15 | WebView → mc-app migration, part 1: native repeater CLI console (history, clear, results) instead of the web one | app | idea | released in 1.0.0-beta.17 (`8e1c328`) |
 | T11 | 2026-12-15 | WebView → mc-app migration, part 2: native repeater neighbours ("Sąsiedzi") | app | idea | released in 1.0.0-beta.17 (`8e1c328`) |
 | T12 | 2026-12-15 | Repeater console title "<name>: Command line" is cut off on a phone (same fix as the neighbours two-line title) | app | polish | released in 1.0.0-beta.17 (`8e1c328`) |
+| T13 | 2026-12-15 | WebView → mc-app migration, part 3: native repeater settings ("Ustawienia": name, radio, adverts, passwords) | app | idea | handed to mc-app |
 
 ## T1: every contact shows the same "last seen"
 
@@ -154,3 +155,11 @@ from mc-webui `b098ad6` (2026-12-01); the app checks no feature flag for
 them. T2-T5 and T9 need nothing new. The native Observer and Analyzers
 screens of beta.15 need revision 10 (current `v3`) and fall back to the web
 UI without it.
+
+## T13: native repeater settings (migration part 3)
+
+The largest part so far. Server side exists in `/api/v1` operations:
+`repeater.settings.read` (admin, progress, cancellable) and
+`repeater.settings.write` (`check_write`: admin, each value checked and fitted
+to the firmware's command length), plus `repeater.action` for actions. Phone
+tests wait until Marek is back; no release until he says so.
