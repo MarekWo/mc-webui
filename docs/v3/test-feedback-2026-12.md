@@ -101,5 +101,5 @@ reached this log: `afa09f7` on `v3` sends the topic to the `owners` room only
 (`OWNER_TOPICS` in `app/web/socketio_bridge.py`, regression test
 `test_observer_status_reaches_owners_only`); `77114c2` on `dev` sends it to
 the `demo_owner` room in demo mode. `/api/v1/ws` already sent it to owners
-only. `app/observer_auth.py` untouched. The test server runs `afa09f7`; the
-demo box was not checked (needs Marek's yes).
+only. `app/observer_auth.py` untouched. The test server runs `afa09f7`. The
+demo box (checked 2026-12-14) still runs `9396e0f`, without the fix.
