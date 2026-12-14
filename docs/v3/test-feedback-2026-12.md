@@ -20,7 +20,7 @@ work. Remarks are logged here as they come in; fixes land on the
 | T7 | 2026-12-13 | Many users run the published Docker image, not a source build; no image exists for `v3` | server | bug | fixed in `c1207ff` (needs a `v3` push to publish) |
 | T8 | 2026-12-14 | Web Socket.IO `observer_status` went to every client, demo viewers included (from the rev 10 session, via PM) | server | bug (security) | fixed in `afa09f7` (v3, pushed, on the test server and the demo box) and `77114c2` (dev) |
 | T9 | 2026-12-14 | Contact path editor ("Set path") takes only typed hex hops; pick repeaters by name search and on the map, as in Trace path | app | polish | in mc-app `ebe477e` (+`96307e7`) on branch `claude/elegant-shamir-fe24fc`, checked on the phone; not merged, no release yet |
-| T10 | 2026-12-15 | WebView → mc-app migration, part 1: native repeater CLI console (history, clear, results) instead of the web one | app | idea | handed to mc-app (migration coordinator session) |
+| T10 | 2026-12-15 | WebView → mc-app migration, part 1: native repeater CLI console (history, clear, results) instead of the web one | app | idea | in mc-app `7668fae` (+`294d54e`, `8440992`) on branch `claude/zen-colden-835339` (on top of T9), phone-checked, accepted; not merged, no release |
 
 ## T1: every contact shows the same "last seen"
 
@@ -129,3 +129,11 @@ login on the repeater) sends the text verbatim. It refuses only `region load`
 (it would swallow the commands after it) and asks for `confirm_name` before
 commands that can lock the owner out (`cli_needs_name`). Length is capped
 per firmware (`check_command_length`). No API change expected.
+
+T10 result: native console in `repeater_console_page.dart`, via the
+`repeater.cli` operation; web CLI tile removed from the repeater page;
+lock-out commands ask for the repeater's name; secrets masked and kept out
+of the history; history button and a favourite-commands editor shared by all
+repeaters. Series plan: `docs/webview-migration.md` in mc-app. Next part
+named by Marek: repeater neighbours ("Sąsiedzi", operations
+`repeater.neighbours` and `repeater.neighbour_remove`).
