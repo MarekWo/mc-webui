@@ -20,6 +20,7 @@ work. Remarks are logged here as they come in; fixes land on the
 | T7 | 2026-12-13 | Many users run the published Docker image, not a source build; no image exists for `v3` | server | bug | fixed in `c1207ff` (needs a `v3` push to publish) |
 | T8 | 2026-12-14 | Web Socket.IO `observer_status` went to every client, demo viewers included (from the rev 10 session, via PM) | server | bug (security) | fixed in `afa09f7` (v3, pushed, on the test server and the demo box) and `77114c2` (dev) |
 | T9 | 2026-12-14 | Contact path editor ("Set path") takes only typed hex hops; pick repeaters by name search and on the map, as in Trace path | app | polish | in mc-app `ebe477e` (+`96307e7`) on branch `claude/elegant-shamir-fe24fc`, checked on the phone; not merged, no release yet |
+| T10 | 2026-12-15 | WebView → mc-app migration, part 1: native repeater CLI console (history, clear, results) instead of the web one | app | idea | handed to mc-app (migration coordinator session) |
 
 ## T1: every contact shows the same "last seen"
 
@@ -113,3 +114,18 @@ Contact page → Paths → "Set path" asks for hop hashes typed as hex
 Trace path tool has ("Add repeater" with a name search, "Pick on map"), for
 every contact type with a path: repeaters, companions (DM) and rooms. Commit
 only; the next beta waits for further changes Marek has planned.
+
+## T10: WebView → mc-app migration, part 1 — repeater console
+
+First item of a series that moves the web UI tools the app opens in a
+WebView ("W interfejsie WWW" on the repeater page) into native screens. Part
+1 is the repeater command line, the weakest web tool today. Wanted: like the
+companion Console, with a remembered command history that can be cleared and
+the results of the last commands in the console window. Commands go to the
+repeater as typed, so custom firmware commands work too.
+
+Server side exists: the `/api/v1` operation `repeater.cli` (owner, admin
+login on the repeater) sends the text verbatim. It refuses only `region load`
+(it would swallow the commands after it) and asks for `confirm_name` before
+commands that can lock the owner out (`cli_needs_name`). Length is capped
+per firmware (`check_command_length`). No API change expected.
