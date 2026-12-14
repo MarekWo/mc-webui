@@ -23,7 +23,7 @@ work. Remarks are logged here as they come in; fixes land on the
 | T10 | 2026-12-15 | WebView → mc-app migration, part 1: native repeater CLI console (history, clear, results) instead of the web one | app | idea | released in 1.0.0-beta.17 (`8e1c328`) |
 | T11 | 2026-12-15 | WebView → mc-app migration, part 2: native repeater neighbours ("Sąsiedzi") | app | idea | released in 1.0.0-beta.17 (`8e1c328`) |
 | T12 | 2026-12-15 | Repeater console title "<name>: Command line" is cut off on a phone (same fix as the neighbours two-line title) | app | polish | released in 1.0.0-beta.17 (`8e1c328`) |
-| T13 | 2026-12-15 | WebView → mc-app migration, part 3: native repeater settings ("Ustawienia": name, radio, adverts, passwords) | app | idea | handed to mc-app |
+| T13 | 2026-12-15 | WebView → mc-app migration, part 3: native repeater settings ("Ustawienia": name, radio, adverts, passwords) | app | idea | in mc-app `29d0ebc`..`365db65` on branch `claude/webview-settings`, 510 tests pass; phone test pending |
 
 ## T1: every contact shows the same "last seen"
 
@@ -163,3 +163,12 @@ The largest part so far. Server side exists in `/api/v1` operations:
 `repeater.settings.write` (`check_write`: admin, each value checked and fitted
 to the firmware's command length), plus `repeater.action` for actions. Phone
 tests wait until Marek is back; no release until he says so.
+
+T13 state (2026-12-15): native settings screen on `claude/webview-settings`
+(26 fields of the web pane in six groups, read all/group/field with progress
+and cancel, cached last reads per server and repeater, only changed fields
+written after an old → new confirmation, radio changes need the repeater's
+name, admin password typed twice; an actions menu: zero-hop and flood
+advert, clock sync, reboot, power off). The app now handles the
+`operation.progress` WebSocket frame. Regions stay a web tile (candidate
+for part 4). No API change. Phone test pending.
