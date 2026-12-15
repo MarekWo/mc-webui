@@ -260,3 +260,12 @@ offer "log in again" (clock excluded, it goes anonymous on air). Note: a
 blank password gives the role the repeater keeps for this radio's key in its
 ACL; only a repeater that does not know the key makes it a guest. Owner info
 + version waits for T18 item 3.
+
+T18 item 3 is now the one that matters (2026-12-15): Marek, logged in as a
+guest on PL-KRA Wegrzce 1, saw neither the owner nor the firmware version.
+Contract agreed with mc-app (`f461dfd` on `claude/repeater-roles` already
+uses it): operation kind `repeater.owner_info`, feature string
+`repeater.owner_info` in `GET /api/v1/server` features, params
+`{public_key}`, result `{name, owner, firmware_version}` (all strings), for
+any logged-in role. Without the feature the app falls back to the anonymous
+`repeater.owner` (`{contact}` → `{name, owner}`, no version).
