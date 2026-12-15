@@ -25,7 +25,7 @@ work. Remarks are logged here as they come in; fixes land on the
 | T12 | 2026-12-15 | Repeater console title "<name>: Command line" is cut off on a phone (same fix as the neighbours two-line title) | app | polish | released in 1.0.0-beta.17 (`8e1c328`) |
 | T13 | 2026-12-15 | WebView → mc-app migration, part 3: native repeater settings ("Ustawienia": name, radio, adverts, passwords) | app | idea | released in 1.0.0-beta.18 (`ff04537`); read checked on a real repeater, write not tried on air |
 | T14 | 2026-12-15 | Migration part 4: native repeater regions; repeater page tidied (only SESSION and DIAGNOSTICS, (i) tooltips); route map without labels, tap bubble, thinner lines (briefed by Marek in the mc-app changes session) | app | polish | released in 1.0.0-beta.19 (`c7b7691`) |
-| T15 | 2026-12-15 | App language cannot be changed: switching the web UI to English leaves mc-app in Polish | app | polish | new |
+| T15 | 2026-12-15 | App language cannot be changed: switching the web UI to English leaves mc-app in Polish | app | polish | handed to mc-app (mc-app changes session) |
 
 ## T1: every contact shows the same "last seen"
 
