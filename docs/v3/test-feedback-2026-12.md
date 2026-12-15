@@ -27,7 +27,7 @@ work. Remarks are logged here as they come in; fixes land on the
 | T14 | 2026-12-15 | Migration part 4: native repeater regions; repeater page tidied (only SESSION and DIAGNOSTICS, (i) tooltips); route map without labels, tap bubble, thinner lines (briefed by Marek in the mc-app changes session) | app | polish | released in 1.0.0-beta.19 (`c7b7691`) |
 | T15 | 2026-12-15 | App language cannot be changed: switching the web UI to English leaves mc-app in Polish | app | polish | in mc-app `e9d04bf`..`9d17657` on branch `claude/app-language`, 539 tests pass, phone-checked (Android 13, sync both ways, service notification language); not merged, no release |
 | T16 | 2026-12-15 | App Settings screen: move the hint texts (e.g. under Notifications, image previews) behind the (i) tooltip icon to save space | app | polish | in mc-app `9154c18` on branch `claude/app-language`, phone-checked; not merged, no release |
-| T17 | 2026-12-15 | Repeater screens show every tool whatever the login (admin / guest / none); gate them by role as the official MeshCore app does | both | bug | handed to mc-app; server items to come back here |
+| T17 | 2026-12-15 | Repeater screens show every tool whatever the login (admin / guest / none); gate them by role as the official MeshCore app does | both | bug | app: `d405397`, `f9036fd`, `8df7aaf` on branch `claude/repeater-roles` (on top of T15/T16), 554 tests pass; phone test pending. Server: T18 |
 | T18 | 2026-12-15 | Server side of T17: repeater role label, fw_ver_level, owner info + version (0x07), anonymous clock, stale-session hint, web UI blank guest password | server | bug | new (API revision 11 expected) |
 
 ## T1: every contact shows the same "last seen"
@@ -250,3 +250,13 @@ The app works with revision 10 today; none of these blocks it. Priority order:
 New fields reach the app only through the typed models generated from
 `docs/v3/openapi-v1.json`: ship them in revision 11, with a feature string
 for each new operation or relaxed gate.
+
+T17 app state (2026-12-15): role from the session's ACL byte
+(`permissions & 3`); guest / read-only / read-write keep status, telemetry,
+clock and neighbours (export only), while console, settings and regions are
+greyed out with "needs an admin login" under (i). Not logged in: every tool
+asks to log in first. Two unanswered status/telemetry/neighbour requests
+offer "log in again" (clock excluded, it goes anonymous on air). Note: a
+blank password gives the role the repeater keeps for this radio's key in its
+ACL; only a repeater that does not know the key makes it a guest. Owner info
++ version waits for T18 item 3.
