@@ -28,6 +28,7 @@ work. Remarks are logged here as they come in; fixes land on the
 | T15 | 2026-12-15 | App language cannot be changed: switching the web UI to English leaves mc-app in Polish | app | polish | in mc-app `e9d04bf`..`9d17657` on branch `claude/app-language`, 539 tests pass, phone-checked (Android 13, sync both ways, service notification language); not merged, no release |
 | T16 | 2026-12-15 | App Settings screen: move the hint texts (e.g. under Notifications, image previews) behind the (i) tooltip icon to save space | app | polish | in mc-app `9154c18` on branch `claude/app-language`, phone-checked; not merged, no release |
 | T17 | 2026-12-15 | Repeater screens show every tool whatever the login (admin / guest / none); gate them by role as the official MeshCore app does | both | bug | handed to mc-app; server items to come back here |
+| T18 | 2026-12-15 | Server side of T17: repeater role label, fw_ver_level, owner info + version (0x07), anonymous clock, stale-session hint, web UI blank guest password | server | bug | new (API revision 11 expected) |
 
 ## T1: every contact shows the same "last seen"
 
@@ -216,3 +217,36 @@ guest login, role from `acl_permissions & 3` (read-only is labelled GUEST
 today) and `fw_ver_level` kept in the session, owner info + version via
 request `0x07` (needs `meshcore>=2.3.20` or a raw frame), clearer stale-session
 timeouts.
+
+## T18: server items from T17 (from the mc-app session, 2026-12-15)
+
+The app works with revision 10 today; none of these blocks it. Priority order:
+
+1. **Role label.** `repeater_admin.login()` sets `role = 'admin' if is_admin
+   else 'guest'` for repeaters, so read-only (1) and read-write (2) logins come
+   back as `guest`. `RepeaterLoginResult.role` already allows `read_only` and
+   `read_write`: fill it from `acl & 3` as rooms do (`role_from_login`).
+   Optional: `RepeaterSession.role` (nullable on old firmware) and
+   `last_login_role` widened in the DB, which is an enum change.
+2. **fw_ver_level.** Dropped in `app/radio/repeater.py` `login()` and in the
+   session dict. Keep it; expose `RepeaterSession.fw_ver_level` and
+   `RepeaterLoginResult.fw_ver_level` (int, nullable). Gates 0x07 (>= 2).
+3. **Owner info + firmware version.** New operation `repeater.owner_info`
+   `{public_key}` → `{firmware_version, name, owner}` via request `0x07`
+   (`meshcore>=2.3.20` `req_owner_info_sync`, or a raw `CMD_SEND_BINARY_REQ`)
+   under the repeater lock; need login, no rooms, cancellable; feature string
+   `repeater.owner_info`. Today's `repeater.owner` is the anonymous 0x02
+   (no version, direct route only, rate-limited).
+4. **Clock.** `repeater.clock` needs a login, but the firmware answers it
+   anonymously (direct route only, rate-limited). Relax it with a feature
+   string, or fall back to the login's `server_timestamp`.
+5. **Stale session (optional).** A session field such as `unanswered` or
+   `last_answer_at`, so clients can tell an evicted guest session.
+6. **Web UI.** The legacy `POST /api/repeaters/<pk>/login` and
+   `repeater-manage.js` `doLogin` cannot send a blank password (report §3.1),
+   so a guest cannot log in to a repeater with default settings from the web
+   UI. The app's `repeater.login` already accepts "".
+
+New fields reach the app only through the typed models generated from
+`docs/v3/openapi-v1.json`: ship them in revision 11, with a feature string
+for each new operation or relaxed gate.
