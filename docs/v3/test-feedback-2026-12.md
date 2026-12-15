@@ -26,7 +26,7 @@ work. Remarks are logged here as they come in; fixes land on the
 | T13 | 2026-12-15 | WebView → mc-app migration, part 3: native repeater settings ("Ustawienia": name, radio, adverts, passwords) | app | idea | released in 1.0.0-beta.18 (`ff04537`); read checked on a real repeater, write not tried on air |
 | T14 | 2026-12-15 | Migration part 4: native repeater regions; repeater page tidied (only SESSION and DIAGNOSTICS, (i) tooltips); route map without labels, tap bubble, thinner lines (briefed by Marek in the mc-app changes session) | app | polish | released in 1.0.0-beta.19 (`c7b7691`) |
 | T15 | 2026-12-15 | App language cannot be changed: switching the web UI to English leaves mc-app in Polish | app | polish | in mc-app `e9d04bf`..`9d17657` on branch `claude/app-language`, 539 tests pass, phone-checked (Android 13, sync both ways, service notification language); not merged, no release |
-| T16 | 2026-12-15 | App Settings screen: move the hint texts (e.g. under Notifications, image previews) behind the (i) tooltip icon to save space | app | polish | handed to mc-app (mc-app changes session) |
+| T16 | 2026-12-15 | App Settings screen: move the hint texts (e.g. under Notifications, image previews) behind the (i) tooltip icon to save space | app | polish | in mc-app `9154c18` on branch `claude/app-language`, phone-checked; not merged, no release |
 
 ## T1: every contact shows the same "last seen"
 
