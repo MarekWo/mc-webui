@@ -24,6 +24,7 @@ work. Remarks are logged here as they come in; fixes land on the
 | T11 | 2026-12-15 | WebView → mc-app migration, part 2: native repeater neighbours ("Sąsiedzi") | app | idea | released in 1.0.0-beta.17 (`8e1c328`) |
 | T12 | 2026-12-15 | Repeater console title "<name>: Command line" is cut off on a phone (same fix as the neighbours two-line title) | app | polish | released in 1.0.0-beta.17 (`8e1c328`) |
 | T13 | 2026-12-15 | WebView → mc-app migration, part 3: native repeater settings ("Ustawienia": name, radio, adverts, passwords) | app | idea | released in 1.0.0-beta.18 (`ff04537`); read checked on a real repeater, write not tried on air |
+| T14 | 2026-12-15 | Migration part 4: native repeater regions; repeater page tidied (only SESSION and DIAGNOSTICS, (i) tooltips); route map without labels, tap bubble, thinner lines (briefed by Marek in the mc-app changes session) | app | polish | in mc-app `2e5100b`..`e15fcda` on branch `claude/repeater-regions`, 533 tests pass; phone test pending |
 
 ## T1: every contact shows the same "last seen"
 
@@ -177,3 +178,14 @@ T13 released 2026-12-15 in mc-app 1.0.0-beta.18 (versionCode 24, `ff04537`),
 on Play internal testing, tester guide published. On PL-KRA Wegrzce 2 all 25
 fields read; writing from the new screen was not tried on a real repeater.
 Next candidate for part 4: regions (still a web tile).
+
+## T14: native regions, repeater page layout, route map (2026-12-15)
+
+Briefed by Marek directly in the "mc-app changes" session. Regions use
+`repeater.regions.read` / `repeater.regions.edit` (no API change), with the
+web UI's guards (no duplicate names, no move under itself, default scope only
+after a good read, a possibly truncated last name locked). The repeater page
+drops the "In the web UI" section; a tap-for-tooltip (i) icon is the new
+app-wide convention. The route map (and Trace path) loses the name labels,
+shows a bubble on tap and draws thinner lines. Phone test pending; region
+writes only with Marek's yes per change.
