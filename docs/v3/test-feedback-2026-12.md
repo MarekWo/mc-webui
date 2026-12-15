@@ -27,6 +27,7 @@ work. Remarks are logged here as they come in; fixes land on the
 | T14 | 2026-12-15 | Migration part 4: native repeater regions; repeater page tidied (only SESSION and DIAGNOSTICS, (i) tooltips); route map without labels, tap bubble, thinner lines (briefed by Marek in the mc-app changes session) | app | polish | released in 1.0.0-beta.19 (`c7b7691`) |
 | T15 | 2026-12-15 | App language cannot be changed: switching the web UI to English leaves mc-app in Polish | app | polish | in mc-app `e9d04bf`..`9d17657` on branch `claude/app-language`, 539 tests pass, phone-checked (Android 13, sync both ways, service notification language); not merged, no release |
 | T16 | 2026-12-15 | App Settings screen: move the hint texts (e.g. under Notifications, image previews) behind the (i) tooltip icon to save space | app | polish | in mc-app `9154c18` on branch `claude/app-language`, phone-checked; not merged, no release |
+| T17 | 2026-12-15 | Repeater screens show every tool whatever the login (admin / guest / none); gate them by role as the official MeshCore app does | both | bug | handed to mc-app; server items to come back here |
 
 ## T1: every contact shows the same "last seen"
 
@@ -201,3 +202,17 @@ WebView and does not reach the native screens. Android 13+ per-app language
 declares no `localeConfig`. Fix idea: a language setting in the app
 (system / English / Polski), plus `android:localeConfig` so the system
 per-app picker works too.
+
+## T17: repeater tools by login role
+
+Source: `mc-webui-materials/Analysis/CLIENT_FEATURE_repeater_guest_access_v1.19.0.md`
+(firmware v1.19.0). A guest session gets four logged-in requests (status,
+telemetry base values, neighbours, owner info + version), plus three
+anonymous ones over a direct route; everything else times out silently. mc-app
+shows every repeater tool whatever the session role. App part: gate the tools
+by role (none / guest / read-only / admin). Server items named in the report,
+to be handled in this thread when the app session reports them: blank-password
+guest login, role from `acl_permissions & 3` (read-only is labelled GUEST
+today) and `fw_ver_level` kept in the session, owner info + version via
+request `0x07` (needs `meshcore>=2.3.20` or a raw frame), clearer stale-session
+timeouts.
