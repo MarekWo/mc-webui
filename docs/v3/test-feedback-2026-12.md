@@ -23,7 +23,7 @@ work. Remarks are logged here as they come in; fixes land on the
 | T10 | 2026-12-15 | WebView → mc-app migration, part 1: native repeater CLI console (history, clear, results) instead of the web one | app | idea | released in 1.0.0-beta.17 (`8e1c328`) |
 | T11 | 2026-12-15 | WebView → mc-app migration, part 2: native repeater neighbours ("Sąsiedzi") | app | idea | released in 1.0.0-beta.17 (`8e1c328`) |
 | T12 | 2026-12-15 | Repeater console title "<name>: Command line" is cut off on a phone (same fix as the neighbours two-line title) | app | polish | released in 1.0.0-beta.17 (`8e1c328`) |
-| T13 | 2026-12-15 | WebView → mc-app migration, part 3: native repeater settings ("Ustawienia": name, radio, adverts, passwords) | app | idea | in mc-app `29d0ebc`..`365db65` on branch `claude/webview-settings`, 510 tests pass; phone test pending |
+| T13 | 2026-12-15 | WebView → mc-app migration, part 3: native repeater settings ("Ustawienia": name, radio, adverts, passwords) | app | idea | released in 1.0.0-beta.18 (`ff04537`); read checked on a real repeater, write not tried on air |
 
 ## T1: every contact shows the same "last seen"
 
@@ -172,3 +172,8 @@ name, admin password typed twice; an actions menu: zero-hop and flood
 advert, clock sync, reboot, power off). The app now handles the
 `operation.progress` WebSocket frame. Regions stay a web tile (candidate
 for part 4). No API change. Phone test pending.
+
+T13 released 2026-12-15 in mc-app 1.0.0-beta.18 (versionCode 24, `ff04537`),
+on Play internal testing, tester guide published. On PL-KRA Wegrzce 2 all 25
+fields read; writing from the new screen was not tried on a real repeater.
+Next candidate for part 4: regions (still a web tile).
