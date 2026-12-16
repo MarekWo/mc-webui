@@ -3523,6 +3523,7 @@
    "is_admin": "bool",
    "name": "str",
    "permissions": "int",
+   "role": "str",
    "success": "bool"
   },
   "status": 200

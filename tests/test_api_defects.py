@@ -347,6 +347,15 @@ class TestSavedRepeaterPassword:
         assert logins == ['n3w']
         assert db.get_repeater(REPEATER)['password'] == 'n3w'
 
+    def test_an_empty_password_is_a_blank_guest_login(self, client, logins, db):
+        """T18: a repeater with default settings lets a guest in with no password."""
+        response = client.post(f'/api/repeaters/{REPEATER}/login',
+                               json={'password': '', 'save': True})
+
+        assert response.status_code == 200 and response.get_json()['role'] in ('admin', 'guest')
+        assert logins == ['']
+        assert db.get_repeater(REPEATER)['password'] == 's3cret', 'a blank one is never saved'
+
 
 # ================================================================
 # GET /api/advertisements (was a 500 whenever an advert existed)

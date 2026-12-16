@@ -259,10 +259,11 @@ async function doLogin(pubkey, password, save) {
 
     let data = null;
     try {
+        // null: the saved password; '' a blank (guest) login, never saved
         const body = {};
-        if (password) {
+        if (password !== null && password !== undefined) {
             body.password = password;
-            body.save = !!save;
+            body.save = !!save && password !== '';
         }
         data = await fetchJson(`/api/repeaters/${encodeURIComponent(pubkey)}/login`, {
             method: 'POST',
@@ -277,7 +278,8 @@ async function doLogin(pubkey, password, save) {
     _loginPubkey = null;
 
     if (data && data.success) {
-        const role = data.is_admin ? 'ADMIN' : 'GUEST';
+        const role = (data.role || (data.is_admin ? 'admin' : 'guest'))
+            .replace('_', '-').toUpperCase();
         showNotification(t('repeaters.toast.logged_in', { name: r.name || t('repeaters.term'), role }), 'success');
         window.location.href = `/repeaters/manage?pubkey=${encodeURIComponent(pubkey)}`;
         return;
@@ -348,11 +350,11 @@ async function submitPasswordModal() {
     const saveCheck = document.getElementById('savePasswordCheck');
     const password = input.value;
 
-    // An empty field is a valid answer only when logging in to a repeater
-    // that has a saved password: the server then uses that one.
+    // An empty field when logging in: the saved password if there is one,
+    // else a blank (guest) login (T18). Setting a password needs one.
     const r = findRepeater(pubkey);
     const useSaved = mode === 'login' && !password && r && r.password_set;
-    if (!password && !useSaved) {
+    if (!password && mode !== 'login') {
         showNotification(t('repeaters.toast.password_empty'), 'warning');
         return;
     }
@@ -376,7 +378,7 @@ async function submitPasswordModal() {
             showNotification(t('repeaters.toast.password_save_failed'), 'danger');
         }
     } else {
-        doLogin(pubkey, password, saveCheck.checked);
+        doLogin(pubkey, useSaved ? null : password, saveCheck.checked);
     }
 }
 

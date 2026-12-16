@@ -2794,10 +2794,11 @@ async function doLogin(password, save) {
 
     let data = null;
     try {
+        // null: the saved password; '' a blank (guest) login, never saved
         const body = {};
-        if (password) {
+        if (password !== null && password !== undefined) {
             body.password = password;
-            body.save = !!save;
+            body.save = !!save && password !== '';
         }
         data = await fetchJson(`/api/repeaters/${encodeURIComponent(_pubkey)}/login`, {
             method: 'POST',
@@ -2815,7 +2816,8 @@ async function doLogin(password, save) {
             is_admin: !!data.is_admin,
             permissions: data.permissions
         };
-        const role = data.is_admin ? 'ADMIN' : 'GUEST';
+        const role = (data.role || (data.is_admin ? 'admin' : 'guest'))
+            .replace('_', '-').toUpperCase();
         showNotification(t('rptmgmt.login.logged_in', { role }), 'success');
         showPanel();
     } else {
@@ -2845,11 +2847,7 @@ function openPasswordModal(errorHint = '') {
 
 async function submitPasswordModal() {
     const input = document.getElementById('passwordInput');
-    const password = input.value;
-    if (!password) {
-        showNotification(t('rptmgmt.login.empty_password'), 'warning');
-        return;
-    }
+    const password = input.value;      // empty: a blank (guest) login (T18)
     const save = document.getElementById('savePasswordCheck').checked;
     _passwordModal.hide();
     await doLogin(password, save);

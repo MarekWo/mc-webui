@@ -41,6 +41,7 @@ from app.contacts_cache import get_all_names, get_all_contacts
 from app.geo import sanitize_latlon, scrub_geo
 from app.auth.guard import current_principal
 from app.domain.contacts import is_chat_type
+from app.domain.rooms import repeater_role
 from app.qr import LOW as QR_LOW, qr_png
 from app.redact import command_for_history, redact_command, redact_reply
 from app.services.channels import (
@@ -7018,7 +7019,9 @@ def login_my_repeater(public_key):
 
     Body: {password?: str, save?: bool}. When a password is provided with
     save=true it is persisted (even if the login then times out — the
-    repeater may simply be offline while the password is correct).
+    repeater may simply be offline while the password is correct). No
+    password: the saved one. An empty one: a blank (guest) login, never
+    saved (T18).
     """
     db = _get_db()
     dm = _get_dm()
@@ -7037,8 +7040,8 @@ def login_my_repeater(public_key):
     provided = data.get('password')
     if provided is not None and not isinstance(provided, str):
         return jsonify({'success': False, 'error': 'Invalid password'}), 400
-    password = provided if provided else row.get('password', '')
-    if not password:
+    password = provided if provided is not None else row.get('password', '')
+    if provided is None and not password:
         return jsonify({'success': False, 'error': 'No password set for this repeater',
                         'need_password': True}), 400
     try:
@@ -7053,6 +7056,7 @@ def login_my_repeater(public_key):
                 'success': True,
                 'is_admin': result.get('is_admin', False),
                 'permissions': result.get('permissions'),
+                'role': repeater_role(result),
                 'name': result.get('name', ''),
             }), 200
         return jsonify({'success': False,
