@@ -351,13 +351,10 @@ async function submitPasswordModal() {
     const password = input.value;
 
     // An empty field when logging in: the saved password if there is one,
-    // else a blank (guest) login (T18). Setting a password needs one.
+    // else a blank (guest) login. When setting one: forget the saved one, so
+    // the next login asks and an empty answer logs in as a guest (T18).
     const r = findRepeater(pubkey);
     const useSaved = mode === 'login' && !password && r && r.password_set;
-    if (!password && mode !== 'login') {
-        showNotification(t('repeaters.toast.password_empty'), 'warning');
-        return;
-    }
 
     _passwordModal.hide();
 
@@ -369,7 +366,8 @@ async function submitPasswordModal() {
                 body: JSON.stringify({ password })
             });
             if (data.success) {
-                showNotification(t('repeaters.toast.password_saved'), 'success');
+                showNotification(t(password ? 'repeaters.toast.password_saved'
+                                            : 'repeaters.toast.password_cleared'), 'success');
                 await loadRepeaters();
             } else {
                 showNotification(data.error || t('repeaters.toast.password_save_failed'), 'danger');
