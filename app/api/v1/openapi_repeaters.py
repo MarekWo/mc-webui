@@ -115,6 +115,15 @@ SCHEMAS.update({
         'server_time': {**I, 'description': 'Unix seconds, when the answer came'},
         'offset': {**I, 'description': 'Seconds the repeater is ahead, the way back included'},
     }),
+    'RepeaterOwnerInfoResult': obj({
+        'name': {**S, 'description': 'The name the node keeps'},
+        'owner': {**S, 'description': 'Owner info as set on the node (owner.info), may hold '
+                  'newlines; empty when none is set'},
+        'firmware_version': {**S, 'description': 'As the firmware writes it, e.g. "v1.19.0 (Build: '
+                             '...)"'},
+    }, description='Revision 11, feature repeater.owner_info: request 0x07, any logged-in role '
+                   '(guest too). Firmware before FIRMWARE_VER_LEVEL 2 does not answer it: '
+                   'RadioTimeout'),
     'RepeaterSettingsReadParams': obj({
         'public_key': _KEY,
         'fields': array({'type': 'string', 'enum': list(SETTING_FIELDS)}),
@@ -249,10 +258,10 @@ PATHS[f'{V1}/operations']['post']['description'] += '''
 repeater.* (GET /repeaters; also for room servers, by their key): params and results are the
 component schemas Repeater<Kind>Params (RepeaterTarget where there is none) and
 Repeater<Kind>Result: login, logout, status, telemetry, neighbours, neighbour_remove, clock,
-settings.read, settings.write, regions.read, regions.edit, action, cli.
+owner_info (revision 11, feature repeater.owner_info), settings.read, settings.write, regions.read, regions.edit, action, cli.
 409 before anything starts: login_required, admin_required, password_required,
 password_unreadable, not_on_device (the node is not a contact on the radio). 400 for what a room
-server does not have (neighbours, neighbour_remove, clock). 429 too_many_operations also while one
+server does not have (neighbours, neighbour_remove, clock, owner_info). 429 too_many_operations also while one
 of the same kind runs for the same node. All of them wait for the radio's one request slot: after
 30 s the operation fails with RadioBusy. RadioTimeout: the node did not answer, which is also what
 a wrong password looks like; a command may have been carried out. Failures of sensitive kinds

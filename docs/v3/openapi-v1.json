@@ -3866,6 +3866,29 @@
         ],
         "type": "object"
       },
+      "RepeaterOwnerInfoResult": {
+        "description": "Revision 11, feature repeater.owner_info: request 0x07, any logged-in role (guest too). Firmware before FIRMWARE_VER_LEVEL 2 does not answer it: RadioTimeout",
+        "properties": {
+          "firmware_version": {
+            "description": "As the firmware writes it, e.g. \"v1.19.0 (Build: ...)\"",
+            "type": "string"
+          },
+          "name": {
+            "description": "The name the node keeps",
+            "type": "string"
+          },
+          "owner": {
+            "description": "Owner info as set on the node (owner.info), may hold newlines; empty when none is set",
+            "type": "string"
+          }
+        },
+        "required": [
+          "firmware_version",
+          "name",
+          "owner"
+        ],
+        "type": "object"
+      },
       "RepeaterRegion": {
         "properties": {
           "depth": {
@@ -9506,7 +9529,7 @@
         "x-mc-role": "owner"
       },
       "post": {
-        "description": "Validates first (400 starts nothing). 202 with the running operation; a quick kind finished within 5 s is answered 200 with its outcome, succeeded or failed. Follow operation.* events or poll GET. device.configure: radio {freq, bw, sf, cr, repeat?}; with client repeat on the firmware takes only its repeat frequencies. repeat absent: kept; false: turned off.\n\nrepeater.* (GET /repeaters; also for room servers, by their key): params and results are the\ncomponent schemas Repeater<Kind>Params (RepeaterTarget where there is none) and\nRepeater<Kind>Result: login, logout, status, telemetry, neighbours, neighbour_remove, clock,\nsettings.read, settings.write, regions.read, regions.edit, action, cli.\n409 before anything starts: login_required, admin_required, password_required,\npassword_unreadable, not_on_device (the node is not a contact on the radio). 400 for what a room\nserver does not have (neighbours, neighbour_remove, clock). 429 too_many_operations also while one\nof the same kind runs for the same node. All of them wait for the radio's one request slot: after\n30 s the operation fails with RadioBusy. RadioTimeout: the node did not answer, which is also what\na wrong password looks like; a command may have been carried out. Failures of sensitive kinds\nhave only an error_type (RadioTimeout, RadioRejected, RadioBusy, LoginRequired, AdminRequired,\nRadioChanged, NotOnDevice, RepeaterRefused, NotConnected, Revoked: whoever started it was\nrevoked, signed out or is no owner any more; asked before every command). settings.*: operation.progress info is\n{field, status, done, total}; a cancel stops before the next field and the operation succeeds\nwith the untried ones failed (cancelled); a field that is not answered ends it too (not_tried). A repeater.login to a room counts for its chat too;\nrepeater.logout ends that session but leaves its auto-login on (POST /rooms/{public_key}/logout\nswitches it off).",
+        "description": "Validates first (400 starts nothing). 202 with the running operation; a quick kind finished within 5 s is answered 200 with its outcome, succeeded or failed. Follow operation.* events or poll GET. device.configure: radio {freq, bw, sf, cr, repeat?}; with client repeat on the firmware takes only its repeat frequencies. repeat absent: kept; false: turned off.\n\nrepeater.* (GET /repeaters; also for room servers, by their key): params and results are the\ncomponent schemas Repeater<Kind>Params (RepeaterTarget where there is none) and\nRepeater<Kind>Result: login, logout, status, telemetry, neighbours, neighbour_remove, clock,\nowner_info (revision 11, feature repeater.owner_info), settings.read, settings.write, regions.read, regions.edit, action, cli.\n409 before anything starts: login_required, admin_required, password_required,\npassword_unreadable, not_on_device (the node is not a contact on the radio). 400 for what a room\nserver does not have (neighbours, neighbour_remove, clock, owner_info). 429 too_many_operations also while one\nof the same kind runs for the same node. All of them wait for the radio's one request slot: after\n30 s the operation fails with RadioBusy. RadioTimeout: the node did not answer, which is also what\na wrong password looks like; a command may have been carried out. Failures of sensitive kinds\nhave only an error_type (RadioTimeout, RadioRejected, RadioBusy, LoginRequired, AdminRequired,\nRadioChanged, NotOnDevice, RepeaterRefused, NotConnected, Revoked: whoever started it was\nrevoked, signed out or is no owner any more; asked before every command). settings.*: operation.progress info is\n{field, status, done, total}; a cancel stops before the next field and the operation succeeds\nwith the untried ones failed (cancelled); a field that is not answered ends it too (not_tried). A repeater.login to a room counts for its chat too;\nrepeater.logout ends that session but leaves its auto-login on (POST /rooms/{public_key}/logout\nswitches it off).",
         "operationId": "startOperation",
         "parameters": [
           {

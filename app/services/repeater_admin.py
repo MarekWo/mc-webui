@@ -321,6 +321,12 @@ class RepeaterAdmin:
             raise RadioRejected('the answer holds no time')
         return {'repeater_time': value, 'server_time': now, 'offset': value - now}
 
+    def owner_info(self, params: Dict, op=None) -> Dict:
+        """T18: request 0x07, any logged-in role; firmware before
+        FIRMWARE_VER_LEVEL 2 does not answer it (RadioTimeout)."""
+        data = self._request('owner_info', params, op)
+        return {k: str(data.get(k) or '') for k in ('name', 'owner', 'firmware_version')}
+
     def neighbours(self, params: Dict, op=None) -> Dict:
         data = self._request('neighbours', params, op)
         db, mc = self._db(), self._radio.mc

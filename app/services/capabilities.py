@@ -307,6 +307,7 @@ def _remote_kinds():
         kind('telemetry', 'telemetry', need='login', cancellable=True),
         kind('neighbours', 'neighbours', need='login', rooms=False, cancellable=True),
         kind('clock', 'clock', need='login', rooms=False, cancellable=True),
+        kind('owner_info', 'owner_info', need='login', rooms=False, cancellable=True),
         kind('neighbour_remove', 'neighbour_remove', _remote_neighbour, rooms=False, **secret),
         kind('settings.read', 'read_settings', _remote_read, progress=True, cancellable=True,
              **secret),

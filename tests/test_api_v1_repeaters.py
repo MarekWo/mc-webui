@@ -32,7 +32,7 @@ SCHEMA = {'login': 'Login', 'logout': 'Logout', 'status': 'Status', 'telemetry':
           'neighbours': 'Neighbours', 'neighbour_remove': 'NeighbourRemove', 'clock': 'Clock',
           'settings.read': 'SettingsRead', 'settings.write': 'SettingsWrite',
           'regions.read': 'Regions', 'regions.edit': 'RegionEdit', 'action': 'Action',
-          'cli': 'Cli'}
+          'cli': 'Cli', 'owner_info': 'OwnerInfo'}
 
 
 @pytest.fixture
@@ -257,9 +257,9 @@ def test_a_login_that_outlives_its_radio_leaves_no_session(api, device, node, db
 # -- what is checked before anything is sent ----------------------------------------------------
 
 def test_every_kind_is_owner_only_and_one_at_a_time():
-    assert len(KINDS) == 13
+    assert len(KINDS) == 14
     plain = {'repeater.logout', 'repeater.status', 'repeater.telemetry', 'repeater.neighbours',
-             'repeater.clock'}
+             'repeater.clock', 'repeater.owner_info'}
     for kind in KINDS:
         cap = CAPABILITIES[kind]
         assert cap.owner_only and cap.exclusive and cap.sensitive == (kind not in plain), kind
@@ -427,7 +427,20 @@ def test_telemetry_neighbours_and_clock(api, node, device, db):
     assert failure(api, 'telemetry') == 'RadioTimeout'
 
 
-@pytest.mark.parametrize('kind, params', [('neighbours', {}), ('clock', {}),
+def test_owner_info_for_a_guest(api, node, device):
+    node.session(admin=False)
+    device.commands.default('req_owner_info_sync', {
+        'firmware_version': 'v1.19.0 (Build: 01-Dec-2026)', 'name': 'Hilltop',
+        'owner': 'SP9ABC\nKraków'})
+    assert run(api, 'owner_info') == {'name': 'Hilltop', 'owner': 'SP9ABC\nKraków',
+                                      'firmware_version': 'v1.19.0 (Build: 01-Dec-2026)'}
+    assert device.commands.called('req_owner_info_sync')[0].kwargs == {'min_timeout': 15}
+    assert 'repeater.owner_info' in api.get(f'{V1}/server').get_json()['features']
+    device.commands.default('req_owner_info_sync', lambda call: None)
+    assert failure(api, 'owner_info') == 'RadioTimeout'
+
+
+@pytest.mark.parametrize('kind, params', [('neighbours', {}), ('clock', {}), ('owner_info', {}),
                                           ('neighbour_remove', {'all': True})])
 def test_what_a_room_server_does_not_have(api, device, node, kind, params):
     Node(device, ROOM, 3, 'Room').session()

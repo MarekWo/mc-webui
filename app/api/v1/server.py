@@ -14,7 +14,7 @@ from app.auth.guard import TOKEN_HEADER
 API_VERSION = 1
 # Grows with every additive change of v1 (J4). Clients still test features;
 # the revision is for messages ("update the server") and support.
-API_REVISION = 10
+API_REVISION = 11
 # Oldest app release this server still serves, or None: the server's half of
 # "which side must be updated". Set only when v1 drops something an app needs.
 MIN_APP = None
@@ -46,7 +46,9 @@ FEATURES = ['auth', 'pairing', 'openapi', 'sync', 'conversations', 'contacts', '
             # connected); a direct conversation's favorite is the contact's flag.
 FEATURES += [
     # revision 10: Settings > Analyzer and > Observer natively (owners)
-    'analyzers.write', 'observer', 'ws.observer_status']
+    'analyzers.write', 'observer', 'ws.observer_status',
+    # revision 11: repeater roles for every login role (T18)
+    'repeater.owner_info']
 # Revision 6, only while MC_DEMO is on: POST /api/v1/auth/demo-device
 DEMO_FEATURES = ['auth.demo_device']
 
