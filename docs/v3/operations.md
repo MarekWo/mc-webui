@@ -43,12 +43,13 @@ repeater query, a CLI command. It gets an id at once; its state changes are even
 | `device.sync_clock` | – | as above, `outcome`: `set`, `in_sync`, `ahead` | no | forward only: `ahead` (> 30 s) sends nothing and needs a reboot |
 | `device.cli` | `command` | `{reply}` (redacted) | no | sensitive: never pushed over the WebSocket |
 | `repeater.mma`, `repeater.acl`, `repeater.owner` | `contact` | library data | no | request slot; no login checked (`mma`: the last hour) |
-| `repeater.login` | `public_key`, `password?` (absent: the saved one; empty: blank), `save?` | `{role, is_admin, permissions, node_time, logged_in_at, password_saved, warning}` | no | sensitive |
+| `repeater.login` | `public_key`, `password?` (absent: the saved one; empty: blank), `save?` | `{role, is_admin, permissions, node_time, fw_ver_level, logged_in_at, password_saved, warning}` | no | sensitive; `role` from the ACL byte (`permissions & 3`) since revision 11 |
 | `repeater.logout` | `public_key` | `{logged_out}` | no | quick; local: the node keeps the ACL entry |
 | `repeater.status` | `public_key` | battery, radio and packet counters (`RepeaterStatusResult`) | yes | login |
 | `repeater.telemetry` | `public_key` | `{lpp}` | yes | login |
 | `repeater.neighbours` | `public_key` | `{total, fetched, neighbours: [{prefix, name, lat, lon, snr, secs_ago}]}` | yes | login; not rooms |
-| `repeater.clock` | `public_key` | `{repeater_time, server_time, offset}` | yes | login; not rooms |
+| `repeater.clock` | `public_key` | `{repeater_time, server_time, offset}` | yes | no login since revision 11 (anonymous 0x03, direct route only; feature `repeater.clock.anonymous`); not rooms |
+| `repeater.owner_info` | `public_key` | `{name, owner, firmware_version}` | yes | revision 11, feature `repeater.owner_info`: request 0x07, any login role; not rooms; refused without sending when the login's `fw_ver_level` < 2 |
 | `repeater.neighbour_remove` | `public_key`, `prefix` or `all: true` | `{all, outcome, message}` | no | admin, sensitive; not rooms |
 | `repeater.settings.read` | `public_key`, `fields` | `{fields: {name: {status, value, error}}}` | between fields | admin, sensitive (`guest.password`) |
 | `repeater.settings.write` | `public_key`, `values` | `{fields: {name: {status, error, message}}, saved_password, room_password, warning}` | between fields | admin, sensitive |

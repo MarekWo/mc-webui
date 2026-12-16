@@ -269,3 +269,15 @@ uses it): operation kind `repeater.owner_info`, feature string
 `{public_key}`, result `{name, owner, firmware_version}` (all strings), for
 any logged-in role. Without the feature the app falls back to the anonymous
 `repeater.owner` (`{contact}` → `{name, owner}`, no version).
+
+**T18 done on the server (2026-12-16), `/api/v1` revision 11**, one commit per
+item on `claude/hopeful-bun-b50b74`:
+
+| Item | Commit | What |
+|---|---|---|
+| 3 owner info | 238d000 | `repeater.owner_info` `{public_key}` → `{name, owner, firmware_version}`, any logged-in role, not for rooms, feature `repeater.owner_info`. meshcore stays 2.3.19: request 0x07 is sent raw (`send_binary_req` + generic `BINARY_RESPONSE`), the library's `req_owner_info_sync` is used once present |
+| 1 role | a0eda92 | Login `role` from `acl_permissions & 3` (admin, read_write, read_only, guest); new `RepeaterSession.role` (null on old firmware). `last_login_role` stays admin/guest: v1 cannot widen that enum |
+| 2 fw_ver_level | 0584dd5 | `RepeaterLoginResult.fw_ver_level`, `RepeaterSession.fw_ver_level` (nullable); `owner_info` refused without sending (RadioRejected) when the login said level < 2 |
+| 4 clock | 0091c50 | `repeater.clock` needs no login (anonymous 0x03), feature `repeater.clock.anonymous` |
+| 5 stale session | 577567d | `RepeaterSession.last_answer_at` and `unanswered`: the session's own requests (status, telemetry, mma, acl, neighbours, owner_info; the login counts), not the anonymous ones |
+| 6 web UI | b1b0842 | An empty password in either web UI login prompt (and in `POST /api/repeaters/<pk>/login`) is a blank guest login, never saved; no password still means the saved one |
