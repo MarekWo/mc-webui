@@ -326,7 +326,7 @@ def test_bad_keys_and_other_nodes(api, node, device, kind):
     assert start(api, name, 400, key='ab', **params)
     assert start(api, name, 400, key=CHAT, **params)
     assert start(api, name, 409, key='00' * 32, **params)['code'] == 'not_on_device'
-    if name not in ('login', 'logout'):
+    if name not in ('login', 'logout', 'clock'):
         assert start(api, name, 409, **params)['code'] == 'login_required'
         node.session(admin=False)
         if CAPABILITIES[kind].sensitive:
@@ -466,6 +466,13 @@ def test_owner_info_for_a_guest(api, node, device):
     assert 'repeater.owner_info' in api.get(f'{V1}/server').get_json()['features']
     device.commands.default('req_owner_info_sync', lambda call: None)
     assert failure(api, 'owner_info') == 'RadioTimeout'
+
+
+def test_the_clock_needs_no_login(api, node, device):
+    """T18 item 4: anonymous request 0x03, as the firmware answers it."""
+    assert device.dm.repeaters.session(RPT) is None
+    assert run(api, 'clock')['repeater_time'] == 1764000100
+    assert 'repeater.clock.anonymous' in api.get(f'{V1}/server').get_json()['features']
 
 
 @pytest.mark.parametrize('kind, params', [('neighbours', {}), ('clock', {}), ('owner_info', {}),

@@ -48,7 +48,7 @@ FEATURES += [
     # revision 10: Settings > Analyzer and > Observer natively (owners)
     'analyzers.write', 'observer', 'ws.observer_status',
     # revision 11: repeater roles for every login role (T18)
-    'repeater.owner_info']
+    'repeater.owner_info', 'repeater.clock.anonymous']
 # Revision 6, only while MC_DEMO is on: POST /api/v1/auth/demo-device
 DEMO_FEATURES = ['auth.demo_device']
 

@@ -125,7 +125,9 @@ SCHEMAS.update({
         'repeater_time': {**I, 'description': 'Unix seconds'},
         'server_time': {**I, 'description': 'Unix seconds, when the answer came'},
         'offset': {**I, 'description': 'Seconds the repeater is ahead, the way back included'},
-    }),
+    }, description='Revision 11, feature repeater.clock.anonymous: no login needed (anonymous '
+                   'request 0x03; the node answers it on a direct route only and rate-limits '
+                   'it). Before it: 409 login_required without a session'),
     'RepeaterOwnerInfoResult': obj({
         'name': {**S, 'description': 'The name the node keeps'},
         'owner': {**S, 'description': 'Owner info as set on the node (owner.info), may hold '
@@ -271,7 +273,7 @@ repeater.* (GET /repeaters; also for room servers, by their key): params and res
 component schemas Repeater<Kind>Params (RepeaterTarget where there is none) and
 Repeater<Kind>Result: login, logout, status, telemetry, neighbours, neighbour_remove, clock,
 owner_info (revision 11, feature repeater.owner_info), settings.read, settings.write, regions.read, regions.edit, action, cli.
-409 before anything starts: login_required, admin_required, password_required,
+409 before anything starts: login_required (never for clock since revision 11), admin_required, password_required,
 password_unreadable, not_on_device (the node is not a contact on the radio). 400 for what a room
 server does not have (neighbours, neighbour_remove, clock, owner_info). 429 too_many_operations also while one
 of the same kind runs for the same node. All of them wait for the radio's one request slot: after

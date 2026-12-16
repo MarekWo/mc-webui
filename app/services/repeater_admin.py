@@ -304,9 +304,9 @@ class RepeaterAdmin:
 
     # -- requests ----------------------------------------------------------------------------
 
-    def _request(self, kind: str, params: Dict, op):
+    def _request(self, kind: str, params: Dict, op, need: Optional[str] = LOGIN):
         key = params['public_key']
-        return self._repeaters.request(key, kind, call=self.call(op, key, LOGIN))
+        return self._repeaters.request(key, kind, call=self.call(op, key, need))
 
     def status(self, params: Dict, op=None) -> Dict:
         room = self.contact(params['public_key']).get('type') == ROOM_TYPE
@@ -316,7 +316,9 @@ class RepeaterAdmin:
         return {'lpp': self._request('telemetry', params, op)}
 
     def clock(self, params: Dict, op=None) -> Dict:
-        data = self._request('clock', params, op)
+        """Anonymous request 0x03 (T18 item 4): no login needed, but the node
+        answers it on a direct route only, and rate-limits it."""
+        data = self._request('clock', params, op, need=None)
         now = int(time.time())
         try:
             value = repeater_clock(data)
