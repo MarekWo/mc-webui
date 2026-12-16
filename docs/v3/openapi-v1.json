@@ -4060,6 +4060,11 @@
             "description": "CLI, settings and regions need it",
             "type": "boolean"
           },
+          "last_answer_at": {
+            "description": "Revision 11: unix seconds of the last answer to a request of this session (the login counts); anonymous ones (clock, owner, regions) do not count",
+            "nullable": true,
+            "type": "number"
+          },
           "logged_in": {
             "type": "boolean"
           },
@@ -4088,16 +4093,22 @@
           "stale": {
             "description": "The radio reconnected since. The node usually still knows us; log in again when it does not answer",
             "type": "boolean"
+          },
+          "unanswered": {
+            "description": "Revision 11: requests of this session unanswered since that answer. A node that dropped us (a guest evicted from a full ACL, a reboot) answers none: log in again",
+            "type": "integer"
           }
         },
         "required": [
           "fw_ver_level",
           "is_admin",
+          "last_answer_at",
           "logged_in",
           "logged_in_at",
           "permissions",
           "role",
-          "stale"
+          "stale",
+          "unanswered"
         ],
         "type": "object"
       },

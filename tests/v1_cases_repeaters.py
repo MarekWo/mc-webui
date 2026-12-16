@@ -90,7 +90,7 @@ def cases(Case):
     url, gone = f'{V1}/repeaters/{RPT}', f'{V1}/repeaters/{"0" * 64}'
     never = {'session': {'logged_in': False, 'is_admin': False, 'permissions': None,
                          'role': None, 'fw_ver_level': None, 'logged_in_at': None,
-                         'stale': False}}
+                         'stale': False, 'last_answer_at': None, 'unanswered': 0}}
 
     def refused(name, kind, code, setup, **params):
         return Case('POST', f'{V1}/operations', 409, 'owner', radio=True, setup=setup, name=name,
@@ -110,7 +110,8 @@ def cases(Case):
         Case('GET', many, 200, 'owner', radio=True, setup=_node(True), name='logged in',
              check=lambda ctx, b: b['repeaters'][0]['session'] == {
                  'logged_in': True, 'is_admin': True, 'permissions': 3, 'role': 'admin',
-                 'fw_ver_level': None, 'logged_in_at': 1764000000.0, 'stale': False}),
+                 'fw_ver_level': None, 'logged_in_at': 1764000000.0, 'stale': False,
+                 'last_answer_at': None, 'unanswered': 0}),
         Case('GET', one, 200, 'owner', setup=_listed, url=url,
              check=lambda ctx, b: 'saved secret' not in str(b)),
         Case('GET', one, 404, 'owner', setup=_listed, url=gone),

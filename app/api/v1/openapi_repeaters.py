@@ -35,6 +35,12 @@ SCHEMAS.update({
         'logged_in_at': {**NN, 'description': 'Unix seconds'},
         'stale': {**B, 'description': 'The radio reconnected since. The node usually still '
                   'knows us; log in again when it does not answer'},
+        'last_answer_at': {**NN, 'description': 'Revision 11: unix seconds of the last answer to '
+                           "a request of this session (the login counts); anonymous ones (clock, "
+                           'owner, regions) do not count'},
+        'unanswered': {**I, 'description': 'Revision 11: requests of this session unanswered since '
+                       'that answer. A node that dropped us (a guest evicted from a full ACL, a '
+                       'reboot) answers none: log in again'},
     }, description="The radio's session with the node. In memory: a restart or another radio "
                    'ends it'),
     'Repeater': obj({

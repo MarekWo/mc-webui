@@ -23,7 +23,7 @@ from tests.conftest import signed_in_client  # noqa: E402
 from tests.fakes import LOST, REFUSED, SELF_PUBKEY, contact  # noqa: E402
 from tests.test_api_v1_contract import matches_schema, to_json_schema  # noqa: E402
 from tests.test_auth_web import token_client  # noqa: E402
-from tests.v1_cases_repeaters import CHAT, ROOM, RPT, Node  # noqa: E402
+from tests.v1_cases_repeaters import CHAT, ROOM, RPT, STATUS, Node  # noqa: E402
 
 V1 = '/api/v1'
 OTHER_RADIO = 'cd' * 32
@@ -466,6 +466,27 @@ def test_owner_info_for_a_guest(api, node, device):
     assert 'repeater.owner_info' in api.get(f'{V1}/server').get_json()['features']
     device.commands.default('req_owner_info_sync', lambda call: None)
     assert failure(api, 'owner_info') == 'RadioTimeout'
+
+
+def test_the_session_counts_its_unanswered_requests(api, node, device, quick_silence):
+    """T18 item 5: an evicted guest session answers nothing of its own."""
+    def session():
+        return api.get(f'{V1}/repeaters/{RPT}/session').get_json()['session']
+    node.takes_login(admin=False)
+    run(api, 'login', password='', save=False)
+    first = session()
+    assert first['unanswered'] == 0 and first['last_answer_at'] == first['logged_in_at']
+    device.commands.default('req_status_sync', lambda call: None)
+    device.commands.default('req_basic_sync', lambda call: None)
+    assert failure(api, 'status') == 'RadioTimeout'
+    assert failure(api, 'clock') == 'RadioTimeout', 'anonymous: not the session'
+    assert failure(api, 'status') == 'RadioTimeout'
+    assert session()['unanswered'] == 2
+    device.commands.default('req_status_sync', dict(STATUS))
+    run(api, 'status')
+    assert session()['unanswered'] == 0 and session()['last_answer_at'] >= first['last_answer_at']
+    run(api, 'logout')
+    assert session()['unanswered'] == 0 and session()['last_answer_at'] is None
 
 
 def test_the_clock_needs_no_login(api, node, device):

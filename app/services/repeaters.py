@@ -166,6 +166,10 @@ def _batch_fatal(exc) -> bool:
     return isinstance(exc, RepeaterBusy) or 'not connected' in str(exc).lower()
 
 
+# Binary requests that go through the session (the rest are anonymous)
+SESSION_REQUESTS = frozenset(('status', 'telemetry', 'mma', 'acl', 'neighbours', 'owner_info'))
+
+
 class RepeaterService(RadioService):
     LOCK_WAIT = 180.0
 
@@ -190,6 +194,8 @@ class RepeaterService(RadioService):
         self._digest_key = os.urandom(16)
         self._session_digest: Dict[str, bytes] = {}
         self._unanswered: Dict[str, Dict[bytes, float]] = {}
+        # T18: how the session's own requests went, {key: {'at': float, 'unanswered': int}}
+        self._answers: Dict[str, dict] = {}
 
     # -- plumbing --------------------------------------------------------
 
@@ -237,7 +243,7 @@ class RepeaterService(RadioService):
         swapped = bool(self._radio_seen and radio and self._radio_seen != radio)
         if swapped:
             for d in (self.sessions, self._session_radio, self._late, self._session_digest,
-                      self._unanswered):
+                      self._unanswered, self._answers):
                 d.clear()
             self._stale = set()
         if radio:
@@ -249,6 +255,7 @@ class RepeaterService(RadioService):
         self.sessions.pop(key, None)
         self._session_radio.pop(key, None)
         self._session_digest.pop(key, None)
+        self._answers.pop(key, None)
         self._stale.discard(key)
 
     # -- which password ---------------------------------------------------
@@ -349,6 +356,7 @@ class RepeaterService(RadioService):
             else:
                 self._session_digest[pubkey] = self._digest(password)
             self._session_radio[pubkey] = radio
+            self._answers[pubkey] = {'at': time.time(), 'unanswered': 0}
             self.sessions[pubkey] = {
                 'is_admin': result.get('is_admin', False),
                 'permissions': result.get('permissions'),
@@ -455,9 +463,28 @@ class RepeaterService(RadioService):
                 mc = call.guard()
                 result = self._call(f'req_{kind}', lambda: factory(mc, contact, *args), 120,
                                     op=call.op)
+        if kind in SESSION_REQUESTS:
+            self._note_answer((contact.get('public_key') or '').lower(), result is not None)
         if result is None:
             raise RadioTimeout(f'No {label} response (timeout)')
         return result
+
+    def _note_answer(self, key: str, answered: bool) -> None:
+        if key not in self.sessions:
+            return
+        seen = self._answers.setdefault(key, {'at': None, 'unanswered': 0})
+        if answered:
+            seen.update(at=time.time(), unanswered=0)
+        else:
+            seen['unanswered'] += 1
+
+    def answers(self, public_key: str) -> dict:
+        """{'at': unix seconds of the last answer to this session (the login
+        counts) or None, 'unanswered': requests unanswered since}. A node that
+        evicted a guest stops answering the session's requests, not the
+        anonymous ones."""
+        return dict(self._answers.get((public_key or '').lower(),
+                                      {'at': None, 'unanswered': 0}))
 
     # -- batches (moved from the settings and regions routes) ------------
 

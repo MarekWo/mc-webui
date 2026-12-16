@@ -122,12 +122,15 @@ class RepeaterAdmin:
         session = self._repeaters.session(key)
         if session is None:
             return {'logged_in': False, 'is_admin': False, 'permissions': None, 'role': None,
-                    'fw_ver_level': None, 'logged_in_at': None, 'stale': False}
+                    'fw_ver_level': None, 'logged_in_at': None, 'stale': False,
+                    'last_answer_at': None, 'unanswered': 0}
+        answers = self._repeaters.answers(key)
         return {'logged_in': True, 'is_admin': bool(session.get('is_admin')),
                 'permissions': session.get('acl_permissions'), 'role': acl_role(session),
                 'fw_ver_level': session.get('fw_ver_level'),
                 'logged_in_at': session.get('logged_in_at'),
-                'stale': self._repeaters.is_stale(key)}
+                'stale': self._repeaters.is_stale(key),
+                'last_answer_at': answers['at'], 'unanswered': answers['unanswered']}
 
     def open_sessions(self) -> List[str]:
         """Keys of the repeaters and room servers this radio has a session
