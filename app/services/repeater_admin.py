@@ -22,7 +22,7 @@ from app.domain.repeater_cli import (SECRET_FIELDS, applied_status, check_comman
                                      check_setting, cli_needs_name, read_get_reply,
                                      region_outcome, region_result, repeater_clock,
                                      reply_outcome, set_command, status_view)
-from app.domain.rooms import role_from_login
+from app.domain.rooms import acl_role, repeater_role, role_from_login
 from app.geo import advert_position
 from app.radio.commands import NotConnected, RadioError, RadioRejected, RadioTimeout
 from app.redact import redact_reply
@@ -118,10 +118,10 @@ class RepeaterAdmin:
     def session_state(self, key: str) -> Dict:
         session = self._repeaters.session(key)
         if session is None:
-            return {'logged_in': False, 'is_admin': False, 'permissions': None,
+            return {'logged_in': False, 'is_admin': False, 'permissions': None, 'role': None,
                     'logged_in_at': None, 'stale': False}
         return {'logged_in': True, 'is_admin': bool(session.get('is_admin')),
-                'permissions': session.get('acl_permissions'),
+                'permissions': session.get('acl_permissions'), 'role': acl_role(session),
                 'logged_in_at': session.get('logged_in_at'),
                 'stale': self._repeaters.is_stale(key)}
 
@@ -259,7 +259,7 @@ class RepeaterAdmin:
         password = self._saved_password(key) if given is None else given
         unsure = self._repeaters.login_unsure(key, password)
         result = self._repeaters.login(key, password, call=self.call(op, key))
-        role = 'admin' if result.get('is_admin') else 'guest'
+        role = repeater_role(result)
         chat = None
         if room:
             chat = self._rooms.note_login(key, result)

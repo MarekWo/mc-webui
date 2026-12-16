@@ -53,6 +53,22 @@ def role_from_login(payload: Optional[dict]) -> str:
     return 'read_write'
 
 
+def acl_role(payload: Optional[dict]) -> Optional[str]:
+    """Role from the ACL byte of newer firmware (companion v1.10+), None
+    before it."""
+    acl = _byte((payload or {}).get('acl_permissions'))
+    return None if acl is None else _ACL_ROLES[acl & 3]
+
+
+def repeater_role(payload: Optional[dict]) -> str:
+    """Role a repeater granted (T18): the ACL byte when there is one, else
+    the legacy byte, which a repeater sets to 1 for admin and 0 otherwise."""
+    role = acl_role(payload)
+    if role is not None:
+        return role
+    return 'admin' if (payload or {}).get('is_admin') else 'guest'
+
+
 def can_post(role: Optional[str]) -> bool:
     """True when the room server stores (and ACKs) a post from this role."""
     return role in _POSTING_ROLES

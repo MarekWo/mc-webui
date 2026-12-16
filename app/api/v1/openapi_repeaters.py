@@ -27,6 +27,9 @@ SCHEMAS.update({
         'logged_in': B,
         'is_admin': {**B, 'description': 'CLI, settings and regions need it'},
         'permissions': {**NI, 'description': 'ACL byte the node granted; null: old firmware'},
+        'role': {**nullable({'type': 'string', 'enum': list(ROOM_ROLES)}),
+                 'description': 'Revision 11: from the ACL byte (permissions & 3); null: old '
+                 'firmware or no session'},
         'logged_in_at': {**NN, 'description': 'Unix seconds'},
         'stale': {**B, 'description': 'The radio reconnected since. The node usually still '
                   'knows us; log in again when it does not answer'},
@@ -40,7 +43,9 @@ SCHEMAS.update({
         'has_password': {**B, 'description': 'A password is saved (never readable)'},
         'added_at': {**NI, 'description': 'Unix seconds'},
         'last_login_at': {**NI, 'description': 'Unix seconds'},
-        'last_login_role': nullable({'type': 'string', 'enum': ['admin', 'guest']}),
+        'last_login_role': {**nullable({'type': 'string', 'enum': ['admin', 'guest']}),
+                            'description': 'admin or guest only (read-only and read-write are '
+                            'guest here, an enum v1 cannot widen); session.role has the role'},
         'session': ref('RepeaterSession'),
     }),
     'RepeaterSessionInfo': obj({
@@ -71,7 +76,9 @@ SCHEMAS.update({
     }, required=['public_key']),
     'RepeaterLoginResult': obj({
         'role': {'type': 'string', 'enum': list(ROOM_ROLES),
-                 'description': 'Of a repeater: admin or guest'},
+                 'description': 'Revision 11: of a repeater too from the ACL byte (admin, '
+                 'read_write, read_only, guest); before it, and with old firmware, admin or '
+                 'guest'},
         'is_admin': B, 'permissions': NI,
         'node_time': {**NN, 'description': "The node's clock at the login, unix seconds"},
         'logged_in_at': {**NN, 'description': 'Unix seconds (server clock)'}, 'password_saved': B,

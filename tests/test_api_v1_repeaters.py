@@ -178,6 +178,20 @@ def test_login_with_the_saved_password(api, db, node, device):
     assert device.commands.called('send_login')[0].args[1] == 'guestpw'
 
 
+@pytest.mark.parametrize('admin, acl, role, session_role', [
+    (False, 1, 'read_only', 'read_only'), (False, 2, 'read_write', 'read_write'),
+    (False, 0, 'guest', 'guest'), (True, 3, 'admin', 'admin'),
+    (False, None, 'guest', None), (True, None, 'admin', None)])
+def test_a_repeater_login_has_the_role_of_the_acl_byte(api, db, node, admin, acl, role,
+                                                      session_role):
+    """T18: read-only and read-write were guest; old firmware has no ACL byte."""
+    node.takes_login(admin=admin, acl=acl)
+    assert run(api, 'login', password='pw', save=False)['role'] == role
+    got = api.get(f'{V1}/repeaters/{RPT}').get_json()['repeater']
+    assert got['session']['role'] == session_role
+    assert got['last_login_role'] == ('admin' if admin else 'guest'), 'v1 cannot widen the enum'
+
+
 def test_a_wrong_password_saves_nothing(api, db, node):
     assert failure(api, 'login', password='wrong', save=True) == 'RadioTimeout'
     assert db.get_repeater(RPT)['password'] == '' and node.device.dm.repeaters.sessions == {}

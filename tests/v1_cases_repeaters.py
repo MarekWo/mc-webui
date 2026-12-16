@@ -47,14 +47,18 @@ class Node:
             'is_admin': admin, 'permissions': 1 if admin else 0, 'acl_permissions': 3 if admin else 0,
             'server_timestamp': None, 'logged_in_at': 1764000000.0}
 
-    def takes_login(self, admin=True):
+    def takes_login(self, admin=True, acl='default'):
+        """``acl`` None: firmware before the ACL byte."""
+        if acl == 'default':
+            acl = 3 if admin else 0
+
         def answer(wait):
             if wait.event_type == EventType.LOGIN_SUCCESS:
                 prefix = wait.attribute_filters.get('pubkey_prefix')
-                return Event(EventType.LOGIN_SUCCESS, {
-                    'pubkey_prefix': prefix, 'is_admin': admin, 'permissions': int(admin),
-                    'acl_permissions': 3 if admin else 0, 'server_timestamp': 1764000050},
-                    {'pubkey_prefix': prefix})
+                payload = {'pubkey_prefix': prefix, 'is_admin': admin, 'permissions': int(admin)}
+                if acl is not None:
+                    payload.update(acl_permissions=acl, server_timestamp=1764000050)
+                return Event(EventType.LOGIN_SUCCESS, payload, {'pubkey_prefix': prefix})
         self.device.dispatcher.on_wait = answer
 
 
@@ -83,7 +87,7 @@ def cases(Case):
     many, one = f'{V1}/repeaters', f'{V1}/repeaters/{{public_key}}'
     url, gone = f'{V1}/repeaters/{RPT}', f'{V1}/repeaters/{"0" * 64}'
     never = {'session': {'logged_in': False, 'is_admin': False, 'permissions': None,
-                         'logged_in_at': None, 'stale': False}}
+                         'role': None, 'logged_in_at': None, 'stale': False}}
 
     def refused(name, kind, code, setup, **params):
         return Case('POST', f'{V1}/operations', 409, 'owner', radio=True, setup=setup, name=name,
@@ -102,7 +106,7 @@ def cases(Case):
              and b['repeaters'][0]['added_at'] > 1.6e9),
         Case('GET', many, 200, 'owner', radio=True, setup=_node(True), name='logged in',
              check=lambda ctx, b: b['repeaters'][0]['session'] == {
-                 'logged_in': True, 'is_admin': True, 'permissions': 3,
+                 'logged_in': True, 'is_admin': True, 'permissions': 3, 'role': 'admin',
                  'logged_in_at': 1764000000.0, 'stale': False}),
         Case('GET', one, 200, 'owner', setup=_listed, url=url,
              check=lambda ctx, b: 'saved secret' not in str(b)),

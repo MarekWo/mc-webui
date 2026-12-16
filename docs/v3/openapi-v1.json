@@ -3456,6 +3456,7 @@
             "type": "integer"
           },
           "last_login_role": {
+            "description": "admin or guest only (read-only and read-write are guest here, an enum v1 cannot widen); session.role has the role",
             "enum": [
               "admin",
               "guest",
@@ -3717,7 +3718,7 @@
             "type": "integer"
           },
           "role": {
-            "description": "Of a repeater: admin or guest",
+            "description": "Revision 11: of a repeater too from the ACL byte (admin, read_write, read_only, guest); before it, and with old firmware, admin or guest",
             "enum": [
               "admin",
               "read_write",
@@ -4060,6 +4061,18 @@
             "nullable": true,
             "type": "integer"
           },
+          "role": {
+            "description": "Revision 11: from the ACL byte (permissions & 3); null: old firmware or no session",
+            "enum": [
+              "admin",
+              "read_write",
+              "read_only",
+              "guest",
+              null
+            ],
+            "nullable": true,
+            "type": "string"
+          },
           "stale": {
             "description": "The radio reconnected since. The node usually still knows us; log in again when it does not answer",
             "type": "boolean"
@@ -4070,6 +4083,7 @@
           "logged_in",
           "logged_in_at",
           "permissions",
+          "role",
           "stale"
         ],
         "type": "object"
