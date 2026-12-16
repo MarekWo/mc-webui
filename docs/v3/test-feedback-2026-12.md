@@ -291,3 +291,8 @@ and name through the anonymous `repeater.owner`, the anonymous clock. On air,
 The revision 11 session fields (role, fw_ver_level, last_answer_at,
 unanswered) are not used by the app yet. Going out as 1.0.0-beta.20 with
 T15-T17 (Marek's yes).
+
+Released 2026-12-16: mc-app 1.0.0-beta.20 (versionCode 26) with T15, T16 and
+T17 on Play internal testing; mc-app `main` 12e0da4, tester guide updated.
+Later, not urgent: use the revision 11 session fields in the app (needs a spec
+regeneration in mc-app).
