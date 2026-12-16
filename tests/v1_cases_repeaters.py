@@ -42,12 +42,12 @@ class Node:
             self.device.dm.repeaters.offer_cli_reply(self.key[:12], self.answers[text])
         return msg_sent('01020304', txt_type=1)
 
-    def session(self, admin=True):
+    def session(self, admin=True, fw_ver_level=None):
         self.device.dm.repeaters.sessions[self.key] = {
             'is_admin': admin, 'permissions': 1 if admin else 0, 'acl_permissions': 3 if admin else 0,
-            'server_timestamp': None, 'logged_in_at': 1764000000.0}
+            'server_timestamp': None, 'fw_ver_level': fw_ver_level, 'logged_in_at': 1764000000.0}
 
-    def takes_login(self, admin=True, acl='default'):
+    def takes_login(self, admin=True, acl='default', fw_ver_level=None):
         """``acl`` None: firmware before the ACL byte."""
         if acl == 'default':
             acl = 3 if admin else 0
@@ -58,6 +58,8 @@ class Node:
                 payload = {'pubkey_prefix': prefix, 'is_admin': admin, 'permissions': int(admin)}
                 if acl is not None:
                     payload.update(acl_permissions=acl, server_timestamp=1764000050)
+                if fw_ver_level is not None:
+                    payload['fw_ver_level'] = fw_ver_level
                 return Event(EventType.LOGIN_SUCCESS, payload, {'pubkey_prefix': prefix})
         self.device.dispatcher.on_wait = answer
 
@@ -87,7 +89,8 @@ def cases(Case):
     many, one = f'{V1}/repeaters', f'{V1}/repeaters/{{public_key}}'
     url, gone = f'{V1}/repeaters/{RPT}', f'{V1}/repeaters/{"0" * 64}'
     never = {'session': {'logged_in': False, 'is_admin': False, 'permissions': None,
-                         'role': None, 'logged_in_at': None, 'stale': False}}
+                         'role': None, 'fw_ver_level': None, 'logged_in_at': None,
+                         'stale': False}}
 
     def refused(name, kind, code, setup, **params):
         return Case('POST', f'{V1}/operations', 409, 'owner', radio=True, setup=setup, name=name,
@@ -107,7 +110,7 @@ def cases(Case):
         Case('GET', many, 200, 'owner', radio=True, setup=_node(True), name='logged in',
              check=lambda ctx, b: b['repeaters'][0]['session'] == {
                  'logged_in': True, 'is_admin': True, 'permissions': 3, 'role': 'admin',
-                 'logged_in_at': 1764000000.0, 'stale': False}),
+                 'fw_ver_level': None, 'logged_in_at': 1764000000.0, 'stale': False}),
         Case('GET', one, 200, 'owner', setup=_listed, url=url,
              check=lambda ctx, b: 'saved secret' not in str(b)),
         Case('GET', one, 404, 'owner', setup=_listed, url=gone),

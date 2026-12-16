@@ -441,6 +441,20 @@ def test_telemetry_neighbours_and_clock(api, node, device, db):
     assert failure(api, 'telemetry') == 'RadioTimeout'
 
 
+def test_fw_ver_level_is_kept_and_gates_owner_info(api, node, device):
+    """T18 item 2: level 1 firmware does not know request 0x07."""
+    node.takes_login(admin=False, fw_ver_level=1)
+    assert run(api, 'login', password='', save=False)['fw_ver_level'] == 1
+    got = api.get(f'{V1}/repeaters/{RPT}/session').get_json()['session']
+    assert got['fw_ver_level'] == 1 and got['role'] == 'guest'
+    assert failure(api, 'owner_info') == 'RadioRejected'
+    assert device.commands.called('req_owner_info_sync') == []
+    node.session(admin=False, fw_ver_level=2)
+    device.commands.default('req_owner_info_sync', {'firmware_version': 'v', 'name': 'n',
+                                                    'owner': ''})
+    assert run(api, 'owner_info')['owner'] == ''
+
+
 def test_owner_info_for_a_guest(api, node, device):
     node.session(admin=False)
     device.commands.default('req_owner_info_sync', {

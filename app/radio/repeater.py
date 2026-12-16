@@ -42,6 +42,8 @@ async def login(mc, contact: dict, password: str) -> dict:
         'permissions': ev_payload.get('permissions'),
         'acl_permissions': ev_payload.get('acl_permissions'),
         'server_timestamp': ev_payload.get('server_timestamp'),
+        # FIRMWARE_VER_LEVEL of the node (2 has request 0x07), same firmware age
+        'fw_ver_level': ev_payload.get('fw_ver_level'),
         'name': contact.get('adv_name', ''),
     }
 

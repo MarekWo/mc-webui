@@ -173,7 +173,8 @@ class RepeaterService(RadioService):
         super().__init__(radio, logger)
         self._find_contact = find_contact   # name_or_key -> (contact, error)
         self.lock = threading.Lock()
-        # {public_key: {is_admin, permissions, acl_permissions, server_timestamp, logged_in_at}}
+        # {public_key: {is_admin, permissions, acl_permissions, server_timestamp, fw_ver_level,
+        #  logged_in_at}}
         self.sessions: Dict[str, dict] = {}
         # Single-slot waiter for a CLI text reply (guarded by ``lock``):
         # {'prefix': 12-hex, 'event': threading.Event, 'reply': str|None}
@@ -353,10 +354,11 @@ class RepeaterService(RadioService):
                 'permissions': result.get('permissions'),
                 'acl_permissions': result.get('acl_permissions'),
                 'server_timestamp': result.get('server_timestamp'),
+                'fw_ver_level': result.get('fw_ver_level'),
                 'logged_in_at': time.time(),
             }
         return {k: result.get(k) for k in ('is_admin', 'permissions', 'acl_permissions',
-                                           'server_timestamp', 'name')}
+                                           'server_timestamp', 'fw_ver_level', 'name')}
 
     def logout(self, name_or_key: str, call: Optional[RemoteCall] = None) -> str:
         """Log out; returns the repeater's display name. The firmware command

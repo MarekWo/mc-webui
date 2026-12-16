@@ -30,6 +30,8 @@ SCHEMAS.update({
         'role': {**nullable({'type': 'string', 'enum': list(ROOM_ROLES)}),
                  'description': 'Revision 11: from the ACL byte (permissions & 3); null: old '
                  'firmware or no session'},
+        'fw_ver_level': {**NI, 'description': 'Revision 11: FIRMWARE_VER_LEVEL the node sent at '
+                         'the login (2: has owner_info); null: old firmware or no session'},
         'logged_in_at': {**NN, 'description': 'Unix seconds'},
         'stale': {**B, 'description': 'The radio reconnected since. The node usually still '
                   'knows us; log in again when it does not answer'},
@@ -81,6 +83,8 @@ SCHEMAS.update({
                  'guest'},
         'is_admin': B, 'permissions': NI,
         'node_time': {**NN, 'description': "The node's clock at the login, unix seconds"},
+        'fw_ver_level': {**NI, 'description': 'Revision 11: FIRMWARE_VER_LEVEL of the node; null: '
+                         'old firmware'},
         'logged_in_at': {**NN, 'description': 'Unix seconds (server clock)'}, 'password_saved': B,
         'warning': {**NS, 'description': 'not_saved: save was asked for and not done: only the guest '
                     'role of a room, or a login with another password went unanswered in the '
@@ -130,7 +134,8 @@ SCHEMAS.update({
                              '...)"'},
     }, description='Revision 11, feature repeater.owner_info: request 0x07, any logged-in role '
                    '(guest too). Firmware before FIRMWARE_VER_LEVEL 2 does not answer it: '
-                   'RadioTimeout'),
+                   'RadioRejected without sending when the session says so (fw_ver_level), '
+                   'else RadioTimeout'),
     'RepeaterSettingsReadParams': obj({
         'public_key': _KEY,
         'fields': array({'type': 'string', 'enum': list(SETTING_FIELDS)}),

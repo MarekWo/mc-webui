@@ -3697,6 +3697,11 @@
       },
       "RepeaterLoginResult": {
         "properties": {
+          "fw_ver_level": {
+            "description": "Revision 11: FIRMWARE_VER_LEVEL of the node; null: old firmware",
+            "nullable": true,
+            "type": "integer"
+          },
           "is_admin": {
             "type": "boolean"
           },
@@ -3734,6 +3739,7 @@
           }
         },
         "required": [
+          "fw_ver_level",
           "is_admin",
           "logged_in_at",
           "node_time",
@@ -3868,7 +3874,7 @@
         "type": "object"
       },
       "RepeaterOwnerInfoResult": {
-        "description": "Revision 11, feature repeater.owner_info: request 0x07, any logged-in role (guest too). Firmware before FIRMWARE_VER_LEVEL 2 does not answer it: RadioTimeout",
+        "description": "Revision 11, feature repeater.owner_info: request 0x07, any logged-in role (guest too). Firmware before FIRMWARE_VER_LEVEL 2 does not answer it: RadioRejected without sending when the session says so (fw_ver_level), else RadioTimeout",
         "properties": {
           "firmware_version": {
             "description": "As the firmware writes it, e.g. \"v1.19.0 (Build: ...)\"",
@@ -4044,6 +4050,11 @@
       "RepeaterSession": {
         "description": "The radio's session with the node. In memory: a restart or another radio ends it",
         "properties": {
+          "fw_ver_level": {
+            "description": "Revision 11: FIRMWARE_VER_LEVEL the node sent at the login (2: has owner_info); null: old firmware or no session",
+            "nullable": true,
+            "type": "integer"
+          },
           "is_admin": {
             "description": "CLI, settings and regions need it",
             "type": "boolean"
@@ -4079,6 +4090,7 @@
           }
         },
         "required": [
+          "fw_ver_level",
           "is_admin",
           "logged_in",
           "logged_in_at",

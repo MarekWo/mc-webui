@@ -68,14 +68,15 @@ class TestLoginCarriesTheNewFields:
         self.answer(room, permissions=0, acl_permissions=1, server_timestamp=1763990000)
         assert room.dm.repeater_login('Room', 'x') == {
             'success': True, 'is_admin': False, 'permissions': 0, 'acl_permissions': 1,
-            'server_timestamp': 1763990000, 'name': 'Room'}
+            'server_timestamp': 1763990000, 'fw_ver_level': 1, 'name': 'Room'}
         assert room.dm.get_repeater_session(ROOM) == {
             'is_admin': False, 'permissions': 0, 'acl_permissions': 1,
-            'server_timestamp': 1763990000, 'logged_in_at': room.clock.now}
+            'server_timestamp': 1763990000, 'fw_ver_level': 1, 'logged_in_at': room.clock.now}
 
     def test_old_firmware_has_none(self, room):
         self.answer(room, permissions=1, acl_permissions=None, server_timestamp=None)
         result = room.dm.repeater_login('Room', 'x')
         assert result['is_admin'] is True
         assert result['acl_permissions'] is None and result['server_timestamp'] is None
+        assert result['fw_ver_level'] is None
         assert rooms.role_from_login(result) == 'admin'

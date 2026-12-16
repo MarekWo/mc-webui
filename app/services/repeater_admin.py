@@ -42,6 +42,9 @@ TYPES = (REPEATER_TYPE, ROOM_TYPE)
 LOGIN, ADMIN = 'login', 'admin'     # what a command needs of the session
 
 
+OWNER_INFO_LEVEL = 2     # FIRMWARE_VER_LEVEL with request 0x07
+
+
 class AdminRequired(Exception):
     """The session is not an admin's: the node would ignore the command."""
 
@@ -119,9 +122,10 @@ class RepeaterAdmin:
         session = self._repeaters.session(key)
         if session is None:
             return {'logged_in': False, 'is_admin': False, 'permissions': None, 'role': None,
-                    'logged_in_at': None, 'stale': False}
+                    'fw_ver_level': None, 'logged_in_at': None, 'stale': False}
         return {'logged_in': True, 'is_admin': bool(session.get('is_admin')),
                 'permissions': session.get('acl_permissions'), 'role': acl_role(session),
+                'fw_ver_level': session.get('fw_ver_level'),
                 'logged_in_at': session.get('logged_in_at'),
                 'stale': self._repeaters.is_stale(key)}
 
@@ -282,6 +286,7 @@ class RepeaterAdmin:
         return {'role': role, 'is_admin': bool(result.get('is_admin')),
                 'permissions': result.get('acl_permissions'),
                 'node_time': result.get('server_timestamp'),
+                'fw_ver_level': result.get('fw_ver_level'),
                 'logged_in_at': (self._repeaters.session(key) or {}).get('logged_in_at'),
                 'password_saved': save,
                 'warning': 'not_saved' if wanted and not save else None}
@@ -323,7 +328,12 @@ class RepeaterAdmin:
 
     def owner_info(self, params: Dict, op=None) -> Dict:
         """T18: request 0x07, any logged-in role; firmware before
-        FIRMWARE_VER_LEVEL 2 does not answer it (RadioTimeout)."""
+        FIRMWARE_VER_LEVEL 2 does not answer it: refused without sending when
+        the login said so, RadioTimeout when it did not."""
+        level = (self._repeaters.session(params['public_key']) or {}).get('fw_ver_level')
+        if isinstance(level, int) and level < OWNER_INFO_LEVEL:
+            raise RadioRejected(f'the repeater firmware is too old for owner info '
+                                f'(level {level}, needs {OWNER_INFO_LEVEL}); nothing was sent')
         data = self._request('owner_info', params, op)
         return {k: str(data.get(k) or '') for k in ('name', 'owner', 'firmware_version')}
 
