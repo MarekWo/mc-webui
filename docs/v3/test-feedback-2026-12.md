@@ -281,3 +281,13 @@ item on `claude/hopeful-bun-b50b74`:
 | 4 clock | 0091c50 | `repeater.clock` needs no login (anonymous 0x03), feature `repeater.clock.anonymous` |
 | 5 stale session | 577567d | `RepeaterSession.last_answer_at` and `unanswered`: the session's own requests (status, telemetry, mma, acl, neighbours, owner_info; the login counts), not the anonymous ones |
 | 6 web UI | b1b0842 | An empty password in either web UI login prompt (and in `POST /api/repeaters/<pk>/login`) is a blank guest login, never saved; no password still means the saved one |
+
+T17 app part done (2026-12-16, mc-app `claude/repeater-roles` c3c9440, on top
+of `claude/app-language`): checked on Marek's phone in every role. Admin: all
+tools; guest / read-only / read-write: status, telemetry, clock, neighbours
+(export only) and owner + version, the rest greyed out; not logged in: owner
+and name through the anonymous `repeater.owner`, the anonymous clock. On air,
+`repeater.owner_info` as a guest on PL-KRA Wegrzce 1 gave v1.14.1-467959c.
+The revision 11 session fields (role, fw_ver_level, last_answer_at,
+unanswered) are not used by the app yet. Going out as 1.0.0-beta.20 with
+T15-T17 (Marek's yes).
