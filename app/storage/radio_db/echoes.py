@@ -67,25 +67,64 @@ class EchoRepository:
         """
         with self._connect() as conn:
             cm_id = kwargs.get('cm_id')
-            if cm_id is None and pkt_payload:
+            dm_id = kwargs.get('dm_id')
+            if dm_id is not None:
+                cm_id = None            # a DM copy (T23): never a channel message
+            elif cm_id is None and pkt_payload:
                 row = conn.execute("SELECT id FROM channel_messages WHERE pkt_payload = ? "
                                    "ORDER BY id LIMIT 1", (pkt_payload,)).fetchone()
                 cm_id = row[0] if row else None
             conn.execute(
                 """INSERT INTO echoes (pkt_payload, path, snr, direction, cm_id, hash_size,
-                                       transport_codes)
-                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                                       transport_codes, dm_id, rssi)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (pkt_payload,
                  kwargs.get('path'),
                  kwargs.get('snr'),
                  kwargs.get('direction', 'incoming'),
                  cm_id,
                  kwargs.get('hash_size', 1),
-                 kwargs.get('transport_codes'))
+                 kwargs.get('transport_codes'),
+                 dm_id,
+                 kwargs.get('rssi'))
             )
             if cm_id is not None:
                 EventLog(self._provider).append(conn, 'message.echoes_changed', 'channel_message',
                                                 cm_id, coalesce=True)
+            if dm_id is not None:
+                from app.storage.radio_db.event_map import _dm_conv
+                EventLog(self._provider).append(conn, 'message.echoes_changed', 'direct_message',
+                                                dm_id, coalesce=True,
+                                                conversation=_dm_conv(conn, dm_id))
+
+    def get_echoes_for_dm(self, dm_id: int, limit: Optional[int] = None) -> List[Dict]:
+        """The heard copies of an incoming DM's packet (T23), in the order heard."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM echoes WHERE dm_id = ? ORDER BY received_at ASC, id ASC LIMIT ?",
+                (dm_id, -1 if limit is None else limit)).fetchall()
+            return [dict(r) for r in rows]
+
+    def dm_echo_summaries(self, dm_ids: List[int]) -> Dict[int, Dict]:
+        """{dm_id: {'count', 'rssi' (of the first copy), 'pkt_payload'}} of
+        the incoming DMs whose packet was correlated (T23)."""
+        result: Dict[int, Dict] = {}
+        with self._connect() as conn:
+            for i in range(0, len(dm_ids), 500):
+                chunk = dm_ids[i:i + 500]
+                rows = conn.execute(
+                    f"""SELECT d.id, d.pkt_payload,
+                          (SELECT COUNT(*) FROM echoes e WHERE e.dm_id = d.id) AS n,
+                          (SELECT e.rssi FROM echoes e WHERE e.dm_id = d.id
+                            ORDER BY e.received_at ASC, e.id ASC LIMIT 1) AS rssi
+                        FROM direct_messages d
+                        WHERE d.id IN ({",".join("?" * len(chunk))})
+                          AND d.direction = 'in' AND d.pkt_payload IS NOT NULL""",
+                    chunk).fetchall()
+                for r in rows:
+                    result[r['id']] = {'count': r['n'], 'rssi': r['rssi'],
+                                       'pkt_payload': r['pkt_payload']}
+        return result
 
     def get_echoes_for_message(self, pkt_payload: str, limit: Optional[int] = None) -> List[Dict]:
         with self._connect() as conn:

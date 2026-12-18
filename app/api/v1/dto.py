@@ -92,6 +92,7 @@ def channel_message(row: Dict) -> Dict:
         # revision 13 (T25): whether a repeater echoed an own message
         'echo_state': _echo_state(row) if row.get('is_own') else None,
         'auto_resent': bool(row.get('auto_resent')) if row.get('is_own') else False,
+        'rssi': None,
     }
 
 
@@ -141,17 +142,19 @@ def direct_message(row: Dict) -> Dict:
         'txt_type': _int(row.get('txt_type')) or 0,
         'snr': _num(row.get('snr')),
         'path_len': _int(row.get('path_len')),
-        'echoes': None,
+        # revision 13 (T23): the heard copies of an incoming DM's packet
+        'echoes': _int(row.get('echo_count')) if not own else None,
         'repeaters': None,
         'delivery': delivery,
         'author': _author(row.get('author')),
         'hops': hops,
         'hash_size': hash_size,
         'region': None,
-        'packet_hash': None,
+        'packet_hash': (row.get('packet_hash') or None) if not own else None,
         'can_resend': False,
         'echo_state': None,
         'auto_resent': False,
+        'rssi': _int(row.get('rssi')) if not own else None,
     }
 
 
@@ -168,7 +171,7 @@ def message(space: str, row: Dict) -> Dict:
 
 
 def echo(row: Dict) -> Dict:
-    """One heard copy of a channel message's packet."""
+    """One heard copy of a channel message's (or incoming DM's) packet."""
     path = _str('' if row.get('path') is None else row['path'])
     hash_size = row.get('hash_size') or 1
     if hash_size not in (1, 2, 3):
@@ -180,6 +183,7 @@ def echo(row: Dict) -> Dict:
         'snr': _num(row.get('snr')),
         'ts': _unix(row.get('received_at')),
         'direction': 'sent' if row.get('direction') == 'sent' else 'incoming',
+        'rssi': _int(row.get('rssi')),      # revision 13
     }
 
 

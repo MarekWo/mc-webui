@@ -296,7 +296,9 @@ SCHEMAS = {
         'txt_type': I,
         'snr': NN,
         'path_len': NI,
-        'echoes': {**NI, 'description': 'Copies heard (channel messages); the list: '
+        'echoes': {**NI, 'description': 'Copies heard (channel messages; incoming DMs since '
+                   'revision 13, feature message.dm_echoes: null when its packet was not heard, '
+                   'e.g. queued while nothing was connected); the list: '
                    'GET /messages/{id}/echoes'},
         'repeaters': {**nullable(array(S)), 'description': 'Own channel messages '
                       '(revision 7): the repeaters that repeated it, as the distinct first '
@@ -310,7 +312,8 @@ SCHEMAS = {
         'hash_size': {**NI, 'description': 'Bytes per hop of the path, 1 to 3'},
         'region': {**NS, 'description': 'Region the packet was sent to, when it is one of '
                    'the regions of this server (channel messages)'},
-        'packet_hash': {**NS, 'description': 'For analyzer links (channel messages); null '
+        'packet_hash': {**NS, 'description': 'For analyzer links (channel messages; incoming '
+                        'DMs whose packet was heard, revision 13); null '
                         'when the packet is not known'},
         'can_resend': {**B, 'description': 'An own channel message whose packet is stored '
                        '(the firmware is checked by the resend)'},
@@ -325,7 +328,9 @@ SCHEMAS = {
                        'messages sent before revision 13. Changes come as message.updated'},
         'auto_resent': {**B, 'description': 'Revision 13: the server resent this own channel '
                         'message by itself (at most once)'},
-    }, optional=['repeaters', 'echo_state', 'auto_resent']),
+        'rssi': {**NI, 'description': 'Revision 13: RSSI (dBm) of the copy of an incoming DM '
+                 'the radio delivered; null for anything else'},
+    }, optional=['repeaters', 'echo_state', 'auto_resent', 'rssi']),
     'MessageAuthor': obj({
         'prefix': {'type': 'string', 'description': 'First 4 bytes of the author key (8 hex)'},
         'public_key': {**NS, 'description': 'The one contact with that prefix (the room itself '

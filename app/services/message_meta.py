@@ -14,6 +14,7 @@ from typing import Dict, List, Optional
 
 from app.config import runtime_config
 from app.domain.packets import (
+    TXT_MSG_TYPE_BYTE,
     compute_packet_hash,
     compute_pkt_payload,
     _payload_from_raw_packet,
@@ -231,4 +232,26 @@ def echoes_of(db, message_id: int, limit: int = MAX_ECHOES) -> tuple:
     if not payload:
         return [], False
     echoes = db.get_echoes_for_message(payload, limit=limit + 1)
+    return echoes[:limit], len(echoes) > limit
+
+
+def attach_dm(db, rows: List[Dict]) -> None:
+    """Put ``echo_count``, ``rssi`` and ``packet_hash`` on incoming DM rows
+    whose packet was heard and correlated (T23, revision 13); others get
+    None. One read for all the rows."""
+    rows = [r for r in rows if r is not None]
+    incoming = sorted({r['id'] for r in rows if r.get('direction') == 'in'})
+    summaries = getattr(db, 'dm_echo_summaries', None)
+    found = summaries(incoming) if incoming and summaries else {}
+    for r in rows:
+        heard = found.get(r['id'])
+        r['echo_count'] = heard['count'] if heard else None
+        r['rssi'] = heard['rssi'] if heard else None
+        r['packet_hash'] = (compute_packet_hash(heard['pkt_payload'], TXT_MSG_TYPE_BYTE)
+                            if heard else None)
+
+
+def dm_echoes_of(db, dm_id: int, limit: int = MAX_ECHOES) -> tuple:
+    """(the first ``limit`` heard copies of an incoming DM, whether more exist)."""
+    echoes = db.get_echoes_for_dm(dm_id, limit=limit + 1)
     return echoes[:limit], len(echoes) > limit

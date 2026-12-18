@@ -60,10 +60,13 @@ ERAS = {
 LABELS = list(ERAS)
 OLDEST, LATEST = LABELS[0], LABELS[-1]
 
-#: what the versioned migrations after the baseline add (0002 rooms, R18; 0003 send_requests; 0004 device_info; 0005 observer broker preset)
+#: what the versioned migrations after the baseline add (0002 rooms, R18; 0003 send_requests; 0004 device_info; 0005 observer broker preset; 0006 echo_state, T25; 0007 DM echoes, T23)
 POST_BASELINE_TABLES = {'rooms', 'send_requests'}
 POST_BASELINE_COLUMNS = {('direct_messages', 'author_prefix'), ('device', 'device_info'),
-                         ('observer_brokers', 'preset')}
+                         ('observer_brokers', 'preset'),
+                         ('channel_messages', 'echo_state'), ('channel_messages', 'auto_resent'),
+                         ('echoes', 'dm_id'), ('echoes', 'rssi')}
+POST_BASELINE_INDEXES = {'idx_echoes_dm_id'}
 
 
 def has_seed(label, seed):
@@ -253,8 +256,10 @@ class TestUpgradedSchema:
         if 'read_status' in differs:
             assert got['read_status'][-1] == 'notify_profile'
         if 'channel_messages' in differs:
-            # raw_packet (2.x) then channel_id (R12) were appended
-            assert got['channel_messages'][-2:] == ['raw_packet', 'channel_id']
+            # raw_packet (2.x) then channel_id (R12) were appended, then
+            # echo_state and auto_resent (0006, T25)
+            assert got['channel_messages'][-4:] == ['raw_packet', 'channel_id',
+                                                    'echo_state', 'auto_resent']
 
     def test_latest_release_open_adds_only_the_versioned_migrations(self, tmp_path):
         """Opening a file of the newest fixture (the baseline shape) adds what the
@@ -268,8 +273,11 @@ class TestUpgradedSchema:
                  for c in cols if c not in before['columns'][t]}
         assert added == POST_BASELINE_COLUMNS
         assert {n: i for n, i in after['indexes'].items()
-                if i[0] not in POST_BASELINE_TABLES} == before['indexes']
-        for key in ('index_sql', 'triggers', 'views'):
+                if i[0] not in POST_BASELINE_TABLES and n not in POST_BASELINE_INDEXES} \
+            == before['indexes']
+        assert {n: q for n, q in after['index_sql'].items()
+                if n not in POST_BASELINE_INDEXES} == before['index_sql']
+        for key in ('triggers', 'views'):
             assert after[key] == before[key]
 
     def test_second_open_changes_nothing(self, upgraded):
@@ -535,7 +543,7 @@ class TestMigrationMechanism:
         assert [r['version'] for r in query(db.db_path, "SELECT version FROM schema_version")] == [1]
         with contextlib.closing(sqlite3.connect(db.db_path)) as conn:
             assert conn.execute("PRAGMA user_version").fetchone()[0] == latest
-        assert db.schema_version == latest == 5
+        assert db.schema_version == latest == 7
 
     # Was pinned_bug audit-10.6-no-backup-before-migrate: the first open by a
     # versioned build backs the old file up first (R4, app/storage/backup.py)
@@ -547,7 +555,7 @@ class TestMigrationMechanism:
             'mc_9cebbd27.db', 'mc_9cebbd27.db-wal', 'mc_9cebbd27.db-shm'}
         assert leftovers == {'backups'}
         [backup] = list((tmp_path / 'backups').iterdir())
-        assert backup.name.startswith('mc_9cebbd27.') and backup.name.endswith('.pre-v0005.db')
+        assert backup.name.startswith('mc_9cebbd27.') and backup.name.endswith('.pre-v0007.db')
         with contextlib.closing(sqlite3.connect(backup)) as conn:
             assert conn.execute("PRAGMA user_version").fetchone()[0] == 0
             assert conn.execute("SELECT count(*) FROM contacts").fetchone()[0] == before
@@ -591,7 +599,7 @@ class TestMigrationMechanism:
         assert set(b['indexes']) - made_by_code == set(l['indexes']) - made_by_code
         # 0002 (rooms, R18) is unreleased v3 work on top of the baseline, which
         # is still the last released shape; TestRoomsMigration covers it.
-        assert RADIO_MIGRATIONS[-1].version == 5, (
+        assert RADIO_MIGRATIONS[-1].version == 7, (
             'a migration was added after 0002: add a fixture for the last released shape')
 
 
@@ -627,7 +635,7 @@ class TestRoomsMigration:
     def test_author_prefix_is_backfilled_from_raw_json(self, tmp_path):
         path = self.at_baseline(tmp_path)
         db = Database(path)
-        assert db.schema_version == 5
+        assert db.schema_version == 7
         got = {r['id']: r['author_prefix'] for r in query(
             path, "SELECT id, author_prefix FROM direct_messages WHERE id >= 100")}
         assert got == {100: 'a1b2c3d4', 101: None, 102: None, 103: None, 104: None}

@@ -95,7 +95,11 @@ def resolve_authors(db, rows: List[Dict]) -> None:
     query for all the rows. The 8-hex prefix names the room itself (its
     system posts: name 'system') or one unblocked contact (the only one, else
     the only chat contact among several: pick_author); otherwise both stay
-    None. Rows of other peers are left alone."""
+    None. Rows of other peers are left alone.
+
+    Every DM row of the read model passes here, so the facts of an incoming
+    DM's heard packet (T23, message_meta.attach_dm) are put on them too."""
+    message_meta.attach_dm(db, rows)
     posts = [r for r in rows if r is not None and r.get('peer_type') == ROOM_TYPE
              and r.get('author_prefix')]
     if not posts:
@@ -313,8 +317,9 @@ class ConversationService:
         return space, row
 
     def echoes(self, message_id: str) -> Tuple[List[Dict], bool]:
-        """(echo rows in the order heard, whether more exist); a DM has none.
-        LookupError for a message the caller may not see."""
+        """(echo rows in the order heard, whether more exist); an incoming DM's
+        heard copies (T23), none for a sent one. LookupError for a message the
+        caller may not see."""
         try:
             space, row_id = parse_message_id(message_id)
         except ValueError:
@@ -323,7 +328,9 @@ class ConversationService:
         if row is None:
             raise LookupError(f'No message {message_id}')
         if space != 'cm':
-            return [], False
+            if row.get('direction') != 'in':
+                return [], False
+            return message_meta.dm_echoes_of(self._db(), row['id'])
         return message_meta.echoes_of(self._db(), row['id'])
 
     def messages_by_ids(self, ids) -> List[Tuple[str, Dict]]:

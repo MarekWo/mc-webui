@@ -14,7 +14,8 @@ SCHEMAS.update({
         'direction': {'type': 'string', 'enum': ['incoming', 'sent'],
                       'description': 'sent: a repeat of a message from this radio, matched '
                       'when it was heard'},
-    }, description='One copy of the packet this radio heard'),
+        'rssi': {**NI, 'description': 'Revision 13: dBm; null for copies stored before'},
+    }, optional=['rssi'], description='One copy of the packet this radio heard'),
     'EchoList': obj({
         'echoes': {**array(ref('Echo')), 'description': 'In the order heard, at most 200'},
         'has_more': B,
@@ -39,9 +40,14 @@ SCHEMAS.update({
 MESSAGE_ID = {'message_id': {'type': 'string', 'description': 'cm:<n> | dm:<n>'}}
 
 op('GET', f'{V1}/messages/{{message_id}}/echoes', 'listMessageEchoes',
-   'The copies of a channel message this radio heard', tag='conversations', role='viewer',
+   'The copies of a message this radio heard', tag='conversations', role='viewer',
    ok=(200, 'EchoList'), errors=(404,), params=MESSAGE_ID,
-   description='Empty for a direct message. Re-read after message.echoes_changed.')
+   description='Channel messages; incoming DMs since revision 13 (feature message.dm_echoes): '
+               'the copies of its packet, matched on the server, in the order heard (the '
+               'first is normally the one delivered; a flood path runs sender to this radio, '
+               'a direct-routed DM has one copy with an empty path). Empty for a sent DM and '
+               'for an incoming one whose packet was not heard. Re-read after '
+               'message.echoes_changed.')
 op('POST', f'{V1}/messages/{{message_id}}/resend', 'resendMessage',
    'Put an own channel message on air again', tag='conversations', role='viewer_send',
    ok=(200, 'MessageEnvelope'), errors=(400, 404, 409, 410, 502, 503, 504), params=MESSAGE_ID,

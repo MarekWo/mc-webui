@@ -369,7 +369,7 @@ def test_echoes_of_an_old_message(client, seeded):
         ('', 0, 2), ('aabbccdd', 2, 2)]
     assert all(abs(e['ts'] - time.time()) < 3600 and e['direction'] == 'incoming'
                for e in body['echoes'])
-    assert set(body['echoes'][0]) == {'path', 'hops', 'hash_size', 'snr', 'ts', 'direction'}
+    assert set(body['echoes'][0]) == {'path', 'hops', 'hash_size', 'snr', 'ts', 'direction', 'rssi'}
 
 
 def test_echoes_are_capped(client, db, seeded):

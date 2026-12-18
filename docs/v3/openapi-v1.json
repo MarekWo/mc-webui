@@ -1396,6 +1396,11 @@
             "nullable": true,
             "type": "string"
           },
+          "rssi": {
+            "description": "Revision 13: dBm; null for copies stored before",
+            "nullable": true,
+            "type": "integer"
+          },
           "snr": {
             "nullable": true,
             "type": "number"
@@ -1588,7 +1593,7 @@
             "type": "string"
           },
           "echoes": {
-            "description": "Copies heard (channel messages); the list: GET /messages/{id}/echoes",
+            "description": "Copies heard (channel messages; incoming DMs since revision 13, feature message.dm_echoes: null when its packet was not heard, e.g. queued while nothing was connected); the list: GET /messages/{id}/echoes",
             "nullable": true,
             "type": "integer"
           },
@@ -1618,7 +1623,7 @@
             "type": "boolean"
           },
           "packet_hash": {
-            "description": "For analyzer links (channel messages); null when the packet is not known",
+            "description": "For analyzer links (channel messages; incoming DMs whose packet was heard, revision 13); null when the packet is not known",
             "nullable": true,
             "type": "string"
           },
@@ -1638,6 +1643,11 @@
             },
             "nullable": true,
             "type": "array"
+          },
+          "rssi": {
+            "description": "Revision 13: RSSI (dBm) of the copy of an incoming DM the radio delivered; null for anything else",
+            "nullable": true,
+            "type": "integer"
           },
           "sender": {
             "description": "Sender name (channel messages)",
@@ -8803,7 +8813,7 @@
     },
     "/api/v1/messages/{message_id}/echoes": {
       "get": {
-        "description": "Empty for a direct message. Re-read after message.echoes_changed.",
+        "description": "Channel messages; incoming DMs since revision 13 (feature message.dm_echoes): the copies of its packet, matched on the server, in the order heard (the first is normally the one delivered; a flood path runs sender to this radio, a direct-routed DM has one copy with an empty path). Empty for a sent DM and for an incoming one whose packet was not heard. Re-read after message.echoes_changed.",
         "operationId": "listMessageEchoes",
         "parameters": [
           {
@@ -8837,7 +8847,7 @@
             "$ref": "#/components/responses/Error"
           }
         },
-        "summary": "The copies of a channel message this radio heard",
+        "summary": "The copies of a message this radio heard",
         "tags": [
           "conversations"
         ],

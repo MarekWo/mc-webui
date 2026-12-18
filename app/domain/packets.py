@@ -63,6 +63,7 @@ def pack_path_len(payload: dict):
 # Packet hash (SHA256 over payload_type||payload) depends only on payload, so
 # resending identical bytes lets repeaters dedupe via Mesh::hasSeen.
 _PAYLOAD_TYPE_GRP_TXT = PAYLOAD_TYPE_GRP_TXT
+_PAYLOAD_TYPE_TXT_MSG = 0x02
 _ROUTE_TYPE_FLOOD = 0x01
 _ROUTE_TYPE_TRANSPORT_FLOOD = 0x00
 _ROUTE_TYPE_TRANSPORT_DIRECT = 0x03
@@ -142,10 +143,16 @@ def _payload_from_raw_packet(raw_packet_hex) -> Optional[str]:
 
 # --- packet hash and GRP_TXT payload, routes implementation --------------
 
-def compute_packet_hash(pkt_payload):
-    """Compute MeshCore Analyzer packet hash (16 uppercase hex chars) from a hex-encoded pkt_payload."""
+# PAYLOAD_TYPE_TXT_MSG: a direct message (T23)
+TXT_MSG_TYPE_BYTE = 0x02
+
+
+def compute_packet_hash(pkt_payload, type_byte: int = GRP_TXT_TYPE_BYTE):
+    """Compute MeshCore Analyzer packet hash (16 uppercase hex chars) from a
+    hex-encoded pkt_payload; ``type_byte`` the payload type (channel message
+    unless told otherwise)."""
     try:
-        raw = bytes([GRP_TXT_TYPE_BYTE]) + bytes.fromhex(pkt_payload)
+        raw = bytes([type_byte]) + bytes.fromhex(pkt_payload)
         return hashlib.sha256(raw).hexdigest()[:16].upper()
     except (ValueError, TypeError):
         return None

@@ -19,6 +19,7 @@ from typing import Optional, Any, Dict, List, Tuple
 from app.domain.packets import (
     GRP_TXT_TYPE_BYTE,
     _PAYLOAD_TYPE_GRP_TXT,
+    _PAYLOAD_TYPE_TXT_MSG,
     _ROUTE_TYPE_TRANSPORT_DIRECT,
     _ROUTE_TYPE_TRANSPORT_FLOOD,
     _build_grp_txt_raw_packet,
@@ -27,6 +28,7 @@ from app.domain.packets import (
     decode_path_len,
     pack_path_len,
 )
+from app.domain.dm_frames import DmFrameMatcher
 from app.radio.gateway import RadioGateway
 from app.radio.commands import (
     NotConnected, RadioError, RadioRejected, RadioTimeout,
@@ -128,6 +130,7 @@ class DeviceManager:
         self.contacts = ContactsService(self, lambda: self.db)
         self.contact_admin = ContactAdmin(self, lambda: self.db)      # /api/v1 (G4)
         self.paths = PathsService(self, lambda: self.db, slot=None)
+        self.dm_frames = DmFrameMatcher(clock=lambda: time.time())     # T23
         self.messaging = ChannelMessagingService(
             self, lambda: self.db, run_db=lambda fn, *a, **k: self._db(fn, *a, **k),
             send_lock=self._send_lock)
@@ -710,8 +713,9 @@ class DeviceManager:
         return self.messaging._register_pending_echo(msg_id, channel_idx, pkt_payload, expected_payloads, guess_pkt_payload)
 
     def _process_echo(self, pkt_payload: str, path: str, snr: float = None,
-                       hash_size: int = 1, transport_codes: str = None):
-        return self.messaging._process_echo(pkt_payload, path, snr, hash_size, transport_codes)
+                       hash_size: int = 1, transport_codes: str = None, rssi: int = None):
+        return self.messaging._process_echo(pkt_payload, path, snr, hash_size, transport_codes,
+                                            rssi=rssi)
 
     def send_channel_message(self, channel_idx: int, text: str, expect=None):
         return self.messaging.send_channel_message(channel_idx, text, expect=expect)
@@ -958,6 +962,10 @@ class DeviceManager:
         """Handle incoming direct message."""
         try:
             data = getattr(event, 'payload', {})
+            # Its packet as heard (T23): taken before any await or early
+            # return, so a CLI reply's or a dropped retry's frames go too
+            frames = self.dm_frames.take(data.get('pubkey_prefix') or data.get('public_key'),
+                                         pack_path_len(data), data.get('SNR', data.get('snr')))
 
             # Repeater CLI replies (txt_type=1 CLI_DATA) awaited by
             # repeater_cmd_wait() are consumed here and never stored as
@@ -1062,6 +1070,10 @@ class DeviceManager:
                 return
             dm_id, is_blocked, sender_type, room, author = stored
             room_viewers = (room or {}).get('viewers')
+            try:
+                await self._store_dm_frames(dm_id, frames)
+            except Exception as e:
+                logger.warning(f"DM #{dm_id}: heard copies not stored: {e}")
 
             if orphan:
                 logger.warning(f"DM #{dm_id} from unknown sender {raw_sender or '(no key)'}: "
@@ -1391,6 +1403,11 @@ class DeviceManager:
             path = pbuf.read(path_byte_len).hex()
             pkt_payload = pbuf.read().hex()
 
+            if payload_type == _PAYLOAD_TYPE_TXT_MSG and len(pkt_payload) >= 4:
+                await self._on_dm_frame(pkt_payload, path, path_len_raw, route_type, hash_size,
+                                        transport_codes, data.get('snr'), data.get('rssi'))
+                return
+
             # Only process GRP_TXT channel message echoes
             if payload_type != _PAYLOAD_TYPE_GRP_TXT:
                 return
@@ -1400,10 +1417,42 @@ class DeviceManager:
 
             snr = data.get('snr')
             (await self._db(self._process_echo, pkt_payload, path, snr, hash_size=hash_size,
-                               transport_codes=transport_codes))
+                               transport_codes=transport_codes, rssi=data.get('rssi')))
 
         except Exception as e:
             logger.error(f"Error handling RX_LOG_DATA: {e}")
+
+    async def _on_dm_frame(self, pkt_payload, path, path_len_raw, route_type, hash_size,
+                           transport_codes, snr, rssi):
+        """A TXT_MSG frame (T23): a copy of a DM already stored is stored with
+        it; one addressed to us waits for its DM (DmFrameMatcher). Added to
+        the buffer before any await, so the DM event that follows finds it."""
+        own_key = ((self._self_info or {}).get('public_key') or '').lower()
+        echo = {'path': path, 'snr': snr, 'rssi': rssi, 'hash_size': hash_size,
+                'transport_codes': transport_codes}
+        dm_id = self.dm_frames.owner(pkt_payload)
+        if dm_id is None:
+            if own_key[:2] != pkt_payload[:2]:
+                return              # someone else's (or not ours to tell)
+            self.dm_frames.add({**echo, 'payload': pkt_payload, 'path_len_raw': path_len_raw,
+                                'route_type': route_type})
+            return
+        await self._db(self.db.insert_echo, pkt_payload, dm_id=dm_id, **echo)
+
+    async def _store_dm_frames(self, dm_id: int, frames) -> None:
+        """The heard copies of a DM just stored: its payload, then the copies."""
+        if not frames:
+            return
+        payload = frames[0]['payload']
+        self.dm_frames.remember(payload, dm_id)
+
+        def store():
+            self.db.set_dm_pkt_payload(dm_id, payload)
+            for f in frames:
+                self.db.insert_echo(payload, dm_id=dm_id, path=f['path'], snr=f['snr'],
+                                    rssi=f['rssi'], hash_size=f['hash_size'],
+                                    transport_codes=f['transport_codes'])
+        await self._db(store)
 
     def _is_manual_approval_enabled(self) -> bool:
         """Check if manual contact approval is enabled (from database)."""
@@ -1572,6 +1621,7 @@ class DeviceManager:
         """DISCONNECTED handler; the reconnect policy lives in the gateway (R3)."""
         if not self._intentional_disconnect:
             self.device.radio_key = ''
+        self.dm_frames.clear()          # DMs queued meanwhile come without a frame (T23)
         try:
             self.repeaters.mark_stale()
             self.rooms.mark_stale()

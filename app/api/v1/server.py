@@ -52,8 +52,8 @@ FEATURES += [
     # revision 12: the regions a repeater forwards, for every role (T19)
     'repeater.regions.anonymous',
     # revision 13: an own channel message no repeater echoed is resent once by
-    # the server and marked failed (T25)
-    'message.echo_state', 'settings.channel_resend']
+    # the server and marked failed (T25); the heard packet of an incoming DM (T23)
+    'message.echo_state', 'settings.channel_resend', 'message.dm_echoes']
 # Revision 6, only while MC_DEMO is on: POST /api/v1/auth/demo-device
 DEMO_FEATURES = ['auth.demo_device']
 

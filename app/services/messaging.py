@@ -429,7 +429,7 @@ class ChannelMessagingService(RadioService):
                 del self._pending_echoes[:-self._MAX_PENDING_ECHOES]
 
     def _process_echo(self, pkt_payload: str, path: str, snr: float = None,
-                       hash_size: int = 1, transport_codes: str = None):
+                       hash_size: int = 1, transport_codes: str = None, rssi: int = None):
         """Classify and store an echo: sent echo or incoming echo.
 
         For sent messages: correlate with a pending send to get pkt_payload.
@@ -529,6 +529,7 @@ class ChannelMessagingService(RadioService):
                 hash_size=hash_size,
                 transport_codes=transport_codes,
                 cm_id=matched['msg_id'] if matched else None,
+                rssi=rssi,
             )
 
             logger.debug(f"Echo ({direction}): path={path} snr={snr} hash_size={hash_size} "

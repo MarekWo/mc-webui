@@ -636,6 +636,15 @@ class Database:
     def get_echoes_for_message(self, *args, **kwargs):
         return self.echo_repo.get_echoes_for_message(*args, **kwargs)
 
+    def get_echoes_for_dm(self, *args, **kwargs):
+        return self.echo_repo.get_echoes_for_dm(*args, **kwargs)
+
+    def dm_echo_summaries(self, *args, **kwargs):
+        return self.echo_repo.dm_echo_summaries(*args, **kwargs)
+
+    def set_dm_pkt_payload(self, *args, **kwargs):
+        return self._evwrite('set_dm_pkt_payload', self.direct_message_repo.set_dm_pkt_payload, args, kwargs)
+
     def echo_summaries(self, *args, **kwargs):
         return self.echo_repo.echo_summaries(*args, **kwargs)
 

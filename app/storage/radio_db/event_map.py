@@ -264,6 +264,7 @@ EVENTS = {
     'relink_orphaned_incoming_dms': [Spec('conversation.relinked', 'contact',
                                           lambda a, r, c, b: '*' if r else None,
                                           data=_relink_data, before=_orphans_before)],
+    'set_dm_pkt_payload': [_dm_updated(when=_yes)],      # T23
     'update_dm_delivery_info': [_dm_updated()],
     'update_dm_delivery_status': [_dm_updated()],
     'insert_ack': [Spec('message.updated', 'direct_message', _ack_dm, coalesce=True,

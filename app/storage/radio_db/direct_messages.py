@@ -26,6 +26,14 @@ class DirectMessageRepository:
     def db_path(self):
         return self._provider.path
 
+    def set_dm_pkt_payload(self, dm_id: int, pkt_payload: str) -> bool:
+        """The packet payload of an incoming DM, correlated from RX_LOG_DATA
+        (T23). Only while none is stored."""
+        with self._connect() as conn:
+            return conn.execute(
+                "UPDATE direct_messages SET pkt_payload = ? WHERE id = ? AND direction = 'in' "
+                "AND pkt_payload IS NULL", (pkt_payload, dm_id)).rowcount > 0
+
     def insert_direct_message(self, contact_pubkey: str, direction: str,
                                content: str, timestamp: int, **kwargs) -> int:
         if contact_pubkey:
