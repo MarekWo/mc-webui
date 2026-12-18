@@ -321,3 +321,34 @@ From Marek, with screenshots of PL-KRA Wegrzce 2 (admin session) in mc-app:
 2.3.19's `req_regions_sync` drops the clock (reads it as a tag), so the server
 waits for the BINARY_RESPONSE itself. Suite green except the known flaky
 `test_ws_live` ping test. Not yet pushed or deployed.
+
+T19 checked on Marek's phone (2026-12-18): the regions list for non-admins
+and both adverts work. App change in mc-app `claude/repeater-adverts-regions`
+0fb851e, not pushed, no beta yet.
+
+## T20-T26: DM screens, DM details, channel auto-resend (2026-12-18)
+
+From Marek, with screenshots (web UI DM chat, mc-app DM chat, contact,
+paths, message details, route map, settings, channel bubble):
+
+- **T20 (app) contact actions from the DM chat.** The web UI DM chat opens
+  the contact info (paths, Direct/Flood, keep path, auto-retry) from an (i)
+  button. mc-app's DM chat has only search. Add a three-dot menu next to it
+  with what the contact screen has (paths, map, share, ping, trace...).
+- **T21 (app) "Set Direct" in the Paths screen**, as the web UI contact info
+  has (next to "Restore flood").
+- **T22 (app) details of a sent DM** like channel message details: the route
+  as a tappable path that opens the route map (one path, so no "All paths").
+- **T23 (server + app) details of a received DM.** Today only sender, time,
+  SNR, hops, hash size. Source: `mc-webui-materials/Analysis/
+  CLIENT_FEATURE_dm_inbound_path_v1.19.0.md` (the inbound path from
+  `RX_LOG_DATA`, correlated on the server).
+- **T24 (app) DM retry settings in mc-app**, today web UI only (Settings >
+  Messages). Proposed place: the Radio screen, "DM settings".
+- **T25 (server + app) automatic channel resend.** When no echo comes back
+  after the three checks, resend the same packet ("Repeat on air")
+  automatically after a configurable delay (5-10 s), check three times
+  again, and mark the message as failed (an icon instead of the repeater
+  count) if still nothing.
+- **T26 (app) flicker.** The three echo checks after a channel send redraw
+  the whole chat.
