@@ -365,3 +365,14 @@ paths, message details, route map, settings, channel bubble):
   radio (heard path); failed path covered by tests/test_echo_state.py.
 - **T26 (app) flicker.** The three echo checks after a channel send redraw
   the whole chat.
+
+T23/T25 on `v3` 31dc074 (revision 13), on the test server. Follow-up for the
+next version (Marek: keep it on the list): T25 `echo_state` "failed" means
+"this radio heard no repeat", not "the mesh never got it". Seen at 18:05 on
+#test (msg #163915): failed, yet the analyzer has the packet
+(5E6468E775C91704) from 6 observers over 10 hops. Later resends make no echo
+by design (repeaters drop a hash they already forwarded). To change: the
+`echo_state` description in `app/api/v1/openapi.py` (regenerate the spec, no
+revision bump) and the web UI tooltip `chat.msg.echo_failed_title` in
+`app/translations/en.json` / `pl.json`, e.g. "No repeater was heard
+repeating it (it may still have gone out)"; mc-app may want the same wording.
