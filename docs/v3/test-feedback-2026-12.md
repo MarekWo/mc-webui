@@ -296,3 +296,21 @@ Released 2026-12-16: mc-app 1.0.0-beta.20 (versionCode 26) with T15, T16 and
 T17 on Play internal testing; mc-app `main` 12e0da4, tester guide updated.
 Later, not urgent: use the revision 11 session fields in the app (needs a spec
 regeneration in mc-app).
+
+## T19: repeater screen, adverts and regions for every role (2026-12-18)
+
+From Marek, with screenshots of PL-KRA Wegrzce 2 (admin session) in mc-app:
+
+1. **Advert buttons missing.** The repeater screen has no "Advert" (zero-hop)
+   and "Flood advert". Admin only. The server already has them:
+   `repeater.action` with `zerohop_advert` and `flood_advert` (CLI
+   `advert.zerohop` and `advert`), so this is app-only.
+2. **Regions for non-admins.** Regions are admin-only today (the tree is read
+   over CLI). Report §4.5: the anonymous request `0x01`
+   (`ANON_REQ_TYPE_REGIONS`, `req_regions_sync`) works for anyone, logged in
+   or not, and returns the repeater clock plus a flat, comma-separated list of
+   the regions it forwards flood for (no hierarchy, no deny flags, no
+   home/default marker). Direct route only, 4 anonymous requests per 3 minutes
+   for all senders together. Needs a new server operation (revision 12) and a
+   read-only list in the app for non-admins; admins keep the full tree and
+   editing.
