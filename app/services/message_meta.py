@@ -240,7 +240,10 @@ def attach_dm(db, rows: List[Dict]) -> None:
     whose packet was heard and correlated (T23, revision 13); others get
     None. One read for all the rows."""
     rows = [r for r in rows if r is not None]
-    incoming = sorted({r['id'] for r in rows if r.get('direction') == 'in'})
+    # Only rows whose packet is stored (read model: has_packet); a row without
+    # the flag (another reader) is asked about
+    incoming = sorted({r['id'] for r in rows if r.get('direction') == 'in'
+                       and r.get('has_packet', True)})
     summaries = getattr(db, 'dm_echo_summaries', None)
     found = summaries(incoming) if incoming and summaries else {}
     for r in rows:

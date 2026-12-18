@@ -52,6 +52,7 @@ SENDER_PREFIX = sender_prefix_sql('d')
 DM_COLUMNS = f"{SENDER_PREFIX} AS sender_prefix, " + """d.id, d.contact_pubkey, d.direction, d.content, d.timestamp, d.sender_timestamp,
     d.txt_type, d.snr, d.path_len, d.delivery_status, d.delivery_attempt,
     d.delivery_max_attempts, d.delivery_path, d.delivery_path_hash_size, d.author_prefix,
+    (d.pkt_payload IS NOT NULL) AS has_packet,
     """ + f"""{ACK.format(col='id')} AS ack_id, {ACK.format(col='snr')} AS ack_snr,
     {ACK.format(col='route_type')} AS ack_route,
     (SELECT pc.type FROM contacts pc WHERE pc.public_key = d.contact_pubkey) AS peer_type"""

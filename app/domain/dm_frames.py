@@ -17,7 +17,6 @@ exactly (``add`` returns their DM), also those heard while the DM is stored. A D
 and stays unmatched; unmatched frames expire. Pure: the radio loop owns one.
 """
 
-import time
 from typing import Dict, List, Optional, Tuple
 
 WINDOW = 30           # seconds a frame waits for its DM event
@@ -30,7 +29,8 @@ PENDING, DROPPED = -1, -2
 
 class DmFrameMatcher:
 
-    def __init__(self, clock=time.time):
+    def __init__(self, clock):
+        """``clock``: () -> unix seconds (the domain reads no clock itself)."""
         self._clock = clock
         self._frames: List[Dict] = []
         # payload -> (dm_id, until); dm_id PENDING while its DM is being stored

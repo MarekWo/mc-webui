@@ -154,6 +154,9 @@ PUBLIC_METHODS = {
     'dm_prefix_summaries',
     # revision 5: contacts changed since
     'get_contacts_changed_since',
+    # revision 13: echo checks of own channel messages (T25), heard DM packets (T23)
+    'set_echo_state', 'fail_stale_echo_states', 'echo_state_of',
+    'get_echoes_for_dm', 'dm_echo_summaries', 'set_dm_pkt_payload',
 }
 
 
