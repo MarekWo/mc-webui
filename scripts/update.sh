@@ -49,6 +49,56 @@ if command -v flock > /dev/null 2>&1 && exec 9< "$MCWEBUI_DIR"; then
     fi
 fi
 
+# Who owns the checkout. The update webhook (scripts/updater) is a root
+# service, so the web UI's Update button runs this script as root. A git pull
+# as root leaves root-owned objects in .git, and the owner's next `mcupdate`
+# then fails with "insufficient permission for adding an object". So git and
+# the version freeze run as the owner, and anything an older run left to root
+# goes back to the owner first. Docker stays with root.
+OWNER="$(stat -c %U "$MCWEBUI_DIR/.git" 2> /dev/null || echo root)"
+
+as_owner() {
+    if [ "$EUID" -ne 0 ] || [ "$OWNER" == "root" ]; then
+        "$@"
+    elif command -v runuser > /dev/null 2>&1; then
+        runuser -u "$OWNER" -- "$@"
+    else
+        "$@"    # repair_ownership below hands it back afterwards
+    fi
+}
+
+# Paths (NUL-separated on stdin) that are not the owner's go back to it.
+give_back() {
+    local path
+    while IFS= read -r -d '' path; do
+        [ -e "$path" ] || [ -L "$path" ] || continue
+        [ "$(stat -c %U "$path")" == "$OWNER" ] || chown -h "$OWNER": "$path" || return 1
+    done
+}
+
+# .git, the tracked files and folders, and the frozen version - not data/
+# or anything else ignored, which the containers may own on purpose.
+repair_ownership() {
+    find .git ! -user "$OWNER" -print0 | give_back
+    {
+        git ls-files -z
+        git ls-tree -r -d -z --name-only HEAD
+        printf 'app/version_frozen.py\0'
+    } 2> /dev/null | give_back
+}
+
+if [ "$EUID" -eq 0 ] && [ "$OWNER" != "root" ]; then
+    repair_ownership || warn "Could not give $MCWEBUI_DIR back to $OWNER"
+elif [ "$EUID" -ne 0 ] && [ -n "$(find .git ! -user "$(id -un)" -print -quit 2> /dev/null)" ]; then
+    # Left behind by an older Update button run: git cannot write there.
+    if sudo -n true 2> /dev/null && sudo -n chown -R "$(id -un):" .git; then
+        success "Gave .git back to $(id -un) (an Update button run had left files to root)"
+    else
+        warn "Some files in .git belong to another user (an older Update button run)."
+        warn "If the pull fails, fix it once with: sudo chown -R $(id -un): $MCWEBUI_DIR/.git"
+    fi
+fi
+
 # Step 1: Git pull
 info "Pulling latest changes from Git..."
 BEFORE_HEAD="$(git rev-parse HEAD 2>/dev/null || echo unknown)"
@@ -59,7 +109,7 @@ BEFORE_HEAD="$(git rev-parse HEAD 2>/dev/null || echo unknown)"
 # GIT_TERMINAL_PROMPT=0 turns any auth failure into an error instead of
 # leaving the script waiting on stdin forever.
 # 9<&-: git may leave a background gc running, which must not hold the lock.
-if GIT_TERMINAL_PROMPT=0 git -c http.version=HTTP/1.1 pull 9<&-; then
+if as_owner env GIT_TERMINAL_PROMPT=0 git -c http.version=HTTP/1.1 pull 9<&-; then
     success "Git pull completed"
 else
     error "Git pull failed"
@@ -75,10 +125,13 @@ echo ""
 
 # Step 2: Freeze version
 info "Freezing version..."
-if python3 -m app.version freeze; then
+if as_owner python3 -m app.version freeze; then
     success "Version frozen"
 else
     warn "Version freeze failed (non-critical, continuing...)"
+fi
+if [ "$EUID" -eq 0 ] && [ "$OWNER" != "root" ]; then
+    repair_ownership || warn "Could not give $MCWEBUI_DIR back to $OWNER"
 fi
 echo ""
 
