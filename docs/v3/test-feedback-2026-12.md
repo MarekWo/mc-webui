@@ -314,3 +314,10 @@ From Marek, with screenshots of PL-KRA Wegrzce 2 (admin session) in mc-app:
    for all senders together. Needs a new server operation (revision 12) and a
    read-only list in the app for non-admins; admins keep the full tree and
    editing.
+
+**Server, item 2:** `c8825ff` adds the operation `repeater.regions.anonymous`
+(params `{public_key}`, result `{regions: [string], repeater_time}`), feature
+`repeater.regions.anonymous`, API revision 12. No login, not rooms. meshcore
+2.3.19's `req_regions_sync` drops the clock (reads it as a tag), so the server
+waits for the BINARY_RESPONSE itself. Suite green except the known flaky
+`test_ws_live` ping test. Not yet pushed or deployed.
