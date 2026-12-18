@@ -169,6 +169,6 @@ def test_every_capability_is_owner_only_and_described():
             'device.reboot', 'device.time', 'device.sync_clock',
             'repeater.login', 'repeater.logout', 'repeater.status', 'repeater.telemetry',
             'repeater.neighbours', 'repeater.neighbour_remove', 'repeater.clock',
-            'repeater.owner_info',
+            'repeater.owner_info', 'repeater.regions.anonymous',
             'repeater.settings.read', 'repeater.settings.write', 'repeater.regions.read',
             'repeater.regions.edit', 'repeater.action', 'repeater.cli'} == set(CAPABILITIES)

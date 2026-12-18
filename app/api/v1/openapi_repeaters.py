@@ -134,6 +134,17 @@ SCHEMAS.update({
     }, description='Revision 11, feature repeater.clock.anonymous: no login needed (anonymous '
                    'request 0x03; the node answers it on a direct route only and rate-limits '
                    'it). Before it: 409 login_required without a session'),
+    'RepeaterRegionsAnonymousResult': obj({
+        'regions': {**array(S), 'description': 'Names of the regions the node forwards flood '
+                    'for, in its order, without #; * when the wildcard allows flood. Flat: no '
+                    'hierarchy, no deny flags, no home or default marker; names that do not fit '
+                    'in one reply are left out by the node without saying so'},
+        'repeater_time': {**I, 'description': 'The node\'s clock, unix seconds'},
+    }, description='Revision 12, feature repeater.regions.anonymous: the anonymous request 0x01, '
+                   'no login needed (any role, or none). The node answers it on a direct route '
+                   'only, and answers 4 anonymous requests (this one, the clock, any '
+                   'other) per 3 minutes for all senders together: RadioTimeout past that. Admins read the full tree with '
+                   'regions.read'),
     'RepeaterOwnerInfoResult': obj({
         'name': {**S, 'description': 'The name the node keeps'},
         'owner': {**S, 'description': 'Owner info as set on the node (owner.info), may hold '
@@ -278,10 +289,14 @@ PATHS[f'{V1}/operations']['post']['description'] += '''
 repeater.* (GET /repeaters; also for room servers, by their key): params and results are the
 component schemas Repeater<Kind>Params (RepeaterTarget where there is none) and
 Repeater<Kind>Result: login, logout, status, telemetry, neighbours, neighbour_remove, clock,
-owner_info (revision 11, feature repeater.owner_info), settings.read, settings.write, regions.read, regions.edit, action, cli.
-409 before anything starts: login_required (never for clock since revision 11), admin_required, password_required,
+owner_info (revision 11, feature repeater.owner_info), settings.read, settings.write, regions.read, regions.edit,
+regions.anonymous (revision 12, feature repeater.regions.anonymous; no login, direct route only,
+4 anonymous requests per 3 minutes for all senders together), action, cli.
+409 before anything starts: login_required (never for clock since revision 11, nor for
+regions.anonymous), admin_required, password_required,
 password_unreadable, not_on_device (the node is not a contact on the radio). 400 for what a room
-server does not have (neighbours, neighbour_remove, clock, owner_info). 429 too_many_operations also while one
+server does not have (neighbours, neighbour_remove, clock, owner_info,
+regions.anonymous). 429 too_many_operations also while one
 of the same kind runs for the same node. All of them wait for the radio's one request slot: after
 30 s the operation fails with RadioBusy. RadioTimeout: the node did not answer, which is also what
 a wrong password looks like; a command may have been carried out. Failures of sensitive kinds

@@ -303,6 +303,8 @@ class FakeCommands:
         self._queued: Dict[str, list] = {}
         self._defaults: Dict[str, Any] = {}
         self._acks = 0
+        # the library's lock of the *_sync requests, for raw ones of the app
+        self._mesh_request_lock = asyncio.Lock()
 
     def next_ack(self) -> str:
         self._acks += 1

@@ -315,6 +315,7 @@ def _remote_kinds():
              cancellable=True, sensitive=True),
         kind('regions.read', 'read_regions', cancellable=True, **secret),
         kind('regions.edit', 'edit_region', _remote_region, **secret),
+        kind('regions.anonymous', 'regions_anonymous', rooms=False, cancellable=True),  # T19
         kind('action', 'action', _remote_action, check='check_action', sensitive=True),
         kind('cli', 'cli', _remote_cli, check='check_cli', sensitive=True),
     )

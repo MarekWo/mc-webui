@@ -55,6 +55,7 @@ repeater query, a CLI command. It gets an id at once; its state changes are even
 | `repeater.settings.write` | `public_key`, `values` | `{fields: {name: {status, error, message}}, saved_password, room_password, warning}` | between fields | admin, sensitive |
 | `repeater.regions.read` | `public_key` | `{entries, truncated, default_known, default_scope}` | yes | admin, sensitive |
 | `repeater.regions.edit` | `public_key`, `action`, `name?`, `parent?` | `{action, name, parent, outcome, message, unsaved, flood_restored}` | no | admin, sensitive |
+| `repeater.regions.anonymous` | `public_key` | `{regions, repeater_time}` | yes | revision 12, feature `repeater.regions.anonymous`: anonymous 0x01, no login (any role or none); flat list of the regions it forwards flood for (`*` = wildcard), no hierarchy, deny flags or home marker; direct route only, 4 anonymous requests per 3 min for all senders; not rooms |
 | `repeater.action` | `public_key`, `action`, `confirm_name?` | `{action, outcome, message}` | no | admin, sensitive |
 | `repeater.cli` | `public_key`, `command`, `confirm_name?` | `{reply, elapsed_ms}` | no | admin, sensitive |
 | `room.login` | `public_key`, `password`, `save` | role; a warning when a guest-only login was not saved | no | sensitive; password never recorded |

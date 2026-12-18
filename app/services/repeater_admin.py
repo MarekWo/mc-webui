@@ -18,10 +18,10 @@ import logging
 import time
 from typing import Callable, Dict, List, Optional
 
-from app.domain.repeater_cli import (SECRET_FIELDS, applied_status, check_command_length,
-                                     check_setting, cli_needs_name, read_get_reply,
-                                     region_outcome, region_result, repeater_clock,
-                                     reply_outcome, set_command, status_view)
+from app.domain.repeater_cli import (SECRET_FIELDS, anonymous_regions, applied_status,
+                                     check_command_length, check_setting, cli_needs_name,
+                                     read_get_reply, region_outcome, region_result,
+                                     repeater_clock, reply_outcome, set_command, status_view)
 from app.domain.rooms import acl_role, repeater_role, role_from_login
 from app.geo import advert_position
 from app.radio.commands import NotConnected, RadioError, RadioRejected, RadioTimeout
@@ -330,6 +330,17 @@ class RepeaterAdmin:
         if not value:
             raise RadioRejected('the answer holds no time')
         return {'repeater_time': value, 'server_time': now, 'offset': value - now}
+
+    def regions_anonymous(self, params: Dict, op=None) -> Dict:
+        """T19: the anonymous request 0x01, for any role or none. A flat list of
+        the regions the node forwards flood for; direct route only, and the
+        node answers 4 anonymous requests per 3 minutes from everyone."""
+        data = self._request('regions_anonymous', params, op, need=None)
+        try:
+            clock, names = anonymous_regions(data)
+        except ValueError:
+            raise RadioRejected('the answer holds no time') from None
+        return {'regions': names, 'repeater_time': clock}
 
     def owner_info(self, params: Dict, op=None) -> Dict:
         """T18: request 0x07, any logged-in role; firmware before

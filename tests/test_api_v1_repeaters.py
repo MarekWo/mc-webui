@@ -32,7 +32,7 @@ SCHEMA = {'login': 'Login', 'logout': 'Logout', 'status': 'Status', 'telemetry':
           'neighbours': 'Neighbours', 'neighbour_remove': 'NeighbourRemove', 'clock': 'Clock',
           'settings.read': 'SettingsRead', 'settings.write': 'SettingsWrite',
           'regions.read': 'Regions', 'regions.edit': 'RegionEdit', 'action': 'Action',
-          'cli': 'Cli', 'owner_info': 'OwnerInfo'}
+          'cli': 'Cli', 'owner_info': 'OwnerInfo', 'regions.anonymous': 'RegionsAnonymous'}
 
 
 @pytest.fixture
@@ -271,9 +271,9 @@ def test_a_login_that_outlives_its_radio_leaves_no_session(api, device, node, db
 # -- what is checked before anything is sent ----------------------------------------------------
 
 def test_every_kind_is_owner_only_and_one_at_a_time():
-    assert len(KINDS) == 14
+    assert len(KINDS) == 15
     plain = {'repeater.logout', 'repeater.status', 'repeater.telemetry', 'repeater.neighbours',
-             'repeater.clock', 'repeater.owner_info'}
+             'repeater.clock', 'repeater.owner_info', 'repeater.regions.anonymous'}
     for kind in KINDS:
         cap = CAPABILITIES[kind]
         assert cap.owner_only and cap.exclusive and cap.sensitive == (kind not in plain), kind
@@ -326,7 +326,7 @@ def test_bad_keys_and_other_nodes(api, node, device, kind):
     assert start(api, name, 400, key='ab', **params)
     assert start(api, name, 400, key=CHAT, **params)
     assert start(api, name, 409, key='00' * 32, **params)['code'] == 'not_on_device'
-    if name not in ('login', 'logout', 'clock'):
+    if name not in ('login', 'logout', 'clock', 'regions.anonymous'):
         assert start(api, name, 409, **params)['code'] == 'login_required'
         node.session(admin=False)
         if CAPABILITIES[kind].sensitive:
@@ -496,8 +496,28 @@ def test_the_clock_needs_no_login(api, node, device):
     assert 'repeater.clock.anonymous' in api.get(f'{V1}/server').get_json()['features']
 
 
+def test_regions_need_no_login(api, node, device):
+    """T19: the anonymous request 0x01, for any role or none."""
+    assert device.dm.repeaters.session(RPT) is None
+    assert run(api, 'regions.anonymous') == {'regions': ['*', 'pl', 'kra'],
+                                             'repeater_time': 1764000200}
+    assert device.commands.called('req_regions_async')[0].args[1:] == (0, 15)
+    assert 'repeater.regions.anonymous' in api.get(f'{V1}/server').get_json()['features']
+    node.session(admin=False)
+    node.regions = (1764000300).to_bytes(4, 'little') + b'\x00\x00'
+    assert run(api, 'regions.anonymous') == {'regions': [], 'repeater_time': 1764000300}
+    assert device.dm.repeaters.answers(RPT)['at'] is None, 'anonymous: not the session'
+    node.regions = b'\x01'
+    assert failure(api, 'regions.anonymous') == 'RadioRejected'
+    node.regions = None
+    assert failure(api, 'regions.anonymous') == 'RadioTimeout'
+    device.commands.default('req_regions_async', REFUSED)
+    assert failure(api, 'regions.anonymous') == 'RadioTimeout'
+
+
 @pytest.mark.parametrize('kind, params', [('neighbours', {}), ('clock', {}), ('owner_info', {}),
-                                          ('neighbour_remove', {'all': True})])
+                                          ('neighbour_remove', {'all': True}),
+                                          ('regions.anonymous', {})])
 def test_what_a_room_server_does_not_have(api, device, node, kind, params):
     Node(device, ROOM, 3, 'Room').session()
     start(api, kind, 400, key=ROOM, **params)

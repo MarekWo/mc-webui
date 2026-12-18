@@ -89,10 +89,32 @@ async def req_owner_info(mc, contact: dict, timeout=0, min_timeout=0):
     return owner_info_fields(bytes.fromhex(event.payload['data'])) if event else None
 
 
+async def req_regions_anonymous(mc, contact: dict, timeout=0, min_timeout=0):
+    """Anonymous request 0x01 (ANON_REQ_TYPE_REGIONS), no login: the answer's
+    data as the reader dispatches it ({'tag', 'data'}, data = hex of the
+    repeater clock u32 + comma-separated names); None with no answer.
+    meshcore 2.3.19's req_regions_sync reads the clock as a tag and drops it,
+    so this waits for the BINARY_RESPONSE itself."""
+    from meshcore.events import EventType
+    commands = mc.commands
+    async with commands._mesh_request_lock:
+        res = await commands.req_regions_async(contact, timeout, min_timeout)
+        if res is None or res.type == EventType.ERROR:
+            return None
+        wait = res.payload['suggested_timeout'] / 800 if timeout == 0 else timeout
+        event = await mc.wait_for_event(
+            EventType.BINARY_RESPONSE,
+            attribute_filters={'tag': res.payload['expected_ack'].hex()},
+            timeout=max(wait, min_timeout))
+    return event.payload if event else None
+
+
 # kind -> (coroutine factory (mc, contact, *args), label used in "No <label> response")
 BINARY_REQUESTS = {
     'status': (lambda mc, c: mc.commands.req_status_sync(c, _ct(c), min_timeout=15), 'status'),
     'regions': (lambda mc, c: mc.commands.req_regions_sync(c, _ct(c), min_timeout=15), 'regions'),
+    'regions_anonymous': (lambda mc, c: req_regions_anonymous(mc, c, _ct(c), min_timeout=15),
+                          'regions'),
     'owner': (lambda mc, c: mc.commands.req_owner_sync(c, _ct(c), min_timeout=15), 'owner'),
     'owner_info': (lambda mc, c: req_owner_info(mc, c, _ct(c), min_timeout=15), 'owner info'),
     'acl': (lambda mc, c: mc.commands.req_acl_sync(c, _ct(c), min_timeout=15), 'ACL'),

@@ -327,6 +327,20 @@ def repeater_clock(data):
                           byteorder='little', signed=False)
 
 
+def anonymous_regions(data):
+    """(repeater clock, names) in the answer to the anonymous request 0x01:
+    the clock u32, then the names of the regions the node forwards flood for,
+    comma-separated ('*' when the wildcard allows flood), without '#'. The
+    firmware leaves out names that do not fit, without saying so. ValueError
+    when there is no clock."""
+    raw = bytes.fromhex((data or {}).get('data', ''))
+    if len(raw) < 4:
+        raise ValueError('no clock in the answer')
+    text = raw[4:].decode('utf-8', 'ignore').strip('\x00')
+    names = [name.strip() for name in text.split(',')]
+    return int.from_bytes(raw[:4], 'little', signed=False), [n for n in names if n]
+
+
 # -- what /api/v1 checks before anything is sent (G9) -------------------------
 # Limits of firmware 1.18 (NodePrefs, sendLogin, MAX_TEXT_LEN), in bytes
 

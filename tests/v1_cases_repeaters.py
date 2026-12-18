@@ -14,6 +14,7 @@ STATUS = {'pubkey_pre': RPT[:12], 'bat': 4100, 'tx_queue_len': 0, 'noise_floor':
           'last_snr': 5.25, 'direct_dups': 1, 'flood_dups': 2, 'rx_airtime': 2 + (3 << 16),
           'recv_errors': 9}
 TREE = '*^ F\n pl F\n  kra\n de F\n'
+REGIONS_TAG = '0a0b0c0d'
 
 
 class Node:
@@ -30,10 +31,21 @@ class Node:
         device.commands.default('req_status_sync', dict(STATUS))
         device.commands.default('req_telemetry_sync', [{'type': 'voltage', 'value': 4.1}])
         device.commands.default('req_basic_sync', {'data': (1764000100).to_bytes(4, 'little').hex()})
+        # anonymous request 0x01: data after the tag, as the firmware writes it
+        self.regions = (1764000200).to_bytes(4, 'little') + b'*,pl,kra'
+        device.commands.default('req_regions_async', msg_sent(REGIONS_TAG, 4000))
+        device.dispatcher.on_wait = self.binary
         device.commands.default('fetch_all_neighbours', {
             'neighbours_count': 2, 'results_count': 2, 'neighbours': [
                 {'pubkey': RPT[:8], 'secs_ago': 5, 'snr': 7.25},
                 {'pubkey': '00000000', 'secs_ago': 9, 'snr': -3.0}]})
+
+    def binary(self, wait):
+        """The BINARY_RESPONSE of the regions request, while ``regions`` is not None."""
+        if (wait.event_type == EventType.BINARY_RESPONSE and self.regions is not None
+                and wait.attribute_filters.get('tag') == REGIONS_TAG):
+            payload = {'tag': REGIONS_TAG, 'data': self.regions.hex()}
+            return Event(EventType.BINARY_RESPONSE, payload, {'tag': REGIONS_TAG})
 
     def send_cmd(self, call):
         text = call.args[1]
@@ -61,6 +73,7 @@ class Node:
                 if fw_ver_level is not None:
                     payload['fw_ver_level'] = fw_ver_level
                 return Event(EventType.LOGIN_SUCCESS, payload, {'pubkey_prefix': prefix})
+            return self.binary(wait)
         self.device.dispatcher.on_wait = answer
 
 
