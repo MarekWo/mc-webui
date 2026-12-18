@@ -350,5 +350,11 @@ paths, message details, route map, settings, channel bubble):
   automatically after a configurable delay (5-10 s), check three times
   again, and mark the message as failed (an icon instead of the repeater
   count) if still nothing.
+  Server part done (2026-12-18, revision 13): the server waits 15 s for a
+  repeater echo, then `channel_resend.delay` (default 10 s, on by default),
+  resends once, waits 15 s more and sets `echo_state` failed (`waiting` /
+  `resent` / `heard` / `failed`, `auto_resent`; message.updated). Web UI
+  shows a small red icon instead of the count. Checked live on the local
+  radio (heard path); failed path covered by tests/test_echo_state.py.
 - **T26 (app) flicker.** The three echo checks after a channel send redraw
   the whole chat.
