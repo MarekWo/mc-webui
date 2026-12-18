@@ -224,6 +224,29 @@ Then run `mcupdate` again. From 2.14.0 on, `update.sh` sets this for its own
 pull, so the manual command is only needed to update *to* that version — or for
 `git pull` commands you run yourself.
 
+### Update fails with "insufficient permission"
+
+`mcupdate` stops at "Git pull failed", just after:
+
+```
+error: insufficient permission for adding an object to repository database .git/objects
+fatal: failed to write object
+```
+
+The Update button in the web UI was used earlier. It runs the update through a
+root service, and before 2.21.0 its `git pull` left files in `.git` that only
+root can write. Your own `git pull` cannot add to them.
+
+**Fix** — give the folder back to yourself, once:
+
+```bash
+sudo chown -R $USER: ~/mc-webui/.git
+```
+
+Then run `mcupdate` again. From 2.21.0 on, the update pulls as the user who owns
+the checkout and repairs this by itself: with passwordless `sudo` even from
+`mcupdate`, and always from the Update button.
+
 ---
 
 ## Recording a Diagnostic Capture
