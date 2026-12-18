@@ -343,6 +343,13 @@ paths, message details, route map, settings, channel bubble):
   SNR, hops, hash size. Source: `mc-webui-materials/Analysis/
   CLIENT_FEATURE_dm_inbound_path_v1.19.0.md` (the inbound path from
   `RX_LOG_DATA`, correlated on the server).
+  Server part done (2026-12-18, revision 13, feature `message.dm_echoes`):
+  TXT_MSG frames to this radio are matched with the DM on sender hash, route
+  (raw path_len byte) and SNR; an incoming DM has `echoes`, `packet_hash`
+  (TXT_MSG type byte), `rssi`, and `GET /messages/dm:<id>/echoes` lists the
+  copies (path sender to us). Direct-routed DMs: one copy, empty path.
+  Offline-queued DMs: none. Web UI not changed. T21 needed nothing (`PUT
+  /contacts/{key}/path` with `path: ""`), nor T24 (`dm_retry` in `/settings`).
 - **T24 (app) DM retry settings in mc-app**, today web UI only (Settings >
   Messages). Proposed place: the Radio screen, "DM settings".
 - **T25 (server + app) automatic channel resend.** When no echo comes back
