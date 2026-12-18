@@ -960,6 +960,7 @@ class DeviceManager:
 
     async def _on_dm_received(self, event):
         """Handle incoming direct message."""
+        frames, stored_frames = [], False
         try:
             data = getattr(event, 'payload', {})
             # Its packet as heard (T23): taken before any await or early
@@ -1071,6 +1072,7 @@ class DeviceManager:
             dm_id, is_blocked, sender_type, room, author = stored
             room_viewers = (room or {}).get('viewers')
             try:
+                stored_frames = True
                 await self._store_dm_frames(dm_id, frames)
             except Exception as e:
                 logger.warning(f"DM #{dm_id}: heard copies not stored: {e}")
@@ -1134,6 +1136,10 @@ class DeviceManager:
 
         except Exception as e:
             logger.error(f"Error handling DM: {e}")
+        finally:
+            # A DM not stored (CLI reply, dropped retry, failure): its copies go
+            if frames and not stored_frames:
+                self.dm_frames.forget(frames[0]['payload'])
 
     async def _on_ack(self, event):
         """Handle ACK (delivery confirmation for DM)."""
@@ -1430,21 +1436,19 @@ class DeviceManager:
         own_key = ((self._self_info or {}).get('public_key') or '').lower()
         echo = {'path': path, 'snr': snr, 'rssi': rssi, 'hash_size': hash_size,
                 'transport_codes': transport_codes}
-        dm_id = self.dm_frames.owner(pkt_payload)
-        if dm_id is None:
-            if own_key[:2] != pkt_payload[:2]:
-                return              # someone else's (or not ours to tell)
-            self.dm_frames.add({**echo, 'payload': pkt_payload, 'path_len_raw': path_len_raw,
-                                'route_type': route_type})
-            return
-        await self._db(self.db.insert_echo, pkt_payload, dm_id=dm_id, **echo)
+        if own_key[:2] != pkt_payload[:2]:
+            return                  # someone else's (or not ours to tell)
+        dm_id = self.dm_frames.add({**echo, 'payload': pkt_payload,
+                                    'path_len_raw': path_len_raw, 'route_type': route_type})
+        if dm_id is not None:
+            await self._db(self.db.insert_echo, pkt_payload, dm_id=dm_id, **echo)
 
     async def _store_dm_frames(self, dm_id: int, frames) -> None:
         """The heard copies of a DM just stored: its payload, then the copies."""
         if not frames:
             return
         payload = frames[0]['payload']
-        self.dm_frames.remember(payload, dm_id)
+        frames = list(frames) + self.dm_frames.remember(payload, dm_id)
 
         def store():
             self.db.set_dm_pkt_payload(dm_id, payload)

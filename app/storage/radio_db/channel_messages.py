@@ -181,13 +181,14 @@ class ChannelMessageRepository:
         with self._connect() as conn:
             return conn.execute(sql, args).rowcount > 0
 
-    def fail_stale_echo_states(self, older_than: int) -> int:
-        """Messages still 'waiting'/'resent' though sent before ``older_than``
-        (unix): their checks died with a restart. They become 'failed'."""
+    def fail_stale_echo_states(self, keep=()) -> int:
+        """Messages still 'waiting'/'resent' whose checks no longer run (a
+        restart), all but those in ``keep``: they become 'failed'."""
+        keep = set(keep)
         with self._connect() as conn:
             ids = [r[0] for r in conn.execute(
-                "SELECT id FROM channel_messages WHERE echo_state IN ('waiting', 'resent') "
-                "AND timestamp < ?", (older_than,)).fetchall()]
+                "SELECT id FROM channel_messages WHERE echo_state IN ('waiting', 'resent')"
+            ).fetchall() if r[0] not in keep]
             for msg_id in ids:
                 conn.execute("UPDATE channel_messages SET echo_state = 'failed' WHERE id = ?",
                              (msg_id,))

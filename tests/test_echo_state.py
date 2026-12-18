@@ -163,9 +163,11 @@ def test_a_swapped_database_stops_the_checks(radio, db, echo_timers, monkeypatch
     assert echo_timers.pending == [] and state(db, msg_id) == ('waiting', 0)
 
 
-def test_checks_left_by_a_restart_end_as_failed(db):
-    old = db.insert_channel_message(IDX, 'me', 'old', 1000, is_own=True, echo_state='waiting')
-    new = db.insert_channel_message(IDX, 'me', 'new', 2000, is_own=True, echo_state='resent')
-    assert db.fail_stale_echo_states(1500) == 1
-    assert db.get_channel_message_by_id(old)['echo_state'] == 'failed'
-    assert db.get_channel_message_by_id(new)['echo_state'] == 'resent'
+def test_checks_left_by_a_restart_end_as_failed(radio, db, echo_timers):
+    left = db.insert_channel_message(IDX, 'me', 'old', 1000, is_own=True, echo_state='waiting')
+    other = db.insert_channel_message(IDX, 'me', 'old2', 1001, is_own=True, echo_state='resent')
+    watched, _ = send(radio, db)            # a reconnect: this one's checks still run
+    assert radio.dm.messaging.sweep_echo_states() == 2
+    assert db.get_channel_message_by_id(left)['echo_state'] == 'failed'
+    assert db.get_channel_message_by_id(other)['echo_state'] == 'failed'
+    assert db.get_channel_message_by_id(watched)['echo_state'] == 'waiting'

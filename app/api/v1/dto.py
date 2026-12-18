@@ -104,7 +104,7 @@ def _echo_state(row: Dict) -> Optional[str]:
     if state not in ECHO_STATES:
         return None
     # An echo stored by another path (the payload link of a late repeat)
-    if state == 'failed' and (_int(row.get('echo_count')) or 0) > 0:
+    if (_int(row.get('echo_count')) or 0) > 0:
         return 'heard'
     return state
 

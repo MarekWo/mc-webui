@@ -51,9 +51,6 @@ logger = logging.getLogger(__name__)
 # T25 (revision 13): seconds a repeater echo is waited for after a send, and
 # again after a resend. Repeaters forward a flood packet within a few seconds.
 ECHO_WAIT = 15
-# A message still 'waiting'/'resent' this long after its send lost its checks
-# to a restart (wait + the longest delay + wait is 150 s)
-ECHO_STALE_AFTER = 300
 
 
 class NotResendable(Exception):
@@ -556,8 +553,11 @@ class ChannelMessagingService(RadioService):
     # -- echo checks and the automatic resend (T25) ---------------------------------
 
     def sweep_echo_states(self) -> int:
-        """End the checks a previous process left running (writer thread)."""
-        return self._database().fail_stale_echo_states(int(time.time()) - ECHO_STALE_AFTER)
+        """End the checks a previous process left running (writer thread); the
+        ones still watched here (a reconnect) go on."""
+        with self._watch_lock:
+            watched = sorted(self._echo_watch)
+        return self._database().fail_stale_echo_states(watched)
 
     def _watch(self, msg_id: int, seconds: float, check, database) -> None:
         """Run ``check(msg_id, database)`` after ``seconds`` on a timer thread,

@@ -13,7 +13,7 @@ so the first copy is matched on what both sides carry:
 - the newest such frame of the last ``WINDOW`` seconds.
 
 Its payload hex is the same in every copy, so later copies are matched
-exactly (``owner``). A DM queued while nothing was connected has no frame
+exactly (``add`` returns their DM), also those heard while the DM is stored. A DM queued while nothing was connected has no frame
 and stays unmatched; unmatched frames expire. Pure: the radio loop owns one.
 """
 
@@ -25,6 +25,7 @@ KNOWN_FOR = 120       # seconds later copies of a matched DM are recognised
 MAX_FRAMES = 64
 
 _ROUTE_DIRECT = (0x02, 0x03)          # DIRECT, TRANSPORT_DIRECT
+PENDING, DROPPED = -1, -2
 
 
 class DmFrameMatcher:
@@ -32,7 +33,10 @@ class DmFrameMatcher:
     def __init__(self, clock=time.time):
         self._clock = clock
         self._frames: List[Dict] = []
-        self._known: Dict[str, Tuple[int, float]] = {}   # payload -> (dm_id, until)
+        # payload -> (dm_id, until); dm_id PENDING while its DM is being stored
+        # (copies heard meanwhile wait in _held), DROPPED for one never stored
+        self._known: Dict[str, Tuple[int, float]] = {}
+        self._held: Dict[str, List[Dict]] = {}
 
     def clear(self) -> None:
         """The link went down: what was heard before cannot be told apart."""
@@ -41,18 +45,23 @@ class DmFrameMatcher:
     def _prune(self, now: float) -> None:
         self._frames = [f for f in self._frames if now - f['at'] <= WINDOW][-MAX_FRAMES:]
         self._known = {p: v for p, v in self._known.items() if v[1] >= now}
+        self._held = {p: v for p, v in self._held.items() if p in self._known}
 
-    def owner(self, payload: str) -> Optional[int]:
-        """The DM a later copy belongs to, or None."""
-        known = self._known.get(payload)
-        return known[0] if known and known[1] >= self._clock() else None
-
-    def add(self, frame: Dict) -> None:
+    def add(self, frame: Dict) -> Optional[int]:
         """A heard TXT_MSG frame addressed to us: {payload, path, path_len_raw,
-        route_type, snr, rssi, hash_size, transport_codes}."""
+        route_type, snr, rssi, hash_size, transport_codes}. Returns the DM to
+        store it with when that is known; otherwise it waits (for its DM, or
+        for the DM being stored) or is dropped."""
         now = self._clock()
         self._prune(now)
-        self._frames.append({**frame, 'at': now})
+        known = self._known.get(frame['payload'])
+        if known is None:
+            self._frames.append({**frame, 'at': now})
+            return None
+        if known[0] == PENDING:
+            self._held.setdefault(frame['payload'], []).append(frame)
+            return None
+        return None if known[0] == DROPPED else known[0]
 
     def take(self, sender_prefix: str, path_len, snr) -> List[Dict]:
         """The frames of the DM just received, the matched copy and the copies of
@@ -78,7 +87,16 @@ class DmFrameMatcher:
             return []
         copies = [f for f in self._frames if f['payload'] == hit['payload']]
         self._frames = [f for f in self._frames if f['payload'] != hit['payload']]
+        self._known[hit['payload']] = (PENDING, now + KNOWN_FOR)
         return copies
 
-    def remember(self, payload: str, dm_id: int) -> None:
+    def remember(self, payload: str, dm_id: int) -> List[Dict]:
+        """The DM is stored: later copies go with it. The copies heard while it
+        was being stored, to be stored too."""
         self._known[payload] = (dm_id, self._clock() + KNOWN_FOR)
+        return self._held.pop(payload, [])
+
+    def forget(self, payload: str) -> None:
+        """The DM was not stored (a CLI reply, a dropped retry): its copies go."""
+        self._known[payload] = (DROPPED, self._clock() + KNOWN_FOR)
+        self._held.pop(payload, None)

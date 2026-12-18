@@ -167,6 +167,31 @@ def test_events(radio, db):
     assert conv == {f'd:{KEY}'}
 
 
+def test_a_copy_heard_while_the_dm_is_stored_goes_with_it():
+    m = DmFrameMatcher(clock=lambda: 1000.0)
+    base = {'path': '', 'rssi': -1, 'hash_size': 1, 'transport_codes': None,
+            'route_type': 1, 'path_len_raw': 1, 'snr': 5.0}
+    p = payload()
+    m.add({**base, 'payload': p})
+    assert len(m.take(KEY[:12], 1, 5.0)) == 1
+    assert m.add({**base, 'payload': p, 'path': 'e2'}) is None     # held, not buffered
+    assert m.take(KEY[:12], 1, 5.0) == []                          # no candidate for the next DM
+    assert [f['path'] for f in m.remember(p, 9)] == ['e2']
+    assert m.add({**base, 'payload': p, 'path': 'f3'}) == 9
+
+
+def test_copies_of_a_dm_not_stored_are_dropped():
+    m = DmFrameMatcher(clock=lambda: 1000.0)
+    base = {'path': '', 'rssi': -1, 'hash_size': 1, 'transport_codes': None,
+            'route_type': 1, 'path_len_raw': 1, 'snr': 5.0}
+    p = payload()
+    m.add({**base, 'payload': p})
+    m.take(KEY[:12], 1, 5.0)
+    m.forget(p)
+    assert m.add({**base, 'payload': p}) is None
+    assert m.take(KEY[:12], 1, 5.0) == []
+
+
 def test_the_matcher_takes_the_newest_fitting_frame_and_expires():
     now = [1000.0]
     m = DmFrameMatcher(clock=lambda: now[0])
@@ -177,7 +202,8 @@ def test_the_matcher_takes_the_newest_fitting_frame_and_expires():
     assert [f['payload'] for f in m.take(KEY[:12], 1, 5.0)] == [payload(body='02' * 8)]
     now[0] += 31
     assert m.take(KEY[:12], 1, 5.0) == []           # the older one expired
-    m.remember('ab', 7)
-    assert m.owner('ab') == 7
+    m.remember(payload(), 7)
+    frame_ = {**base, 'payload': payload()}
+    assert m.add(frame_) == 7
     now[0] += 121
-    assert m.owner('ab') is None
+    assert m.add(frame_) is None                    # forgotten: waits as a new frame
