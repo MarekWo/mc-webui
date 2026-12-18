@@ -29,6 +29,7 @@ SETTING_GROUPS = {
     'manual_add_contacts': 'contacts',
     'auto_ignore_new_adverts': 'contacts',
     'chat_settings': 'chat',            # GET /api/v1/settings/chat (revision 7)
+    'channel_resend_settings': 'channel_resend',    # revision 13 (T25)
 }
 
 
@@ -248,6 +249,8 @@ EVENTS = {
                                         lambda a, r, c, b: a['msg_id'], coalesce=True)],
     'update_message_raw_packet': [Spec('message.updated', 'channel_message', _became_resendable,
                                        before=_raw_packet_before, coalesce=True)],
+    'set_echo_state': [Spec('message.updated', 'channel_message',
+                            lambda a, r, c, b: a['msg_id'] if r else None, coalesce=True)],
     'delete_channel_messages': [Spec('channel.messages_cleared', 'channel',
                                      lambda a, r, c, b: (_slot_channel(c, a['channel_idx'])
                                                          or f"slot:{a['channel_idx']}") if r else None,
@@ -381,6 +384,7 @@ IN_REPOSITORY = {
     'insert_channel_message': 'message.added with the slot channel id (channel_messages.py)',
     'insert_dm_with_retry': 'message.added for the DM, one job with the retry row (database.py)',
     'insert_echo': 'message.echoes_changed per message, coalesced (echoes.py)',
+    'fail_stale_echo_states': 'message.updated per message (channel_messages.py, T25)',
     'cleanup_old_messages': 'messages.pruned and the event-log prune (maintenance.py)',
     'record_pending_changed': 'contact.pending_changed per key (database.py): the list is in RAM',
     'record_operation_finished': 'operation.finished for submitted operations (database.py, R15)',

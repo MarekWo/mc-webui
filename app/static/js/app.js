@@ -758,6 +758,13 @@ function connectChatSocket() {
         }, 2000);
     });
 
+    // An own message's echo checks ended or restarted (T25): failed shows an
+    // icon in place of the repeater count, a resend takes it away again
+    chatSocket.on('echo_state', (data) => {
+        if (currentArchiveDate || !data || typeof data.msg_id !== 'number') return;
+        refreshMessagesMeta([data.msg_id]);
+    });
+
     // Real-time pending contact — update badge (unless suppressed by user setting)
     chatSocket.on('pending_contact', () => {
         if (window.contactsSettings?.suppress_advert_notifications) return;
@@ -1481,6 +1488,21 @@ const META_BATCH_SIZE = 200;
  * /api/messages/meta calls; one request per message used to flood the
  * single-threaded server and hang the UI.
  */
+// T25: no repeater echoed an own message, also after the automatic resend
+function echoFailedBadgeHtml() {
+    return `<span class="echo-badge echo-failed" title="${escapeHtml(t('chat.msg.echo_failed_title'))}"><i class="bi bi-exclamation-circle"></i></span>`;
+}
+
+function setEchoFailedBadge(actionsEl, failed) {
+    if (!actionsEl) return;
+    const badge = actionsEl.querySelector('.echo-badge');
+    if (failed && !badge) {
+        actionsEl.insertAdjacentHTML('afterbegin', echoFailedBadgeHtml());
+    } else if (!failed && badge && badge.classList.contains('echo-failed')) {
+        badge.remove();
+    }
+}
+
 async function refreshMessagesMeta(forceIds = []) {
     const container = document.getElementById('messagesList');
     if (!container) return;
@@ -1681,9 +1703,12 @@ function updateMessageMetaDOM(wrapper, meta) {
                     badge.className = 'echo-badge';
                     actionsEl.insertBefore(badge, actionsEl.firstChild);
                 }
+                badge.classList.remove('echo-failed');
                 badge.title = tn('chat.msg.echo_title', echoCount, { paths: echoPaths.join(', ') });
                 badge.innerHTML = `<i class="bi bi-broadcast"></i> ${echoCount}${pathDisplay}`;
             }
+        } else {
+            setEchoFailedBadge(msgDiv.querySelector('.message-actions'), meta.echo_state === 'failed');
         }
 
         // Add analyzer button
@@ -1754,7 +1779,7 @@ function createMessageElement(msg) {
             ? `<span class="echo-badge" title="${escapeHtml(tn('chat.msg.echo_title', echoCount, { paths: echoPaths.join(', ') }))}">
                  <i class="bi bi-broadcast"></i> ${echoCount}${pathDisplay}
                </span>`
-            : '';
+            : (msg.echo_state === 'failed' ? echoFailedBadgeHtml() : '');
 
         wrapper.innerHTML = `
             <div class="message-container">

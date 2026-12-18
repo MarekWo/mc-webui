@@ -1264,6 +1264,7 @@
      "echo_snrs": [
       "float"
      ],
+     "echo_state": "null",
      "hop_count": "int|null",
      "id": "int",
      "is_own": "bool",
@@ -1303,6 +1304,7 @@
      "echo_snrs": [
       "float"
      ],
+     "echo_state": "null",
      "hop_count": "int|null",
      "id": "int",
      "is_own": "bool",
@@ -1334,6 +1336,7 @@
    "echo_snrs": [
     "float"
    ],
+   "echo_state": "null",
    "hop_count": "null",
    "packet_hash": "str",
    "path_hash_size": "int",
@@ -1356,6 +1359,7 @@
    "echo_snrs": [
     "float"
    ],
+   "echo_state": "null",
    "hop_count": "null",
    "packet_hash": "str",
    "path_hash_size": "int",
@@ -1380,6 +1384,7 @@
      "echo_snrs": [
       "float"
      ],
+     "echo_state": "null",
      "hop_count": "int",
      "packet_hash": "str",
      "path_hash_size": "int",
@@ -1399,6 +1404,7 @@
      "echo_snrs": [
       "float"
      ],
+     "echo_state": "null",
      "hop_count": "null",
      "packet_hash": "str",
      "path_hash_size": "int",
@@ -1426,6 +1432,7 @@
      "echo_snrs": [
       "float"
      ],
+     "echo_state": "null",
      "hop_count": "int",
      "packet_hash": "str",
      "path_hash_size": "int",
@@ -1445,6 +1452,7 @@
      "echo_snrs": [
       "float"
      ],
+     "echo_state": "null",
      "hop_count": "null",
      "packet_hash": "str",
      "path_hash_size": "int",

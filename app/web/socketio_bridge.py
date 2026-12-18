@@ -31,6 +31,7 @@ ROUTES = {
     'pending_contact': ('pending_contact', CHAT),
     'path_changed': ('path_changed', CHAT),
     'echo': ('echo', CHAT),
+    'echo_state': ('echo_state', CHAT),         # T25: own channel message heard or failed
     'dm_retry_status': ('dm_retry_status', CHAT),
     'dm_retry_failed': ('dm_retry_failed', CHAT),
     'observer_status': ('observer_status', CHAT),

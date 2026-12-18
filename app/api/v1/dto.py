@@ -89,7 +89,23 @@ def channel_message(row: Dict) -> Dict:
         'region': row.get('region') or None,
         'packet_hash': row.get('packet_hash') or None,
         'can_resend': bool(row.get('can_resend')),
+        # revision 13 (T25): whether a repeater echoed an own message
+        'echo_state': _echo_state(row) if row.get('is_own') else None,
+        'auto_resent': bool(row.get('auto_resent')) if row.get('is_own') else False,
     }
+
+
+ECHO_STATES = ('waiting', 'resent', 'heard', 'failed')
+
+
+def _echo_state(row: Dict) -> Optional[str]:
+    state = row.get('echo_state')
+    if state not in ECHO_STATES:
+        return None
+    # An echo stored by another path (the payload link of a late repeat)
+    if state == 'failed' and (_int(row.get('echo_count')) or 0) > 0:
+        return 'heard'
+    return state
 
 
 def direct_message(row: Dict) -> Dict:
@@ -134,6 +150,8 @@ def direct_message(row: Dict) -> Dict:
         'region': None,
         'packet_hash': None,
         'can_resend': False,
+        'echo_state': None,
+        'auto_resent': False,
     }
 
 

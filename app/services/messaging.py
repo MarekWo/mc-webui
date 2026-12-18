@@ -12,6 +12,8 @@ Threads:
   ``_echo_lock`` and publishes ``echo``); never the send lock.
 - _on_channel_message / _load_channel_secrets: the radio loop; database work
   through ``run_db`` (the facade's writer helper, keeps its cancel rules).
+- the echo checks of a sent message (T25, ``_check_*``): timer threads, so a
+  resend blocks neither the loop nor the writer.
 
 The 2.x result dicts are kept. Facade methods tests patch
 (``_refresh_channel_secret``, ``set_flood_scope_key``, ``force_reconnect``)
@@ -46,6 +48,13 @@ from app.services.sends import DatabaseSwapped, db_path, in_database
 
 logger = logging.getLogger(__name__)
 
+# T25 (revision 13): seconds a repeater echo is waited for after a send, and
+# again after a resend. Repeaters forward a flood packet within a few seconds.
+ECHO_WAIT = 15
+# A message still 'waiting'/'resent' this long after its send lost its checks
+# to a restart (wait + the longest delay + wait is 150 s)
+ECHO_STALE_AFTER = 300
+
 
 class NotResendable(Exception):
     """Not an own channel message with a stored raw packet."""
@@ -70,6 +79,8 @@ class ChannelMessagingService(RadioService):
         # [{'timestamp','channel_idx','msg_id','pkt_payload','expected_payloads','guess_pkt_payload'}]
         self._pending_echoes = []
         self._echo_lock = threading.Lock()
+        self._echo_watch = {}        # {msg_id: generation} of the running echo checks (T25)
+        self._watch_lock = threading.Lock()
 
     @property
     def scanning(self) -> bool:
@@ -494,6 +505,10 @@ class ChannelMessagingService(RadioService):
 
             if matched is not None:
                 direction = 'sent'
+                # A repeater has it (T25); also a late echo after 'failed'
+                if self._database().set_echo_state(matched['msg_id'], 'heard',
+                                                   only_from=('waiting', 'resent', 'failed')):
+                    self._unwatch(matched['msg_id'])
             elif self._pending_echoes:
                 logger.debug("Echo: no pending send matches this payload — not ours")
 
@@ -536,6 +551,85 @@ class ChannelMessagingService(RadioService):
                 if correlated_msg_id is not None:
                     payload['msg_id'] = correlated_msg_id
                 self._radio._publish('echo', payload)
+
+    # -- echo checks and the automatic resend (T25) ---------------------------------
+
+    def sweep_echo_states(self) -> int:
+        """End the checks a previous process left running (writer thread)."""
+        return self._database().fail_stale_echo_states(int(time.time()) - ECHO_STALE_AFTER)
+
+    def _watch(self, msg_id: int, seconds: float, check, database) -> None:
+        """Run ``check(msg_id, database)`` after ``seconds`` on a timer thread,
+        unless the message's checks are started anew before (a manual resend)."""
+        with self._watch_lock:
+            generation = self._echo_watch.get(msg_id, 0) + 1
+            self._echo_watch[msg_id] = generation
+
+        def fire():
+            with self._watch_lock:
+                if self._echo_watch.get(msg_id) != generation:
+                    return
+            try:
+                if self._database() is not database:
+                    return          # the radio (and its database) changed meanwhile
+                check(msg_id, database)
+            except Exception as e:
+                logger.warning(f"Echo check of msg #{msg_id} failed: {e}")
+
+        self._start_timer(seconds, fire)
+
+    @staticmethod
+    def _start_timer(seconds: float, fn) -> None:
+        """A daemon timer thread (tests replace this to run checks at will)."""
+        timer = threading.Timer(seconds, fn)
+        timer.daemon = True
+        timer.start()
+
+    def _set_echo_state(self, database, msg_id: int, state: str, only_from,
+                        auto_resent: bool = False) -> bool:
+        """Store the state; the web UI hears of it on Socket.IO, /api/v1
+        clients through message.updated."""
+        changed = database.set_echo_state(msg_id, state, only_from=only_from,
+                                          auto_resent=auto_resent)
+        if changed and self._radio.events:
+            self._radio._publish('echo_state', {'msg_id': msg_id, 'state': state})
+        return changed
+
+    def _unwatch(self, msg_id: int) -> None:
+        with self._watch_lock:
+            self._echo_watch.pop(msg_id, None)
+
+    def _check_first(self, msg_id: int, database) -> None:
+        """The first window is over: heard, or resend after the delay, or failed."""
+        from app.services.settings import channel_resend
+        if database.echo_state_of(msg_id) != 'waiting':
+            self._unwatch(msg_id)
+            return
+        settings = channel_resend(database)
+        if settings['enabled'] and self._radio.supports_raw_resend:
+            self._watch(msg_id, settings['delay'], self._check_resend, database)
+            return
+        self._set_echo_state(database, msg_id, 'failed', ('waiting',))
+        self._unwatch(msg_id)
+
+    def _check_resend(self, msg_id: int, database) -> None:
+        """Still nothing heard after the delay: the one automatic resend."""
+        if database.echo_state_of(msg_id) != 'waiting':
+            self._unwatch(msg_id)
+            return
+        result = self.resend(msg_id, auto=True)
+        if result.get('success'):
+            logger.info(f"Channel msg #{msg_id}: no echo, resent automatically")
+            return                  # the resend armed the second window
+        logger.warning(f"Channel msg #{msg_id}: no echo, automatic resend failed: "
+                       f"{result.get('error')}")
+        self._set_echo_state(database, msg_id, 'failed', ('waiting',))
+        self._unwatch(msg_id)
+
+    def _check_second(self, msg_id: int, database) -> None:
+        """The window after a resend is over: nothing heard means failed."""
+        self._set_echo_state(database, msg_id, 'failed', ('resent',))
+        self._unwatch(msg_id)
 
     def send_channel_message(self, channel_idx: int, text: str, expect=None) -> Dict:
         """Send a message to a channel. Returns result dict.
@@ -644,6 +738,7 @@ class ChannelMessagingService(RadioService):
                         is_own=True,
                         pkt_payload=getattr(event, 'payload', {}).get('pkt_payload')
                         if event else None,
+                        echo_state='waiting',
                     )
                 except DatabaseSwapped as e:
                     # On air, but its database is not open any more
@@ -696,6 +791,9 @@ class ChannelMessagingService(RadioService):
                 guess_pkt_payload=guess_pkt_payload,
             )
 
+            # Wait for a repeater to echo it (T25)
+            self._watch(msg_id, ECHO_WAIT, self._check_first, database)
+
             # What we put on air and what we therefore expect to overhear —
             # the other half of every echo question in a support capture.
             diag = self._radio.diagnostics
@@ -732,7 +830,7 @@ class ChannelMessagingService(RadioService):
         result.pop('error_kind', None)
         return result
 
-    def resend(self, msg_id: int, expect=None) -> Dict:
+    def resend(self, msg_id: int, expect=None, auto: bool = False) -> Dict:
         """Re-broadcast an own channel message verbatim so repeaters can dedupe.
 
         Looks up channel_messages.raw_packet (captured at send time, refreshed
@@ -748,6 +846,9 @@ class ChannelMessagingService(RadioService):
         or 'timeout' / 'exception', after which the packet may be on air.
         Runs under _send_lock: a radio whose send is waiting out a reconnect
         takes no other packet meanwhile.
+
+        A message not heard yet (or failed) is checked again (T25): 'resent',
+        then 'failed' unless an echo comes. ``auto``: the server's own resend.
         """
         if not self._radio.is_connected:
             return {'success': False, 'error_kind': 'not_connected',
@@ -758,9 +859,9 @@ class ChannelMessagingService(RadioService):
                              f'device reports fw_ver_code={self._radio._fw_ver_code})'}
 
         with self._send_lock:
-            return self._resend_locked(msg_id, expect)
+            return self._resend_locked(msg_id, expect, auto)
 
-    def _resend_locked(self, msg_id: int, expect) -> Dict:
+    def _resend_locked(self, msg_id: int, expect, auto: bool = False) -> Dict:
         msg = self._database().get_channel_message_by_id(msg_id)
         if not msg:
             return {'success': False, 'error_kind': 'not_found',
@@ -820,6 +921,11 @@ class ChannelMessagingService(RadioService):
                     expected_payloads={expected},
                     guess_pkt_payload=expected,
                 )
+
+            database = self._database()
+            if self._set_echo_state(database, msg_id, 'resent', ('waiting', 'resent', 'failed'),
+                                    auto_resent=auto):
+                self._watch(msg_id, ECHO_WAIT, self._check_second, database)
 
             return {'success': True, 'message': 'Resent', 'id': msg_id, 'bytes': len(raw_packet)}
         except FuturesTimeoutError as e:

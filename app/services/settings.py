@@ -1,8 +1,9 @@
 """Settings of this server the app may change (docs/v3/api-v1-gaps.md G8). Flask-free.
 
-Two groups: ``dm_retry`` (the DM retry engine, app/services/direct.py reads it)
-and ``contacts`` (manual approval, which the radio holds too, and what happens
-to adverts of unknown nodes). The 2.x routes keep their own forms; the defaults
+Three groups: ``dm_retry`` (the DM retry engine, app/services/direct.py reads
+it), ``contacts`` (manual approval, which the radio holds too, and what happens
+to adverts of unknown nodes) and ``channel_resend`` (revision 13: the automatic
+resend of an own channel message no repeater echoed, messaging.py). The 2.x routes keep their own forms; the defaults
 are shared.
 """
 
@@ -25,6 +26,11 @@ DM_RETRY_MAX = {
     'direct_max_retries': 20, 'direct_flood_retries': 5, 'flood_max_retries': 10,
     'direct_interval': 300, 'flood_interval': 300, 'grace_period': 300,
 }
+# T25 (revision 13): an own channel message no repeater echoed is put on air
+# again once, ``delay`` seconds after the first check window (messaging.py)
+CHANNEL_RESEND_KEY = 'channel_resend_settings'
+CHANNEL_RESEND_DEFAULTS = {'enabled': True, 'delay': 10}
+CHANNEL_RESEND_MAX_DELAY = 120
 CONTACTS = {
     'manual_approval': MANUAL_ADD,
     'auto_ignore_new_adverts': 'auto_ignore_new_adverts',
@@ -34,6 +40,19 @@ CONTACTS = {
 def dm_retry(db) -> Dict:
     """The stored values over the defaults, as 2.x serves them."""
     return {**DM_RETRY_DEFAULTS, **db.get_setting_json(DM_RETRY_KEY, {})}
+
+
+def channel_resend(db) -> Dict:
+    """The stored values over the defaults; a value of the wrong type reads
+    as the default."""
+    stored = db.get_setting_json(CHANNEL_RESEND_KEY, {}) if db else {}
+    stored = stored if isinstance(stored, dict) else {}
+    enabled, delay = stored.get('enabled'), stored.get('delay')
+    return {
+        'enabled': enabled if isinstance(enabled, bool) else CHANNEL_RESEND_DEFAULTS['enabled'],
+        'delay': delay if isinstance(delay, int) and not isinstance(delay, bool)
+        and 1 <= delay <= CHANNEL_RESEND_MAX_DELAY else CHANNEL_RESEND_DEFAULTS['delay'],
+    }
 
 
 def _group(body: Dict, name: str, known) -> Dict:
@@ -64,7 +83,8 @@ class SettingsService:
             retry[name] = value if usable else default
         return {'dm_retry': retry,
                 'contacts': {name: bool(db.get_setting_json(key, False))
-                             for name, key in CONTACTS.items()}}
+                             for name, key in CONTACTS.items()},
+                'channel_resend': channel_resend(db)}
 
     @staticmethod
     def check(body) -> Dict:
@@ -73,7 +93,7 @@ class SettingsService:
         if not isinstance(body, dict):
             raise ValueError('The body must be a JSON object')
         for name in body:
-            if name not in ('dm_retry', 'contacts'):
+            if name not in ('dm_retry', 'contacts', 'channel_resend'):
                 raise ValueError(f'unknown group {name[:80]}')
         retry = _group(body, 'dm_retry', DM_RETRY_DEFAULTS)
         for name, value in retry.items():
@@ -85,9 +105,19 @@ class SettingsService:
         for name, value in contacts.items():
             if not isinstance(value, bool):
                 raise ValueError(f'contacts.{name} must be a boolean')
-        if not retry and not contacts:
-            raise ValueError('nothing to change: send dm_retry and/or contacts')
-        return {'dm_retry': dict(retry), 'contacts': dict(contacts)}
+        resend = _group(body, 'channel_resend', CHANNEL_RESEND_DEFAULTS)
+        if 'enabled' in resend and not isinstance(resend['enabled'], bool):
+            raise ValueError('channel_resend.enabled must be a boolean')
+        if 'delay' in resend:
+            value = resend['delay']
+            if isinstance(value, bool) or not isinstance(value, int) \
+                    or not 1 <= value <= CHANNEL_RESEND_MAX_DELAY:
+                raise ValueError(f'channel_resend.delay must be an integer from 1 to '
+                                 f'{CHANNEL_RESEND_MAX_DELAY}')
+        if not retry and not contacts and not resend:
+            raise ValueError('nothing to change: send dm_retry, contacts and/or channel_resend')
+        return {'dm_retry': dict(retry), 'contacts': dict(contacts),
+                'channel_resend': dict(resend)}
 
     def change(self, body, expect: Optional[Expected] = None) -> Dict:
         """Merge ``body`` into the settings. The radio first (manual approval):
@@ -100,6 +130,8 @@ class SettingsService:
         if manual is not None:
             values[MANUAL_ADD_UNKNOWN] = False
         merge = {DM_RETRY_KEY: groups['dm_retry']} if groups['dm_retry'] else {}
+        if groups['channel_resend']:
+            merge[CHANNEL_RESEND_KEY] = groups['channel_resend']
         db = self._db()
         if expect is None:
             db.change_settings(values, merge)

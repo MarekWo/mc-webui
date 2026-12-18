@@ -1606,6 +1606,12 @@ main {
     font-size: 0.65rem;
 }
 
+/* T25: no repeater echoed an own message */
+.echo-badge.echo-failed {
+    color: var(--bs-danger, #dc3545);
+    background-color: transparent;
+}
+
 /* Path info in message meta (incoming messages) */
 .path-info {
     cursor: pointer;

@@ -727,7 +727,9 @@ class TestResend:
             Call('send', (bytes([0x41, 0x00]) + bytes.fromhex(raw),
                           [EventType.OK, EventType.ERROR]), {})]
         assert held == [True] and not radio.dm._send_lock.locked()
-        assert radio.socketio.emits == []
+        # T25: a message no repeater has echoed yet is checked again
+        assert [(e.event, e.data) for e in radio.socketio.emits] == [
+            ('echo_state', {'msg_id': msg_id, 'state': 'resent'})]
 
     def test_uncorrelated_message_is_rearmed_from_the_snapshot(self, radio, sent):
         msg_id, raw = sent
@@ -751,7 +753,7 @@ class TestResend:
 
         assert radio.dm._pending_echoes[0]['pkt_payload'] == guess
         assert [(e.event, e.data.get('msg_id')) for e in radio.socketio.emits] == [
-            ('echo', msg_id)]
+            ('echo_state', msg_id), ('echo', msg_id)]       # resent (T25), then the repeat
 
     @pytest.mark.parametrize('reply, error', [
         (REFUSED, 'Device rejected resend: ERR_CODE_NOT_FOUND'),

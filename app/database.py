@@ -648,6 +648,15 @@ class Database:
     def update_message_raw_packet(self, *args, **kwargs):
         return self._evwrite('update_message_raw_packet', self.channel_message_repo.update_message_raw_packet, args, kwargs)
 
+    def set_echo_state(self, *args, **kwargs):
+        return self._evwrite('set_echo_state', self.channel_message_repo.set_echo_state, args, kwargs)
+
+    def fail_stale_echo_states(self, *args, **kwargs):
+        return self._writer.call(self.channel_message_repo.fail_stale_echo_states, *args, **kwargs)
+
+    def echo_state_of(self, *args, **kwargs):
+        return self.channel_message_repo.echo_state_of(*args, **kwargs)
+
     def has_own_channel_message_with_pkt_payload(self, *args, **kwargs):
         return self.channel_message_repo.has_own_channel_message_with_pkt_payload(*args, **kwargs)
 

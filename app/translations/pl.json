@@ -164,6 +164,7 @@
   "chat.mentions.none": "Nie znaleziono kontaktów",
   "chat.msg.analyzer_title": "Pokaż w analizatorze",
   "chat.msg.block_title": "Zablokuj {name}",
+  "chat.msg.echo_failed_title": "Żaden przemiennik nie powtórzył tej wiadomości",
   "chat.msg.echo_title": {
     "one": "Usłyszane przez {count} repeater: {paths}",
     "few": "Usłyszane przez {count} repeatery: {paths}",

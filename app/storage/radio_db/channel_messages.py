@@ -34,8 +34,9 @@ class ChannelMessageRepository:
             cursor = conn.execute(
                 """INSERT INTO channel_messages
                    (channel_idx, sender, content, timestamp, sender_timestamp,
-                    is_own, txt_type, snr, path_len, pkt_payload, raw_json, channel_id)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                    is_own, txt_type, snr, path_len, pkt_payload, raw_json, echo_state,
+                    channel_id)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                            (SELECT channel_id FROM channels WHERE idx = ?))""",
                 (channel_idx, sender, content, timestamp,
                  kwargs.get('sender_timestamp'),
@@ -45,6 +46,7 @@ class ChannelMessageRepository:
                  kwargs.get('path_len'),
                  kwargs.get('pkt_payload'),
                  kwargs.get('raw_json'),
+                 kwargs.get('echo_state'),
                  channel_idx)
             )
             msg_id = cursor.lastrowid
@@ -161,6 +163,43 @@ class ChannelMessageRepository:
                 "UPDATE channel_messages SET pkt_payload = ? WHERE id = ?",
                 (pkt_payload, msg_id)
             )
+
+    def set_echo_state(self, msg_id: int, state: str, only_from=None,
+                       auto_resent: bool = False) -> bool:
+        """Set echo_state (T25) of an own message; with ``only_from`` only when
+        the current state is one of them. Whether the row changed."""
+        sql = "UPDATE channel_messages SET echo_state = ?"
+        args = [state]
+        if auto_resent:
+            sql += ", auto_resent = 1"
+        sql += " WHERE id = ? AND is_own = 1"
+        args.append(msg_id)
+        if only_from is not None:
+            states = list(only_from)
+            sql += f" AND echo_state IN ({','.join('?' * len(states))})"
+            args += states
+        with self._connect() as conn:
+            return conn.execute(sql, args).rowcount > 0
+
+    def fail_stale_echo_states(self, older_than: int) -> int:
+        """Messages still 'waiting'/'resent' though sent before ``older_than``
+        (unix): their checks died with a restart. They become 'failed'."""
+        with self._connect() as conn:
+            ids = [r[0] for r in conn.execute(
+                "SELECT id FROM channel_messages WHERE echo_state IN ('waiting', 'resent') "
+                "AND timestamp < ?", (older_than,)).fetchall()]
+            for msg_id in ids:
+                conn.execute("UPDATE channel_messages SET echo_state = 'failed' WHERE id = ?",
+                             (msg_id,))
+                self._events.append(conn, 'message.updated', 'channel_message', msg_id,
+                                    coalesce=True)
+            return len(ids)
+
+    def echo_state_of(self, msg_id: int) -> Optional[str]:
+        with self._connect() as conn:
+            row = conn.execute("SELECT echo_state FROM channel_messages WHERE id = ?",
+                               (msg_id,)).fetchone()
+            return row[0] if row else None
 
     def update_message_raw_packet(self, msg_id: int, raw_packet: str) -> None:
         """Set raw_packet on a channel message (full wire bytes for raw resend)."""

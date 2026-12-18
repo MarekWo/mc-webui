@@ -48,7 +48,23 @@ def events(db, since):
 
 def test_the_defaults(api):
     assert get(api) == {'dm_retry': DM_RETRY_DEFAULTS,
-                        'contacts': {'manual_approval': False, 'auto_ignore_new_adverts': False}}
+                        'contacts': {'manual_approval': False, 'auto_ignore_new_adverts': False},
+                        'channel_resend': {'enabled': True, 'delay': 10}}
+
+
+def test_channel_resend(api, db):
+    """Revision 13 (T25): the automatic resend of an unheard channel message."""
+    start = db.event_cursor()
+    got = patch(api, {'channel_resend': {'delay': 30}})
+    assert got['channel_resend'] == {'enabled': True, 'delay': 30}
+    assert patch(api, {'channel_resend': {'enabled': False}})['channel_resend'] == {
+        'enabled': False, 'delay': 30}
+    assert events(db, start) == [('setting.changed', 'channel_resend')]
+    for bad in ({'delay': 0}, {'delay': 121}, {'delay': True}, {'delay': 5.5},
+                {'enabled': 1}, {'often': True}):
+        r = api.patch(URL, json={'channel_resend': bad})
+        assert r.status_code == 400, bad
+    assert get(api)['channel_resend'] == {'enabled': False, 'delay': 30}
 
 
 def test_patch_merges_and_2x_sees_it(api, db):

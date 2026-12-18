@@ -635,6 +635,12 @@ class DeviceManager:
             except Exception as e:
                 logger.warning(f"DM retry sweep failed: {e}")
 
+            # Echo checks (T25) a previous process left running end as failed
+            try:
+                await self._db(self.messaging.sweep_echo_states)
+            except Exception as e:
+                logger.warning(f"Echo state sweep failed: {e}")
+
             # Cache channel secrets for pkt_payload computation
             await self._load_channel_secrets()
 

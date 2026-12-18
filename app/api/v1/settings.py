@@ -18,6 +18,7 @@ def _answer(settings):
     return jsonify({'settings': {
         'dm_retry': {name: settings['dm_retry'][name] for name in DM_RETRY_DEFAULTS},
         'contacts': {name: settings['contacts'][name] for name in CONTACTS},
+        'channel_resend': dict(settings['channel_resend']),     # revision 13 (T25)
     }})
 
 

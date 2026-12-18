@@ -628,6 +628,7 @@ def get_messages():
                     'txt_type': txt_type,
                     'raw_text': row.get('content', ''),
                     'pkt_payload': pkt_payload,
+                    'echo_state': row.get('echo_state') if row.get('is_own') else None,
                 }
 
                 if pkt_payload:

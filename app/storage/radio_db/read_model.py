@@ -28,7 +28,7 @@ BLOCKED_NAMES = """(SELECT c.name FROM blocked_contacts bc
                    UNION SELECT name FROM blocked_names)"""
 
 CM_COLUMNS = """m.id, m.channel_id, m.sender, m.content, m.timestamp, m.sender_timestamp,
-    m.is_own, m.txt_type, m.snr, m.path_len"""
+    m.is_own, m.txt_type, m.snr, m.path_len, m.echo_state, m.auto_resent"""
 
 # The newest ACK of a DM, of any of its attempts. By dm_id: a code is four
 # bytes and comes back for other messages (an ACK without dm_id is nobody's).

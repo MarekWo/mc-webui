@@ -14,7 +14,7 @@ from app.auth.guard import TOKEN_HEADER
 API_VERSION = 1
 # Grows with every additive change of v1 (J4). Clients still test features;
 # the revision is for messages ("update the server") and support.
-API_REVISION = 12
+API_REVISION = 13
 # Oldest app release this server still serves, or None: the server's half of
 # "which side must be updated". Set only when v1 drops something an app needs.
 MIN_APP = None
@@ -50,7 +50,10 @@ FEATURES += [
     # revision 11: repeater roles for every login role (T18)
     'repeater.owner_info', 'repeater.clock.anonymous',
     # revision 12: the regions a repeater forwards, for every role (T19)
-    'repeater.regions.anonymous']
+    'repeater.regions.anonymous',
+    # revision 13: an own channel message no repeater echoed is resent once by
+    # the server and marked failed (T25)
+    'message.echo_state', 'settings.channel_resend']
 # Revision 6, only while MC_DEMO is on: POST /api/v1/auth/demo-device
 DEMO_FEATURES = ['auth.demo_device']
 

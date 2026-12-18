@@ -134,6 +134,7 @@ def build_message_meta(row: dict, pkt_payload, echoes: list, regions=None) -> di
         'hop_count': hop_count,
         'path_hash_size': path_hash_size,
         'pkt_payload': pkt_payload,
+        'echo_state': row.get('echo_state') if row.get('is_own') else None,   # T25
     }
 
     if pkt_payload:

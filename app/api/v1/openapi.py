@@ -314,7 +314,18 @@ SCHEMAS = {
                         'when the packet is not known'},
         'can_resend': {**B, 'description': 'An own channel message whose packet is stored '
                        '(the firmware is checked by the resend)'},
-    }, optional=['repeaters']),
+        'echo_state': {**nullable({'type': 'string',
+                                   'enum': ['waiting', 'resent', 'heard', 'failed']}),
+                       'description': 'Own channel messages (revision 13, feature '
+                       'message.echo_state): waiting: no repeater echo yet, the server is '
+                       'checking (and resends once by itself after channel_resend.delay, see '
+                       'Settings); resent: put on air again (automatically or by a resend), '
+                       'checked again; heard: a repeater echoed it (also after failed); '
+                       'failed: no echo after the checks. Null for anything else and for '
+                       'messages sent before revision 13. Changes come as message.updated'},
+        'auto_resent': {**B, 'description': 'Revision 13: the server resent this own channel '
+                        'message by itself (at most once)'},
+    }, optional=['repeaters', 'echo_state', 'auto_resent']),
     'MessageAuthor': obj({
         'prefix': {'type': 'string', 'description': 'First 4 bytes of the author key (8 hex)'},
         'public_key': {**NS, 'description': 'The one contact with that prefix (the room itself '

@@ -2,7 +2,7 @@
 document. Imported at the end of openapi.py."""
 
 from app.api.v1.openapi import B, I, NS, S, SCHEMAS, V1, array, nullable, obj, op, ref
-from app.services.settings import CHAT_MAX, DM_RETRY_MAX
+from app.services.settings import CHANNEL_RESEND_MAX_DELAY, CHAT_MAX, DM_RETRY_MAX
 
 _RETRY_TEXT = {
     'direct_max_retries': 'Retries on the direct path before switching to flood',
@@ -12,6 +12,11 @@ _RETRY_TEXT = {
     'flood_interval': 'Seconds between flood retries',
     'grace_period': 'Seconds to wait for a late ACK after the last retry',
 }
+_RESEND = ('Revision 13 (feature settings.channel_resend): an own channel message no repeater '
+           'echoed within 15 s is put on air again once (the same packet), then checked '
+           'another 15 s; Message.echo_state follows it')
+_RESEND_ON = 'The automatic resend is on (default true). Off: failed after the first 15 s'
+_RESEND_DELAY = 'Seconds between the first 15 s without an echo and the resend (default 10)'
 _MANUAL = ('New contacts wait for approval (GET /contacts/pending). Kept by the radio as well, '
            'so changing it needs the radio. After a 504 (the radio may have '
            'taken it) the old value is shown until the radio is read again, then what it has')
@@ -57,13 +62,21 @@ SCHEMAS.update({
         'dm_retry': obj({k: {**I, 'description': v} for k, v in _RETRY_TEXT.items()}),
         'contacts': obj({'manual_approval': {**B, 'description': _MANUAL},
                          'auto_ignore_new_adverts': {**B, 'description': _IGNORE}}),
-    }, description='As stored on this server. Read again after setting.changed with the name of '
+        'channel_resend': {**obj({'enabled': {**B, 'description': _RESEND_ON},
+                                  'delay': {**I, 'description': _RESEND_DELAY}}),
+                           'description': _RESEND},
+    }, optional=['channel_resend'], description='As stored on this server. Read again after setting.changed with the name of '
                    'a group as its id. More groups may follow'),
     'SettingsUpdate': obj({
         'dm_retry': obj({k: {**I, 'minimum': 0, 'maximum': DM_RETRY_MAX[k], 'description': v}
                          for k, v in _RETRY_TEXT.items()}, required=[]),
         'contacts': obj({'manual_approval': {**B, 'description': _MANUAL},
                          'auto_ignore_new_adverts': {**B, 'description': _IGNORE}}, required=[]),
+        'channel_resend': {**obj({'enabled': {**B, 'description': _RESEND_ON},
+                                  'delay': {**I, 'minimum': 1,
+                                            'maximum': CHANNEL_RESEND_MAX_DELAY,
+                                            'description': _RESEND_DELAY}}, required=[]),
+                           'description': _RESEND},
     }, required=[]),
     # revision 7: what the web UI's Settings -> Chat stores
     'ChatSettings': obj({

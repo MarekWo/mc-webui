@@ -56,6 +56,33 @@ def _fast_sqlite(monkeypatch):
     monkeypatch.setattr(connection, 'sqlite3', _FastSqlite(sqlite3))
 
 
+class EchoTimers:
+    """The echo-check timers of channel sends (T25), held instead of started.
+    ``run()`` fires the due ones in order; nothing fires by itself."""
+
+    def __init__(self):
+        self.pending = []           # [(seconds, fn)]
+
+    def start(self, seconds, fn):
+        self.pending.append((seconds, fn))
+
+    def run(self):
+        """Fire the timers armed so far (not those they arm); their delays."""
+        due, self.pending = self.pending, []
+        for _, fn in due:
+            fn()
+        return [s for s, _ in due]
+
+
+@pytest.fixture(autouse=True)
+def echo_timers(monkeypatch):
+    from app.services import messaging
+    timers = EchoTimers()
+    monkeypatch.setattr(messaging.ChannelMessagingService, '_start_timer',
+                        staticmethod(timers.start))
+    return timers
+
+
 @pytest.fixture(autouse=True)
 def _db_off_the_loop(request):
     """R6: the radio loop never waits on the database. Any wait on a thread

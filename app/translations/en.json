@@ -164,6 +164,7 @@
   "chat.mentions.none": "No contacts found",
   "chat.msg.analyzer_title": "View in Analyzer",
   "chat.msg.block_title": "Block {name}",
+  "chat.msg.echo_failed_title": "No repeater echoed this message",
   "chat.msg.echo_title": {
     "one": "Heard by {count} repeater: {paths}",
     "other": "Heard by {count} repeaters: {paths}"

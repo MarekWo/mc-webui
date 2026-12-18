@@ -49,6 +49,9 @@ class FakeDB:
     def get_channel_scope(self, channel_idx):
         return None
 
+    def set_echo_state(self, msg_id, state, only_from=None, auto_resent=False):
+        return False        # T25 is tested in tests/test_echo_state.py
+
 
 @pytest.fixture
 def dm():

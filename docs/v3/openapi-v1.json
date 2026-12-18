@@ -1553,6 +1553,10 @@
             "nullable": true,
             "type": "object"
           },
+          "auto_resent": {
+            "description": "Revision 13: the server resent this own channel message by itself (at most once)",
+            "type": "boolean"
+          },
           "can_resend": {
             "description": "An own channel message whose packet is stored (the firmware is checked by the resend)",
             "type": "boolean"
@@ -1570,6 +1574,18 @@
             ],
             "nullable": true,
             "type": "object"
+          },
+          "echo_state": {
+            "description": "Own channel messages (revision 13, feature message.echo_state): waiting: no repeater echo yet, the server is checking (and resends once by itself after channel_resend.delay, see Settings); resent: put on air again (automatically or by a resend), checked again; heard: a repeater echoed it (also after failed); failed: no echo after the checks. Null for anything else and for messages sent before revision 13. Changes come as message.updated",
+            "enum": [
+              "waiting",
+              "resent",
+              "heard",
+              "failed",
+              null
+            ],
+            "nullable": true,
+            "type": "string"
           },
           "echoes": {
             "description": "Copies heard (channel messages); the list: GET /messages/{id}/echoes",
@@ -5046,6 +5062,24 @@
       "Settings": {
         "description": "As stored on this server. Read again after setting.changed with the name of a group as its id. More groups may follow",
         "properties": {
+          "channel_resend": {
+            "description": "Revision 13 (feature settings.channel_resend): an own channel message no repeater echoed within 15 s is put on air again once (the same packet), then checked another 15 s; Message.echo_state follows it",
+            "properties": {
+              "delay": {
+                "description": "Seconds between the first 15 s without an echo and the resend (default 10)",
+                "type": "integer"
+              },
+              "enabled": {
+                "description": "The automatic resend is on (default true). Off: failed after the first 15 s",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "delay",
+              "enabled"
+            ],
+            "type": "object"
+          },
           "contacts": {
             "properties": {
               "auto_ignore_new_adverts": {
@@ -5120,6 +5154,22 @@
       },
       "SettingsUpdate": {
         "properties": {
+          "channel_resend": {
+            "description": "Revision 13 (feature settings.channel_resend): an own channel message no repeater echoed within 15 s is put on air again once (the same packet), then checked another 15 s; Message.echo_state follows it",
+            "properties": {
+              "delay": {
+                "description": "Seconds between the first 15 s without an echo and the resend (default 10)",
+                "maximum": 120,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "enabled": {
+                "description": "The automatic resend is on (default true). Off: failed after the first 15 s",
+                "type": "boolean"
+              }
+            },
+            "type": "object"
+          },
           "contacts": {
             "properties": {
               "auto_ignore_new_adverts": {
