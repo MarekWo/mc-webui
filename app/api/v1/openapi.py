@@ -324,7 +324,10 @@ SCHEMAS = {
                        'checking (and resends once by itself after channel_resend.delay, see '
                        'Settings); resent: put on air again (automatically or by a resend), '
                        'checked again; heard: a repeater echoed it (also after failed); '
-                       'failed: no echo after the checks. Null for anything else and for '
+                       'failed: this radio heard no echo after the checks. It does not mean '
+                       'the mesh never got it: the radio may just have heard no repeat. A later '
+                       'resend of the same packet makes no new echo, since repeaters drop a '
+                       'packet they already forwarded. Null for anything else and for '
                        'messages sent before revision 13. Changes come as message.updated'},
         'auto_resent': {**B, 'description': 'Revision 13: the server resent this own channel '
                         'message by itself (at most once)'},

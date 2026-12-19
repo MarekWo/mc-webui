@@ -376,3 +376,4 @@ by design (repeaters drop a hash they already forwarded). To change: the
 revision bump) and the web UI tooltip `chat.msg.echo_failed_title` in
 `app/translations/en.json` / `pl.json`, e.g. "No repeater was heard
 repeating it (it may still have gone out)"; mc-app may want the same wording.
+Done in the commit after a534b45 (spec text and both tooltips, no revision bump).
