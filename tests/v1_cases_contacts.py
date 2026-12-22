@@ -88,6 +88,12 @@ def _contacts(ctx):
     ctx.vars.update(pk=PK, cached=CACHED, guarded=GUARDED, pending=PENDING)
 
 
+def _cleanable(ctx):
+    """Cached without its saved path: one of its own keeps it (T30)."""
+    _contacts(ctx)
+    ctx.db.delete_all_contact_paths(CACHED)
+
+
 def _reply(command, *replies):
     """The radio cannot be read back, so its reply decides."""
     def setup(ctx):
@@ -249,7 +255,7 @@ def cases(Case):
         Case('POST', f'{pending}/reject', 400, 'owner', json={'public_keys': 'x'}),
         Case('POST', f'{pending}/reject', 503, 'owner', json={'public_keys': [PENDING]}),
         # -- cleanup (T30) --------------------------------------------------------------
-        Case('POST', f'{cleanup}/preview', 200, 'owner', setup=_contacts,
+        Case('POST', f'{cleanup}/preview', 200, 'owner', setup=_cleanable,
              json={'scope': 'cache', 'filters': {'types': [2], 'name_contains': 'cach'}},
              check=lambda ctx, b: [(c['public_key'], c['reasons']) for c in b['contacts']]
              == [(CACHED, ['name_contains', 'types'])] and b['kept_back']['total'] == 0),
@@ -271,7 +277,7 @@ def cases(Case):
              check=code('invalid_request', field='filters.not_heard_days', reason='required')),
         Case('PATCH', f'{cleanup}/settings', 409, 'owner', json={'hour': 4},
              headers={'X-MC-Radio': 'ab' * 32}, check=code('radio_changed')),
-        Case('POST', cleanup, 202, 'owner', radio=True, setup=_contacts,
+        Case('POST', cleanup, 202, 'owner', radio=True, setup=_cleanable,
              json={'scope': 'cache', 'public_keys': [CACHED]},
              check=lambda ctx, b: ctx.app.device_manager.operations.wait(
                  b['operation']['id'], 10).result['outcomes'] == {'deleted': 1}),
