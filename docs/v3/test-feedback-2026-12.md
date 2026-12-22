@@ -461,6 +461,13 @@ all changes of this batch are done.
   - *Also kept back* (Marek, 2026-12-22): favourites (`favourite`, the
     contact's flag, which stays with a contact that is only in the app memory)
     and contacts with saved paths of their own (`own_paths`).
+  - *Live delete test* (2026-12-22, local container with a real radio, own test
+    contacts, run by the mc-app session): all three scopes, the kept-back
+    reasons and a cancel during the backup and the delete behave as specified.
+    About 2 contacts a second leave the radio. The backup took 30 to 38 s there
+    (165 MB on a Windows bind mount); a cancel during it waits for its end and
+    deletes nothing. Not tried live: a radio that stops answering, the nightly
+    run.
   - *Nightly job, settings of 2.x:* `last_advert` goes on with both
     conditions (the old date and `last_seen`) until the filters are saved
     again, so it never deletes more than before; `lastmod` (failed every
