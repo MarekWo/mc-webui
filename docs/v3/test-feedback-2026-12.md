@@ -413,6 +413,6 @@ all changes of this batch are done.
   - *Auto retry* does nothing: it posts `{enabled}` to `/api/dm/auto_retry`,
     which only knows the numeric settings (400), and the GET has no `enabled`,
     so it always shows "on". The server always starts the retry task. Do not
-    port it. Proposed, waiting for Marek: remove it from the web UI (`dm.html`,
-    `dm.js` `loadAutoRetryConfig`, its translations); the attempt counts live in
-    DM settings (T24).
+    port it. Removed from the web UI 2026-12-22 (Marek's yes); the endpoint
+    stays, Settings > Messages uses it. The attempt counts live in DM settings
+    (T24).

@@ -343,9 +343,6 @@ document.addEventListener('DOMContentLoaded', async function() {
         });
     }
 
-    // Load auto-retry config
-    loadAutoRetryConfig();
-
     // Connect SocketIO for real-time updates
     connectChatSocket();
 
@@ -2385,49 +2382,6 @@ function clearDmFilterState() {
             applyDmFilter(currentDmFilterQuery);
         }, 50);
     }
-}
-
-// =============================================================================
-// Auto-retry configuration
-// =============================================================================
-
-/**
- * Load auto-retry config from bridge and sync toggle state
- */
-async function loadAutoRetryConfig() {
-    const toggle = document.getElementById('dmAutoRetryToggle');
-    if (!toggle) return;
-
-    try {
-        const response = await fetch('/api/dm/auto_retry');
-        const data = await response.json();
-        if (data.success) {
-            toggle.checked = data.enabled;
-        }
-    } catch (e) {
-        console.debug('Failed to load auto-retry config:', e);
-    }
-
-    // Setup change handler
-    toggle.addEventListener('change', async function() {
-        try {
-            const data = await fetchJson('/api/dm/auto_retry', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ enabled: this.checked })
-            });
-            if (data.success) {
-                showNotification(
-                    data.enabled ? t('dm.toast.auto_retry_on') : t('dm.toast.auto_retry_off'),
-                    'info'
-                );
-            }
-        } catch (e) {
-            console.error('Failed to update auto-retry config:', e);
-            // Revert toggle on error
-            this.checked = !this.checked;
-        }
-    });
 }
 
 // ================================================================
