@@ -36,7 +36,9 @@ window.ContactCleanup = (function () {
     // Why a contact is kept back, and what else may stop one from being deleted
     const KEPT = {
         protected: 'contacts.cleanup.kept.protected',
+        favourite: 'contacts.cleanup.kept.favourite',
         direct_messages: 'contacts.cleanup.kept.direct_messages',
+        own_paths: 'contacts.cleanup.kept.own_paths',
         my_repeater: 'contacts.cleanup.kept.my_repeater',
         saved_path: 'contacts.cleanup.kept.saved_path',
         room: 'contacts.cleanup.kept.room',

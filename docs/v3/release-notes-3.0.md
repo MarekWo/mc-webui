@@ -312,7 +312,7 @@ docker logs --tail 80 mc-webui 2>&1 | grep -A5 -E "Refusing to start|MigrationEr
 - **Contact cleanup rebuilt** (T30): it can also forget contacts that are only in the app
   memory, has more filters (distance, no position, heard on one day only, a newer contact of
   the same name), shows a preview to untick from, deletes exactly what is ticked, backs up the
-  database first and never touches contacts with messages, My Repeaters, repeaters of saved
+  database first and never touches favourites, contacts with messages or saved paths, My Repeaters, repeaters of saved
   paths or rooms in use. Age goes by when this server last heard the contact.
   `POST /api/contacts/preview-cleanup` and `/api/contacts/cleanup` are removed: use
   `/api/v1/contacts/cleanup(/preview)`. `/api/contacts/cleanup-settings` has a new form.

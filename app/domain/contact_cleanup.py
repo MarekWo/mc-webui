@@ -21,7 +21,8 @@ FORWARDING_TYPES = (2, 3)
 FILTERS = ('name_contains', 'name_excludes', 'types', 'not_heard_days', 'farther_than_km',
            'no_position', 'heard_one_day', 'same_name')
 # Why a contact that matched is kept back
-HOLDS = ('protected', 'direct_messages', 'my_repeater', 'saved_path', 'room', 'blocked')
+HOLDS = ('protected', 'favourite', 'direct_messages', 'own_paths', 'my_repeater', 'saved_path',
+         'room', 'blocked')
 
 Position = Tuple[float, float]
 
@@ -68,6 +69,7 @@ class Node:
     one_day: bool = False               # first and last heard on one day, now over
     position: Optional[Position] = None
     protected: bool = False
+    favourite: bool = False             # its flag; kept while only cached here
 
 
 @dataclass
@@ -75,6 +77,7 @@ class Facts:
     now: int = 0                        # the clock that wrote the dates
     nodes: List[Node] = field(default_factory=list)
     with_messages: FrozenSet[str] = frozenset()
+    with_paths: FrozenSet[str] = frozenset()        # that have saved paths of their own
     my_repeaters: FrozenSet[str] = frozenset()
     rooms: FrozenSet[str] = frozenset()
     blocked: FrozenSet[str] = frozenset()
@@ -118,8 +121,12 @@ def holds(node: Node, facts: Facts) -> List[str]:
     key, out = node.public_key, []
     if node.protected:
         out.append('protected')
+    if node.favourite:
+        out.append('favourite')
     if key in facts.with_messages:
         out.append('direct_messages')
+    if key in facts.with_paths:
+        out.append('own_paths')
     if key in facts.my_repeaters:
         out.append('my_repeater')
     if node.type in FORWARDING_TYPES and any(key[:n] in facts.hops for n in (2, 4, 6)):

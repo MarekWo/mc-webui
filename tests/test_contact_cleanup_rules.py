@@ -90,16 +90,16 @@ def test_active_filters_are_the_reasons_in_order():
 
 def test_kept_back_and_why():
     nodes = [node(1, protected=True), node(2), node(3), node(4, type=2), node(5, type=3), node(6),
-             node(7, type=1), node(8), node(4 + 0x40, type=2)]
+             node(7, type=1), node(8), node(4 + 0x40, type=2), node(9, favourite=True), node(10)]
     key = {n.name: n.public_key for n in nodes}
     facts = Facts(nodes=nodes, with_messages=frozenset({key['N1'], key['N2']}),
-                  my_repeaters=frozenset({key['N3']}), rooms=frozenset({key['N5']}),
+                  with_paths=frozenset({key['N10'], key['N2']}), my_repeaters=frozenset({key['N3']}), rooms=frozenset({key['N5']}),
                   blocked=frozenset({key['N6']}), hops=hops_of([('0407', 1), ('0505' '4444', 2)]))
     found = select(facts, 'all', Filters(not_heard_days=1), NOW)
     # N7 is a chat: it forwards nothing, so a hop that looks like it is another node
     assert [m.node.name for m in found.matches] == ['N7', 'N8']
-    assert found.kept_back == 7
-    assert found.kept_reasons == dict(zip(HOLDS, (1, 2, 1, 3, 1, 1)))
+    assert found.kept_back == 9
+    assert found.kept_reasons == dict(zip(HOLDS, (1, 1, 2, 2, 1, 3, 1, 1)))
 
 
 def test_hops_of_paths():

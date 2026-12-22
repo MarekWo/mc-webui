@@ -600,7 +600,7 @@
       "CleanupKeptBack": {
         "properties": {
           "reasons": {
-            "description": "How many per reason; a contact may count under several",
+            "description": "How many per reason; a contact may count under several. More reasons may come",
             "properties": {
               "blocked": {
                 "description": "Blocked: forgetting it would unblock it",
@@ -610,8 +610,16 @@
                 "description": "There are direct messages (or room posts) with it",
                 "type": "integer"
               },
+              "favourite": {
+                "description": "Favourites (contact.flags bit 0), also when only known here",
+                "type": "integer"
+              },
               "my_repeater": {
                 "description": "Listed in GET /repeaters",
+                "type": "integer"
+              },
+              "own_paths": {
+                "description": "It has saved paths of its own (GET /contacts/{public_key}/paths)",
                 "type": "integer"
               },
               "protected": {
@@ -630,7 +638,9 @@
             "required": [
               "blocked",
               "direct_messages",
+              "favourite",
               "my_repeater",
+              "own_paths",
               "protected",
               "room",
               "saved_path"

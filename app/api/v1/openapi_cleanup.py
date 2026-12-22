@@ -8,7 +8,9 @@ _SCOPE = {'type': 'string', 'enum': ['device', 'cache', 'all'], 'description': '
           'cache: those known here only, forgotten; all: both kinds, off the radio and forgotten'}
 _KEPT = {
     'protected': 'Protected contacts',
+    'favourite': 'Favourites (contact.flags bit 0), also when only known here',
     'direct_messages': 'There are direct messages (or room posts) with it',
+    'own_paths': 'It has saved paths of its own (GET /contacts/{public_key}/paths)',
     'my_repeater': 'Listed in GET /repeaters',
     'saved_path': 'A repeater or room server that may be a hop of a saved contact path',
     'room': 'A room with settings, a saved password or a login',
@@ -52,7 +54,8 @@ SCHEMAS.update({
     'CleanupKeptBack': obj({
         'total': {**I, 'description': 'Contacts that matched and are never deleted'},
         'reasons': obj({k: {**I, 'description': v} for k, v in _KEPT.items()},
-                       description='How many per reason; a contact may count under several'),
+                       description='How many per reason; a contact may count under several. '
+                       'More reasons may come'),
     }),
     'CleanupPreview': obj({
         'scope': S,

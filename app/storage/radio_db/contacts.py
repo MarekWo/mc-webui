@@ -9,6 +9,7 @@ import logging
 from typing import Optional, List, Dict, Tuple
 
 from app.domain.contact_cleanup import Facts, Node, hops_of
+from app.domain.contacts import CONTACT_FLAG_FIELDS
 from app.geo import advert_position, is_valid_contact_type, sanitize_contact_latlon
 
 from app.storage.connection import ConnectionProvider
@@ -199,7 +200,7 @@ class ContactRepository:
             def column(sql):
                 return frozenset(r[0] for r in conn.execute(sql).fetchall())
             rows = conn.execute(f"""
-                SELECT public_key, name, type, source, is_protected, adv_lat, adv_lon,
+                SELECT public_key, name, type, flags, source, is_protected, adv_lat, adv_lon,
                        CAST(last_advert AS INTEGER) AS advert,
                        CAST(strftime('%s', first_seen) AS INTEGER) AS first_ts,
                        CAST(strftime('%s', last_seen) AS INTEGER) AS last_ts,
@@ -211,6 +212,7 @@ class ContactRepository:
                 now=conn.execute("SELECT CAST(strftime('%s', 'now') AS INTEGER)").fetchone()[0],
                 with_messages=column("SELECT DISTINCT contact_pubkey FROM direct_messages "
                                      "WHERE contact_pubkey IS NOT NULL"),
+                with_paths=column("SELECT DISTINCT contact_pubkey FROM contact_paths"),
                 my_repeaters=column("SELECT lower(public_key) FROM repeaters"),
                 rooms=column("SELECT public_key FROM rooms"),
                 blocked=column("SELECT public_key FROM blocked_contacts"),
@@ -223,7 +225,8 @@ class ContactRepository:
                 on_device=r['source'] == 'device', first_seen=r['first_ts'],
                 last_seen=r['last_ts'], last_advert=r['advert'], one_day=bool(r['one_day']),
                 position=None if position[0] is None else position,
-                protected=bool(r['is_protected'])))
+                protected=bool(r['is_protected']),
+                favourite=bool((r['flags'] or 0) & CONTACT_FLAG_FIELDS['favourite'])))
         return facts
 
     def downgrade_stale_device_contacts(self, active_device_keys: set) -> int:

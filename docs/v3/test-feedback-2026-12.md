@@ -458,8 +458,9 @@ all changes of this batch are done.
   - *Added to the scope:* blocked contacts are kept back too, since forgetting
     one would unblock it. Ignored ones are deleted, with a warning. "Heard on
     one day only" leaves out contacts first heard today.
-  - *Not kept back:* favourites, and contacts that only have saved paths of
-    their own. To decide if that is wanted.
+  - *Also kept back* (Marek, 2026-12-22): favourites (`favourite`, the
+    contact's flag, which stays with a contact that is only in the app memory)
+    and contacts with saved paths of their own (`own_paths`).
   - *Nightly job, settings of 2.x:* `last_advert` goes on with both
     conditions (the old date and `last_seen`) until the filters are saved
     again, so it never deletes more than before; `lastmod` (failed every

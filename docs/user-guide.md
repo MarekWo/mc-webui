@@ -479,7 +479,7 @@ Deletes many contacts at once: filter, look at the list, delete.
 
 A contact without a date never counts as inactive, and one without a position never counts as far away.
 
-**Never deleted**, whatever the filters say: protected contacts, contacts you have messages with, My Repeaters, repeaters that may be part of a saved path, rooms you use, and blocked contacts. The preview says how many were kept back and why.
+**Never deleted**, whatever the filters say: protected contacts, favourites, contacts you have messages with or saved a path for, My Repeaters, repeaters that may be part of a saved path, rooms you use, and blocked contacts. The preview says how many were kept back and why.
 
 **Good to know:** a repeater the app has forgotten shows up in message routes as a bare hash until it is heard again. An ignored contact that is forgotten may turn up again as a new one.
 

@@ -312,7 +312,7 @@ The **nightly cleanup** (at the bottom of the Contact Management page) works by 
 - **Types:** tick **REP**, **ROOM**, and optionally **SENS**. Leave **COM** unticked so that people you have met aren't removed automatically.
 - **Not heard for more than (days):** **30** is a good default; raise it if you have a quiet mesh.
 - **Hour:** pick an hour when the app is not busy (e.g., 03:00 local time).
-- **Protected contacts:** mark any repeater, room, or companion you never want touched as Protected. Contacts with messages, My Repeaters, repeaters in saved paths and rooms you use are kept without that.
+- **Protected contacts:** mark any repeater, room, or companion you never want touched as Protected. Favourites, contacts with messages or their own saved paths, My Repeaters, repeaters in saved paths and rooms you use are kept without that.
 
 Combined with Auto-ignore, this keeps your device hovering at a healthy contact count without you thinking about it. Adverts you never interact with flow into the ignored cache; device contacts that go quiet for 30+ days roll off automatically; everything you actively use stays put.
 

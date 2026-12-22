@@ -152,8 +152,12 @@ def held(db):
     db.update_room_login(key(6), 100, 'guest', None)
     add(db, 7, 'blocked')
     db.set_contact_blocked(key(7), True)
+    add(db, 8, 'favourite', flags=0x05)
+    add(db, 10, 'own_paths', flags=0x04)
+    db.add_contact_path(key(10), 'ffff', 2)
     return {'protected': key(1), 'direct_messages': key(2), 'my_repeater': key(3),
-            'saved_path': key(0xab04), 'room': key(6), 'blocked': key(7)}
+            'saved_path': key(0xab04), 'room': key(6), 'blocked': key(7),
+            'favourite': key(8), 'own_paths': key(10)}
 
 
 def test_kept_back_in_the_preview_and_again_at_the_delete(web, db):
@@ -161,13 +165,20 @@ def test_kept_back_in_the_preview_and_again_at_the_delete(web, db):
     assert set(kept) == set(HOLDS)
     body = preview(web, not_heard_days=1)
     assert [c['name'] for c in body['contacts']] == ['Plain']
-    assert body['kept_back'] == {'total': 6, 'reasons': dict.fromkeys(HOLDS, 1)}
+    assert body['kept_back'] == {'total': 8, 'reasons': {**dict.fromkeys(HOLDS, 1), 'own_paths': 2}}
     done = delete(web, 'cache', [*kept.values(), key(0xbb05), key(9)])
     result = done['result']
-    assert done['state'] == 'succeeded' and result['deleted'] == 1 and result['failed'] == 7
+    assert done['state'] == 'succeeded' and result['deleted'] == 1 and result['failed'] == 9
     assert {f['public_key']: f['outcome'] for f in result['failures']} == {
         **{k: reason for reason, k in kept.items()}, key(9): 'not_found'}
     assert {c['public_key'] for c in db.get_contacts()} == set(kept.values())
+
+
+def test_a_favourite_stays_one_after_it_left_the_radio(web, db, device):
+    fav = add(db, 1, source='device', flags=1)
+    Radio(device, contact(fav, flags=1))
+    assert web.post(f'/api/v1/contacts/{fav}/move-to-cache').status_code == 200
+    assert preview(web, not_heard_days=1)['kept_back']['reasons']['favourite'] == 1
 
 
 def test_kept_back_also_on_the_radio(web, db, device):
