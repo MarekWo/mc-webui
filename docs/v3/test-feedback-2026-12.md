@@ -474,3 +474,7 @@ all changes of this batch are done.
     night) and settings without days are switched off with a note on the page.
     The job now has its own copy of the filters: editing the form no longer
     changes what goes at night.
+
+T27-T30 checked by Marek on his phone against the test server (`v3` 502bf71,
+revision 14), 2026-12-22 batch: everything works. App side on mc-app branch
+`feat/t27-t30-batch`, not pushed; the beta waits for Marek's word.
