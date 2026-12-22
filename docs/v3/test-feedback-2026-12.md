@@ -416,3 +416,28 @@ all changes of this batch are done.
     port it. Removed from the web UI 2026-12-22 (Marek's yes); the endpoint
     stays, Settings > Messages uses it. The attempt counts live in DM settings
     (T24).
+- **T30 (server + web UI + app) contact cleanup: fix, extend, go native.** The
+  mc-app menu item opens the web page (`/contacts/manage?section=cleanup`).
+  - *Bug:* preview with "Ostatnia zmiana" fails with `int - str`.
+    `ContactsService.device_contacts()` always returns `lastmod: ''`, and
+    `_filter_contacts_by_criteria` (`app/routes/api.py`) subtracts it. It can
+    never have worked since that field is empty; the nightly job fails the same
+    way. **Do not "fix" it by reading '' as 0:** no timestamp counts as
+    inactive, so every radio contact would match. Use `last_seen` ("Ostatnio
+    słyszany", server clock) instead: `last_advert` is the sender's clock, and
+    the DB's `lastmod` moves on every write.
+  - *Today:* radio contacts only; name fragment, type, age. The delete runs the
+    filter again, so it may delete other contacts than the preview showed.
+  - *Test server, 2026-12-22:* 6446 contacts, 60 on the radio. Not heard for
+    180+ days: 2314. No position: 1953. 300+ km from Kraków and silent for 30+
+    days: 866. First and last heard on one day: 2286. Sender clock in the
+    future or before 2024: 182. Names used by several keys: 292.
+  - *Proposed, waiting for Marek:* scope (radio, app memory, both) with the
+    matching `delete` scopes; filters: name contains / does not contain, type,
+    last heard, farther than X km from own node, no position, heard on one day
+    only, same name as a newer contact. Never matched: protected contacts,
+    contacts with DMs, My Repeaters, repeaters in saved paths, logged-in rooms.
+    Preview with ticks and reasons; delete exactly the ticked keys as a
+    cancellable operation with progress, after a database backup. One filter
+    engine on the server for `/api/v1`, the web page and the nightly job.
+    Warn that a forgotten repeater shows as a hash in routes until heard again.
