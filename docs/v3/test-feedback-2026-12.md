@@ -401,3 +401,18 @@ all changes of this batch are done.
   would be retried. The same for telemetry, owner and version, clock and any
   other button there. Keep the original label; the red text already says to
   try again.
+- **T29 (app) "Zachowaj ścieżkę" in the Paths screen.** The web UI contact info
+  has two switches mc-app lacks:
+  - *Keep path* (`no_auto_flood`, per contact): after the direct attempts and
+    the saved paths fail, DM retries do not reset the path and do not fall back
+    to flood. Ignored when the radio has no path for the contact: the first
+    sends then flood anyway (`_retry_body`, scenarios 1 and 3). `/api/v1`
+    already reads and writes it (`PATCH /contacts/{public_key}`,
+    `no_auto_flood`), so no server change. mc-app only shows a lock icon when it
+    is on; add a switch for owners, with the limits under (i).
+  - *Auto retry* does nothing: it posts `{enabled}` to `/api/dm/auto_retry`,
+    which only knows the numeric settings (400), and the GET has no `enabled`,
+    so it always shows "on". The server always starts the retry task. Do not
+    port it. Proposed, waiting for Marek: remove it from the web UI (`dm.html`,
+    `dm.js` `loadAutoRetryConfig`, its translations); the attempt counts live in
+    DM settings (T24).
