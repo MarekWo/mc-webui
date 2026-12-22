@@ -394,8 +394,9 @@ all changes of this batch are done.
   servers treat `not_found` with `onDevice == false` the same. Server: answer
   409 `not_on_device` instead of 404 `not_found`, for DM sends only
   (`message.resend` has its own `not_found`), with a note in the spec.
-  Ideas, not decided: a hint above the message field before typing; an offer
-  to restore contacts to the radio after a board swap.
+  Ideas, decided by Marek 2026-12-22: a hint above the message field before
+  typing is T32; an offer to restore contacts to the radio after a board swap
+  is deferred.
   Server part done (2026-12-22, revision 14, feature `dm.not_on_device`): 409
   `not_on_device`, nothing sent, the `client_id` stays free for a repeat after
   a push. Room posts get it too (same send path). The 2.x route keeps its 404
@@ -494,6 +495,11 @@ switch it on again. The demo disk is 6.9 GB; the build filled it once.
   the web tools list if it is offered there. Marek's yes, 2026-12-22.
   Also waiting for the next release: guide fix b92bdac on mc-app
   `feat/t27-t30-batch`, committed and published, not pushed.
+- **T32 (app) say before typing that a contact is not on the radio.** Follows
+  T27: today the user learns it only from the failed bubble. When a DM
+  conversation opens and the contact has `onDevice == false`, show a hint above
+  the message field with the "Wgraj do radia" action T27 added; it goes away
+  once the contact is on the radio. Marek's yes, 2026-12-22.
 
 Demo box: the nightly contact cleanup stays off (Marek, 2026-12-22): more
 contacts look better on the demo map.
