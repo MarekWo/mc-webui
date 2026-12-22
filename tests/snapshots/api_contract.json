@@ -640,14 +640,16 @@
  "GET /api/contacts/cleanup-settings [connected]": {
   "shape": {
    "settings": {
-    "date_field": "str",
-    "days": "int",
     "enabled": "bool",
+    "filters": {
+     "not_heard_days": "int",
+     "types": [
+      "int"
+     ]
+    },
     "hour": "int",
-    "name_filter": "str",
-    "types": [
-     "int"
-    ]
+    "paused": "bool",
+    "scope": "str"
    },
    "success": "bool",
    "timezone": "str"
@@ -657,14 +659,16 @@
  "GET /api/contacts/cleanup-settings [not connected]": {
   "shape": {
    "settings": {
-    "date_field": "str",
-    "days": "int",
     "enabled": "bool",
+    "filters": {
+     "not_heard_days": "int",
+     "types": [
+      "int"
+     ]
+    },
     "hour": "int",
-    "name_filter": "str",
-    "types": [
-     "int"
-    ]
+    "paused": "bool",
+    "scope": "str"
    },
    "success": "bool",
    "timezone": "str"
@@ -2783,38 +2787,19 @@
   },
   "status": 200
  },
- "POST /api/contacts/cleanup [connected]": {
-  "shape": {
-   "deleted_count": "int",
-   "failed_count": "int",
-   "failures": [],
-   "message": "str",
-   "success": "bool"
-  },
-  "status": 200
- },
- "POST /api/contacts/cleanup [not connected]": {
-  "shape": {
-   "deleted_count": "int",
-   "failed_count": "int",
-   "failures": [],
-   "message": "str",
-   "success": "bool"
-  },
-  "status": 200
- },
  "POST /api/contacts/cleanup-settings [connected]": {
   "shape": {
-   "message": "str",
    "settings": {
-    "date_field": "str",
-    "days": "int",
     "enabled": "bool",
+    "filters": {
+     "not_heard_days": "int",
+     "types": [
+      "int"
+     ]
+    },
     "hour": "int",
-    "name_filter": "str",
-    "types": [
-     "int"
-    ]
+    "paused": "bool",
+    "scope": "str"
    },
    "success": "bool",
    "timezone": "str"
@@ -2823,16 +2808,17 @@
  },
  "POST /api/contacts/cleanup-settings [not connected]": {
   "shape": {
-   "message": "str",
    "settings": {
-    "date_field": "str",
-    "days": "int",
     "enabled": "bool",
+    "filters": {
+     "not_heard_days": "int",
+     "types": [
+      "int"
+     ]
+    },
     "hour": "int",
-    "name_filter": "str",
-    "types": [
-     "int"
-    ]
+    "paused": "bool",
+    "scope": "str"
    },
    "success": "bool",
    "timezone": "str"
@@ -2916,36 +2902,6 @@
    "success": "bool"
   },
   "status": 500
- },
- "POST /api/contacts/preview-cleanup [connected]": {
-  "shape": {
-   "contacts": [
-    {
-     "adv_lat": "float",
-     "adv_lon": "float",
-     "last_advert": "int",
-     "lastmod": "str",
-     "name": "str",
-     "out_path": "str",
-     "out_path_hash_mode": "int",
-     "out_path_len": "int",
-     "public_key": "str",
-     "type": "int",
-     "type_label": "str"
-    }
-   ],
-   "count": "int",
-   "success": "bool"
-  },
-  "status": 200
- },
- "POST /api/contacts/preview-cleanup [not connected]": {
-  "shape": {
-   "contacts": [],
-   "count": "int",
-   "success": "bool"
-  },
-  "status": 200
  },
  "POST /api/contacts/settings [connected]": {
   "shape": {

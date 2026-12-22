@@ -139,6 +139,15 @@ def _approve(dm, p, op):
         p['public_keys'], op, progress=lambda **info: dm.operations.progress(op, **info))
 
 
+def _cleanup_params(p):
+    from app.services.contact_cleanup import check_delete
+    return check_delete(p)
+
+
+def _cleanup(dm, p, op):
+    return dm.contact_cleanup.delete(p['scope'], p['public_keys'], op)
+
+
 def _no_params(p):
     return {}
 
@@ -343,6 +352,8 @@ CAPABILITIES: Dict[str, Capability] = {c.kind: c for c in (
     Capability('contact.flags', lambda dm, p, op: dm.paths.set_flags(p['contact'], **p['fields']),
                _flags_params, lambda p: p['contact'], quick=True),
     Capability('contacts.approve', _approve, _approve_params, lambda p: None, cancellable=True),
+    Capability('contacts.cleanup', _cleanup, _cleanup_params, lambda p: None, cancellable=True,
+               exclusive=True, check=lambda dm, p: dm.contact_cleanup.check(p['scope'])),
     Capability('device.stats', _stats, _no_params, lambda p: None, quick=True),
     Capability('device.configure',
                lambda dm, p, op: dm.device_admin.configure(p, op.expect), _settings_params,

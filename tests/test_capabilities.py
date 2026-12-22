@@ -165,7 +165,7 @@ def test_every_capability_is_owner_only_and_described():
             'contact.telemetry', 'contact.neighbours', 'device.telemetry', 'contact.flags',
             'device.autoadd', 'device.autoadd.set', 'device.cli', 'repeater.mma',
             'repeater.acl', 'repeater.owner', 'dm.cancel_retry', 'room.login',
-            'contacts.approve', 'device.stats', 'device.configure', 'device.advert',
+            'contacts.approve', 'contacts.cleanup', 'device.stats', 'device.configure', 'device.advert',
             'device.reboot', 'device.time', 'device.sync_clock',
             'repeater.login', 'repeater.logout', 'repeater.status', 'repeater.telemetry',
             'repeater.neighbours', 'repeater.neighbour_remove', 'repeater.clock',

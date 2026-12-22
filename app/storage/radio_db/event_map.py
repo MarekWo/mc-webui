@@ -30,6 +30,7 @@ SETTING_GROUPS = {
     'auto_ignore_new_adverts': 'contacts',
     'chat_settings': 'chat',            # GET /api/v1/settings/chat (revision 7)
     'channel_resend_settings': 'channel_resend',    # revision 13 (T25)
+    'contact_cleanup': 'contact_cleanup',   # GET /contacts/cleanup/settings (T30)
 }
 
 
@@ -387,6 +388,7 @@ IN_REPOSITORY = {
     'insert_echo': 'message.echoes_changed per message, coalesced (echoes.py)',
     'fail_stale_echo_states': 'message.updated per message (channel_messages.py, T25)',
     'cleanup_old_messages': 'messages.pruned and the event-log prune (maintenance.py)',
+    'forget_contacts': 'the events of hard_delete_contact, per contact (database.py, T30)',
     'record_pending_changed': 'contact.pending_changed per key (database.py): the list is in RAM',
     'record_operation_finished': 'operation.finished for submitted operations (database.py, R15)',
 }

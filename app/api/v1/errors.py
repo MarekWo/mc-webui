@@ -32,6 +32,7 @@ from app.services.conversations import RecipientUnknown
 from app.services.contact_admin import (ContactExists, ContactHidden, ContactsFull,
                                         DuplicatePath, NotOnDevice, OnDevice, OwnKey,
                                         TooManyPaths)
+from app.services.contact_cleanup import OwnPositionUnknown
 from app.services.messaging import FirmwareTooOld, NotResendable
 from app.services.notify_profiles import ProfileExists, TooManyProfiles
 from app.services.observer_config import BrokerExists
@@ -92,6 +93,7 @@ EXCEPTIONS = {
     ContactHidden: (409, 'contact_hidden', None, 0),
     OwnKey: (409, 'own_key', None, 0),
     NotOnDevice: (409, 'not_on_device', None, 0),
+    OwnPositionUnknown: (409, 'own_position_unknown', None, 0),
     OnDevice: (409, 'on_device', None, 0),
     DuplicatePath: (409, 'duplicate_path', None, 0),
     TooManyPaths: (409, 'too_many_paths', None, 0),

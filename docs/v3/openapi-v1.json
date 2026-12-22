@@ -464,6 +464,345 @@
         },
         "type": "object"
       },
+      "CleanupContact": {
+        "properties": {
+          "distance_km": {
+            "description": "From the radio; null when either position is not known. Also without the distance filter",
+            "nullable": true,
+            "type": "number"
+          },
+          "first_seen": {
+            "description": "Unix seconds, server clock",
+            "nullable": true,
+            "type": "integer"
+          },
+          "ignored": {
+            "description": "Forgetting it ends that too",
+            "type": "boolean"
+          },
+          "last_seen": {
+            "description": "Unix seconds, server clock",
+            "nullable": true,
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "newer": {
+            "description": "With same_name: the contact of that name heard last",
+            "nullable": true,
+            "properties": {
+              "last_seen": {
+                "type": "integer"
+              },
+              "public_key": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "last_seen",
+              "public_key"
+            ],
+            "type": "object"
+          },
+          "on_device": {
+            "description": "On the radio",
+            "type": "boolean"
+          },
+          "public_key": {
+            "type": "string"
+          },
+          "reasons": {
+            "description": "The filters it matched: all that are on",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "type": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "distance_km",
+          "first_seen",
+          "ignored",
+          "last_seen",
+          "name",
+          "newer",
+          "on_device",
+          "public_key",
+          "reasons",
+          "type"
+        ],
+        "type": "object"
+      },
+      "CleanupFilters": {
+        "description": "Contacts must match all that are given. Absent, null, false and an empty string are off; at least one must be on. Unknown members are a 400",
+        "properties": {
+          "farther_than_km": {
+            "description": "From the own position of the radio, above 0. Never matches a contact without a position",
+            "maximum": 20040,
+            "nullable": true,
+            "type": "number"
+          },
+          "heard_one_day": {
+            "description": "First and last heard on the same day (time zone of the server), and that day is over",
+            "nullable": true,
+            "type": "boolean"
+          },
+          "name_contains": {
+            "description": "Case ignored",
+            "maxLength": 64,
+            "nullable": true,
+            "type": "string"
+          },
+          "name_excludes": {
+            "description": "The name does not contain it, case ignored",
+            "maxLength": 64,
+            "nullable": true,
+            "type": "string"
+          },
+          "no_position": {
+            "description": "Not together with farther_than_km",
+            "nullable": true,
+            "type": "boolean"
+          },
+          "not_heard_days": {
+            "description": "last_seen (server clock) is longer ago. Never matches a contact without a usable date",
+            "maximum": 36500,
+            "minimum": 1,
+            "nullable": true,
+            "type": "integer"
+          },
+          "same_name": {
+            "description": "Another contact of exactly this name was heard later",
+            "nullable": true,
+            "type": "boolean"
+          },
+          "types": {
+            "description": "1 chat, 2 repeater, 3 room, 4 sensor. All four leave out contacts of an unknown type only, and do not count as a filter",
+            "items": {
+              "enum": [
+                1,
+                2,
+                3,
+                4
+              ],
+              "type": "integer"
+            },
+            "nullable": true,
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "CleanupKeptBack": {
+        "properties": {
+          "reasons": {
+            "description": "How many per reason; a contact may count under several",
+            "properties": {
+              "blocked": {
+                "description": "Blocked: forgetting it would unblock it",
+                "type": "integer"
+              },
+              "direct_messages": {
+                "description": "There are direct messages (or room posts) with it",
+                "type": "integer"
+              },
+              "my_repeater": {
+                "description": "Listed in GET /repeaters",
+                "type": "integer"
+              },
+              "protected": {
+                "description": "Protected contacts",
+                "type": "integer"
+              },
+              "room": {
+                "description": "A room with settings, a saved password or a login",
+                "type": "integer"
+              },
+              "saved_path": {
+                "description": "A repeater or room server that may be a hop of a saved contact path",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "blocked",
+              "direct_messages",
+              "my_repeater",
+              "protected",
+              "room",
+              "saved_path"
+            ],
+            "type": "object"
+          },
+          "total": {
+            "description": "Contacts that matched and are never deleted",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "reasons",
+          "total"
+        ],
+        "type": "object"
+      },
+      "CleanupPreview": {
+        "properties": {
+          "contacts": {
+            "description": "All of them, the longest silent first",
+            "items": {
+              "$ref": "#/components/schemas/CleanupContact"
+            },
+            "type": "array"
+          },
+          "kept_back": {
+            "$ref": "#/components/schemas/CleanupKeptBack"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "total": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "contacts",
+          "kept_back",
+          "scope",
+          "total"
+        ],
+        "type": "object"
+      },
+      "CleanupPreviewRequest": {
+        "properties": {
+          "filters": {
+            "$ref": "#/components/schemas/CleanupFilters"
+          },
+          "scope": {
+            "description": "Which contacts, and what a delete does. device: those on the radio, taken off it, still known here; cache: those known here only, forgotten; all: both kinds, off the radio and forgotten",
+            "enum": [
+              "device",
+              "cache",
+              "all"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "filters",
+          "scope"
+        ],
+        "type": "object"
+      },
+      "CleanupRequest": {
+        "properties": {
+          "public_keys": {
+            "description": "Exactly these are deleted; the filters are not run again",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 10000,
+            "minItems": 1,
+            "type": "array"
+          },
+          "scope": {
+            "description": "Which contacts, and what a delete does. device: those on the radio, taken off it, still known here; cache: those known here only, forgotten; all: both kinds, off the radio and forgotten",
+            "enum": [
+              "device",
+              "cache",
+              "all"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "public_keys",
+          "scope"
+        ],
+        "type": "object"
+      },
+      "CleanupSettings": {
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "filters": {
+            "$ref": "#/components/schemas/CleanupFilters"
+          },
+          "hour": {
+            "description": "When it runs, in the time zone of the server",
+            "maximum": 23,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "paused": {
+            "description": "It was on, and the upgrade to 3.0 switched it off: its old settings cannot be carried over safely. Sending enabled clears it",
+            "type": "boolean"
+          },
+          "scope": {
+            "description": "Which contacts, and what a delete does. device: those on the radio, taken off it, still known here; cache: those known here only, forgotten; all: both kinds, off the radio and forgotten",
+            "enum": [
+              "device",
+              "cache",
+              "all"
+            ],
+            "type": "string"
+          },
+          "timezone": {
+            "description": "Of the server, e.g. Europe/Warsaw",
+            "type": "string"
+          }
+        },
+        "required": [
+          "enabled",
+          "filters",
+          "hour",
+          "paused",
+          "scope",
+          "timezone"
+        ],
+        "type": "object"
+      },
+      "CleanupSettingsEnvelope": {
+        "properties": {
+          "settings": {
+            "$ref": "#/components/schemas/CleanupSettings"
+          }
+        },
+        "required": [
+          "settings"
+        ],
+        "type": "object"
+      },
+      "CleanupSettingsUpdate": {
+        "description": "Any of the fields; absent: unchanged. filters replaces the whole set",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "filters": {
+            "$ref": "#/components/schemas/CleanupFilters"
+          },
+          "hour": {
+            "description": "When it runs, in the time zone of the server",
+            "maximum": 23,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "scope": {
+            "description": "Which contacts, and what a delete does. device: those on the radio, taken off it, still known here; cache: those known here only, forgotten; all: both kinds, off the radio and forgotten",
+            "enum": [
+              "device",
+              "cache",
+              "all"
+            ],
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "Contact": {
         "properties": {
           "blocked": {
@@ -2634,8 +2973,16 @@
       "OperationProgressInfo": {
         "description": "One step of an operation; the members depend on the kind",
         "properties": {
+          "deleted": {
+            "description": "contacts.cleanup: contacts deleted so far",
+            "type": "integer"
+          },
           "done": {
             "description": "Steps done; may be absent",
+            "type": "integer"
+          },
+          "failed": {
+            "description": "contacts.cleanup: contacts not deleted so far",
             "type": "integer"
           },
           "field": {
@@ -2644,6 +2991,10 @@
           },
           "outcome": {
             "description": "contacts.approve: as in the result",
+            "type": "string"
+          },
+          "phase": {
+            "description": "contacts.cleanup: backup, then delete",
             "type": "string"
           },
           "public_key": {
@@ -2718,6 +3069,16 @@
           },
           "kind": {
             "type": "string"
+          },
+          "progress": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/OperationProgressInfo"
+              }
+            ],
+            "description": "Revision 14 (feature operations.progress): the info of its last operation.progress; also of a cancelled one. Null when it made none; absent on a 202",
+            "nullable": true,
+            "type": "object"
           },
           "result": {
             "description": "Kind-specific; null unless succeeded, absent on a 202",
@@ -7043,6 +7404,219 @@
           }
         },
         "summary": "Add a contact to the radio or to the cache",
+        "tags": [
+          "contacts"
+        ],
+        "x-mc-role": "owner"
+      }
+    },
+    "/api/v1/contacts/cleanup": {
+      "post": {
+        "description": "Revision 14 (feature contacts.cleanup). Starts the operation contacts.cleanup, one at a time (429). 503 without the radio for the scopes device and all. A backup of the database comes first; when that fails nothing is deleted. Contacts kept back by the preview are kept back here too. Result: {\"deleted\", \"failed\", \"outcomes\": {<outcome>: <count>}, \"failures\": [{\"public_key\", \"name\", \"outcome\"}] (the first 200), \"backup\": <file name, null when there was nothing to delete>}. Outcomes: deleted; the reasons of kept_back; not_found; on_device (scope cache); not_on_device (scope device); radio_timeout, radio_rejected, failed; not_connected and radio_changed, which the rest gets untried (so does radio_timeout after five in a row). Cancellable: what is deleted stays deleted, the counts are in progress. Each contact has its usual event (contact.changed or contact.deleted); thousands may come within a minute.",
+        "operationId": "startContactCleanup",
+        "parameters": [
+          {
+            "description": "Public key of the radio this write is meant for; another radio: 409 radio_changed, nothing is done",
+            "in": "header",
+            "name": "X-MC-Radio",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CleanupRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OperationEnvelope"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Delete contacts in bulk",
+        "tags": [
+          "contacts"
+        ],
+        "x-mc-role": "owner"
+      }
+    },
+    "/api/v1/contacts/cleanup/preview": {
+      "post": {
+        "description": "Revision 14 (feature contacts.cleanup). Changes nothing and does not ask the radio. 400 invalid_request carries field and reason: filters no_filter (nothing is on), filters.no_position exclusive, filters.<name> unknown, else invalid. 409 own_position_unknown: farther_than_km, and the radio has no position.",
+        "operationId": "previewContactCleanup",
+        "parameters": [
+          {
+            "description": "Public key of the radio this write is meant for; another radio: 409 radio_changed, nothing is done",
+            "in": "header",
+            "name": "X-MC-Radio",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CleanupPreviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CleanupPreview"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Which contacts a cleanup would delete",
+        "tags": [
+          "contacts"
+        ],
+        "x-mc-role": "owner"
+      }
+    },
+    "/api/v1/contacts/cleanup/settings": {
+      "get": {
+        "description": "Revision 14 (feature contacts.cleanup.nightly). Off by default. It deletes every night, without a preview, by its own copy of the filters; the same contacts are kept back. Read again after setting.changed with the id contact_cleanup.",
+        "operationId": "getContactCleanupSettings",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CleanupSettingsEnvelope"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "The nightly contact cleanup",
+        "tags": [
+          "contacts"
+        ],
+        "x-mc-role": "owner"
+      },
+      "patch": {
+        "description": "Revision 14. 400 with field and reason, as in the preview; filters.not_heard_days required: it cannot be on without that filter. Everything is checked first, a 400 changes nothing.",
+        "operationId": "updateContactCleanupSettings",
+        "parameters": [
+          {
+            "description": "Public key of the radio this write is meant for; another radio: 409 radio_changed, nothing is done",
+            "in": "header",
+            "name": "X-MC-Radio",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CleanupSettingsUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CleanupSettingsEnvelope"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Change the nightly contact cleanup",
         "tags": [
           "contacts"
         ],

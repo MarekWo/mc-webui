@@ -238,6 +238,32 @@ class Database:
     def hard_delete_contact(self, *args, **kwargs):
         return self._evwrite('hard_delete_contact', self.contact_repo.hard_delete_contact, args, kwargs)
 
+    def cleanup_facts(self, *args, **kwargs):
+        return self.contact_repo.cleanup_facts(*args, **kwargs)
+
+    def forget_contacts(self, keys) -> dict:
+        """Forget cached contacts in one transaction, each with the events of
+        hard_delete_contact: {key: 'deleted', 'not_found' or why a cleanup
+        keeps it back (app/domain/contact_cleanup.py), looked up right here}."""
+        from app.domain.contact_cleanup import holds
+
+        def job():
+            with self._provider.transaction():
+                facts = self.contact_repo.cleanup_facts(keys)
+                nodes = {n.public_key: n for n in facts.nodes}
+                out = {}
+                for key in keys:
+                    why = holds(nodes[key], facts) if key in nodes else ['not_found']
+                    if not why:
+                        self.hard_delete_contact(key)
+                    out[key] = why[0] if why else 'deleted'
+                return out
+        return self._writer.call(job)
+
+    def pre_cleanup_backup(self):
+        from app.storage.backup import pre_cleanup_backup
+        return pre_cleanup_backup(self.db_path, self.backup_dir)
+
     def downgrade_stale_device_contacts(self, *args, **kwargs):
         return self._evwrite('downgrade_stale_device_contacts', self.contact_repo.downgrade_stale_device_contacts, args, kwargs)
 

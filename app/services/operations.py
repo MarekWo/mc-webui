@@ -89,6 +89,7 @@ class Operation:
     expect: Any = None              # app/services/sends.py Expected: what the request saw
     authorised: Any = None          # () -> bool: may whoever started it still do so
     cancel_requested: bool = False
+    last_progress: Optional[dict] = None
     done: threading.Event = field(default_factory=threading.Event, repr=False)
     _cancel_hooks: List[Callable[[], Any]] = field(default_factory=list, repr=False)
 
@@ -254,7 +255,9 @@ class OperationRegistry:
         return op
 
     def progress(self, op: Operation, **info) -> None:
-        """Publish progress of a running operation (keep secrets out of ``info``)."""
+        """Publish progress of a running operation (keep secrets out of ``info``)
+        and keep the last one for who polls or comes back (T30)."""
+        op.last_progress = info
         self._emit('operation.progress', {**op.public(), 'info': info})
 
     def cancel(self, op_id: str) -> dict:
@@ -286,11 +289,12 @@ class OperationRegistry:
         return self._get(op_id)
 
     def result(self, op_id: str) -> Optional[dict]:
-        """Public fields plus the result (None result unless succeeded)."""
+        """Public fields, the last progress and the result (None unless succeeded)."""
         op = self._get(op_id)
         if op is None:
             return None
-        return {**op.public(), 'result': op.result if op.state == SUCCEEDED else None}
+        return {**op.public(), 'progress': op.last_progress,
+                'result': op.result if op.state == SUCCEEDED else None}
 
     def list(self, kind: Optional[str] = None, state: Optional[str] = None) -> list:
         with self._lock:

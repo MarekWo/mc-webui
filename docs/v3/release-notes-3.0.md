@@ -309,6 +309,17 @@ docker logs --tail 80 mc-webui 2>&1 | grep -A5 -E "Refusing to start|MigrationEr
   archive view (`GET /api/archives`, `?archive_date=`) reads the database as before.
   `MC_ARCHIVE_DIR` and `MC_ARCHIVE_RETENTION_DAYS` are ignored. `MC_ARCHIVE_ENABLED=false`
   keeps its wider 2.x effect: no contact cleanup, message retention or backup schedules.
+- **Contact cleanup rebuilt** (T30): it can also forget contacts that are only in the app
+  memory, has more filters (distance, no position, heard on one day only, a newer contact of
+  the same name), shows a preview to untick from, deletes exactly what is ticked, backs up the
+  database first and never touches contacts with messages, My Repeaters, repeaters of saved
+  paths or rooms in use. Age goes by when this server last heard the contact.
+  `POST /api/contacts/preview-cleanup` and `/api/contacts/cleanup` are removed: use
+  `/api/v1/contacts/cleanup(/preview)`. `/api/contacts/cleanup-settings` has a new form.
+- **The nightly contact cleanup after the upgrade:** one that went by *Last Advert* goes on
+  and deletes at most what it deleted before (both that date and the new one must be old,
+  until you save its filters again). One that went by *Last Modified* never worked; it is
+  switched off, and the page says so. So is one without a number of days.
 - Removed in 3.0 (R19): the v1 `.msgs` reader and import, the one-time JSON settings
   and read-status imports, the leftover `meshcore-bridge/` and
   `scripts/check_compat.py`, and the unused `python-dotenv` / `python-dateutil`

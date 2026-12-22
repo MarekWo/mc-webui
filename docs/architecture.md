@@ -214,6 +214,7 @@ Each service is a plain class built in `DeviceManager.__init__` (or in `create_a
 | `conversations.py` | the `/api/v1` read model: conversation and message ids, unread, who may DM whom |
 | `sends.py`, `notify_backlog.py` | idempotent sends and the radio check; missed alerts |
 | `message_meta.py`, `search.py`, `settings.py`, `notify_profiles.py` | message details, full-text search, typed settings, profile writes |
+| `contact_cleanup.py` | bulk delete of contacts (T30): preview, delete by key, the nightly job and its settings; the rules are in `app/domain/contact_cleanup.py` |
 | `contact_admin.py`, `device_admin.py`, `repeater_admin.py` | checked writes of `/api/v1` to contacts, the own device, repeaters |
 | `base.py` | `RadioService`, `RequestSlot`, `RadioBusy` |
 | `legacy.py` | a failed service call as the 2.x result dict |

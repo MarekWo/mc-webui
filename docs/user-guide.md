@@ -459,41 +459,39 @@ Access the map from the main menu to view the GPS locations of your contacts.
 
 ### Contact Cleanup Tool
 
-The advanced cleanup tool allows you to filter and remove contacts based on multiple criteria:
+Deletes many contacts at once: filter, look at the list, delete.
 
-1. Navigate to **Contact Management** page (from slide-out menu)
-2. Scroll to **Cleanup Contacts** section
-3. Configure filters:
-   - **Name Filter:** Enter partial contact name to search (optional)
-   - **Advanced Filters** (collapsible):
-     - **Contact Types:** Select which types to include (COM, REP, ROOM, SENS)
-     - **Date Field:** Choose between "Last Advert" (recommended) or "Last Modified"
-     - **Days of Inactivity:** Contacts inactive for more than X days (0 = ignore)
-4. Click **Preview Cleanup** to see matching contacts
-5. Review the list and confirm deletion
+1. Open **Contact Management** and scroll to **Cleanup Contacts**
+2. Choose **which contacts**:
+   - **On the radio** - taken off the radio, which makes room there; the app still remembers them
+   - **Only in the app memory** - contacts that are not on the radio; the app forgets them
+   - **On the radio and in the app** - both: off the radio and forgotten
+3. Set one or more filters. A contact is selected when it matches **all** of them:
+   - **Not heard for more than (days)** - by when this server last heard it
+   - **Name contains** / **Name does not contain**
+   - **Contact types** (COM, REP, ROOM, SENS)
+   - **Farther than (km)** - from your radio, which needs a position set
+   - **No position**
+   - **Heard on one day only** - and that day is over
+   - **Same name as a newer contact** - the one heard last stays
+4. Click **Preview**. Each contact shows when it was last heard and how far away it is. Untick what you want to keep
+5. Click **Delete**. The database is backed up first (`backups/*.pre-cleanup.db`, the newest three are kept). Exactly the ticked contacts are deleted; you can stop at any time
 
-**Example use cases:**
-- Remove all REP contacts inactive for 30+ days: Select REP, set days to 30
-- Clean specific contact names: Enter partial name (e.g., "test")
+A contact without a date never counts as inactive, and one without a position never counts as far away.
+
+**Never deleted**, whatever the filters say: protected contacts, contacts you have messages with, My Repeaters, repeaters that may be part of a saved path, rooms you use, and blocked contacts. The preview says how many were kept back and why.
+
+**Good to know:** a repeater the app has forgotten shows up in message routes as a bare hash until it is heard again. An ignored contact that is forgotten may turn up again as a new one.
 
 ### Automatic Contact Cleanup
 
-You can schedule automatic cleanup to run daily at a specified hour:
+The nightly cleanup runs by the same rules, without a preview. It is off by default.
 
-1. Navigate to **Contact Management** page
-2. Expand **Advanced Filters** section
-3. Configure your filter criteria (types, date field, days of inactivity)
-4. Toggle **Enable Auto-Cleanup** switch
-5. Select the hour when cleanup should run
+1. Set the filters. **Not heard for more than (days)** is required
+2. Use **Preview** to see what would go
+3. Turn on **Nightly cleanup** and choose the hour
 
-**Requirements for enabling auto-cleanup:**
-- "Days of Inactivity" must be set to a value greater than 0
-- At least one contact type must be selected
-
-**Notes:**
-- Protected contacts are never deleted by auto-cleanup
-- Filter criteria changes are auto-saved when auto-cleanup is enabled
-- The scheduler uses the timezone configured in `.env` file (`TZ` variable, e.g., `TZ=Europe/Warsaw`)
+The nightly cleanup keeps its own copy of the filters, shown under the switch. Changing the form for a one-off cleanup does not change it; click **Use the filters above every night** for that. The scheduler uses the timezone from `.env` (`TZ`, e.g. `TZ=Europe/Warsaw`).
 
 ---
 

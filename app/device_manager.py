@@ -56,6 +56,7 @@ from app.domain.contacts import is_chat_type
 from app.domain.device import kept_device_info
 from app.events.bus import OWNER_ONLY
 from app.services.contact_admin import ContactAdmin
+from app.services.contact_cleanup import ContactCleanup
 from app.services.contacts import ContactsService
 from app.services.paths import PathsService
 from app.services.messaging import ChannelMessagingService
@@ -129,6 +130,7 @@ class DeviceManager:
         self.telemetry = TelemetryService(self)
         self.contacts = ContactsService(self, lambda: self.db)
         self.contact_admin = ContactAdmin(self, lambda: self.db)      # /api/v1 (G4)
+        self.contact_cleanup = ContactCleanup(self, lambda: self.db)  # T30
         self.paths = PathsService(self, lambda: self.db, slot=None)
         self.dm_frames = DmFrameMatcher(clock=lambda: time.time())     # T23
         self.messaging = ChannelMessagingService(

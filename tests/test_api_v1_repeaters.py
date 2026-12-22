@@ -27,7 +27,7 @@ from tests.v1_cases_repeaters import CHAT, ROOM, RPT, STATUS, Node  # noqa: E402
 
 V1 = '/api/v1'
 OTHER_RADIO = 'cd' * 32
-KINDS = sorted(k for k, c in CAPABILITIES.items() if c.exclusive)
+KINDS = sorted(k for k, c in CAPABILITIES.items() if c.exclusive and k.startswith('repeater.'))
 SCHEMA = {'login': 'Login', 'logout': 'Logout', 'status': 'Status', 'telemetry': 'Telemetry',
           'neighbours': 'Neighbours', 'neighbour_remove': 'NeighbourRemove', 'clock': 'Clock',
           'settings.read': 'SettingsRead', 'settings.write': 'SettingsWrite',

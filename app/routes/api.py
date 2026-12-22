@@ -397,17 +397,8 @@ def get_protected_contacts() -> list:
 
 
 # =============================================================================
-# Cleanup Settings Management
+# Retention settings
 # =============================================================================
-
-CLEANUP_DEFAULTS = {
-    'enabled': False,
-    'types': [1, 2, 3, 4],
-    'date_field': 'last_advert',
-    'days': 30,
-    'name_filter': '',
-    'hour': 1
-}
 
 RETENTION_DEFAULTS = {
     'enabled': True,
@@ -420,28 +411,6 @@ RETENTION_DEFAULTS = {
     'include_diagnostics': True,
     'hour': 3
 }
-
-
-def get_cleanup_settings() -> dict:
-    """Get auto-cleanup settings from database."""
-    db = _get_db()
-    if db:
-        saved = db.get_setting_json('cleanup_settings', {})
-        return {**CLEANUP_DEFAULTS, **saved}
-    return dict(CLEANUP_DEFAULTS)
-
-
-def save_cleanup_settings(cleanup_settings: dict) -> bool:
-    """Save auto-cleanup settings to database."""
-    db = _get_db()
-    if not db:
-        return False
-    try:
-        db.set_setting_json('cleanup_settings', cleanup_settings)
-        return True
-    except Exception as e:
-        logger.error(f"Failed to save cleanup settings: {e}")
-        return False
 
 
 def get_retention_settings() -> dict:
@@ -1139,299 +1108,6 @@ def get_cached_contacts():
             'success': False,
             'error': str(e),
             'contacts': []
-        }), 500
-
-
-def _filter_contacts_by_criteria(contacts: list, criteria: dict) -> list:
-    """
-    Filter contacts based on cleanup criteria.
-
-    Args:
-        contacts: List of contact dicts from /api/contacts/detailed
-        criteria: Filter criteria:
-            - name_filter (str): Partial name match (empty = ignore)
-            - types (list[int]): Contact types to include [1,2,3,4]
-            - date_field (str): "last_advert" or "lastmod"
-            - days (int): Days of inactivity (0 = ignore)
-
-    Returns:
-        List of contacts matching criteria (excludes protected contacts)
-    """
-    name_filter = criteria.get('name_filter', '').strip().lower()
-    selected_types = criteria.get('types', [1, 2, 3, 4])
-    date_field = criteria.get('date_field', 'last_advert')
-    days = criteria.get('days', 0)
-
-    # Calculate timestamp threshold for days filter
-    current_time = int(time.time())
-    days_threshold = days * 86400  # Convert days to seconds
-
-    # Get protected contacts (exclude from cleanup)
-    db = _get_db()
-    protected_keys = db.get_protected_keys() if db else set()
-
-    filtered = []
-    for contact in contacts:
-        # Skip protected contacts
-        if contact.get('public_key', '').lower() in protected_keys:
-            continue
-
-        # Filter by type
-        if contact.get('type') not in selected_types:
-            continue
-
-        # Filter by name (partial match, case-insensitive)
-        if name_filter:
-            contact_name = contact.get('name', '').lower()
-            if name_filter not in contact_name:
-                continue
-
-        # Filter by date (days of inactivity)
-        if days > 0:
-            timestamp = contact.get(date_field, 0)
-            if timestamp == 0:
-                # No timestamp - consider as inactive
-                pass
-            else:
-                # Check if inactive for more than specified days
-                age_seconds = current_time - timestamp
-                if age_seconds <= days_threshold:
-                    # Still active within threshold
-                    continue
-
-        # Contact matches all criteria
-        filtered.append(contact)
-
-    return filtered
-
-
-@api_bp.route('/contacts/preview-cleanup', methods=['POST'])
-def preview_cleanup_contacts():
-    """
-    Preview contacts that will be deleted based on filter criteria.
-
-    JSON body:
-        {
-            "name_filter": "",              # Partial name match (empty = ignore)
-            "types": [1, 2, 3, 4],          # Contact types (1=COM, 2=REP, 3=ROOM, 4=SENS)
-            "date_field": "last_advert",    # "last_advert" or "lastmod"
-            "days": 2                       # Days of inactivity (0 = ignore)
-        }
-
-    Returns:
-        JSON with preview of contacts to be deleted:
-        {
-            "success": true,
-            "contacts": [...],
-            "count": 15
-        }
-    """
-    try:
-        data = request.get_json() or {}
-
-        # Validate criteria
-        criteria = {
-            'name_filter': data.get('name_filter', ''),
-            'types': data.get('types', [1, 2, 3, 4]),
-            'date_field': data.get('date_field', 'last_advert'),
-            'days': data.get('days', 0)
-        }
-
-        # Validate types
-        if not isinstance(criteria['types'], list) or not all(t in [1, 2, 3, 4] for t in criteria['types']):
-            return jsonify({
-                'success': False,
-                'error': 'Invalid types (must be list of 1, 2, 3, 4)'
-            }), 400
-
-        # Validate date_field
-        if criteria['date_field'] not in ['last_advert', 'lastmod']:
-            return jsonify({
-                'success': False,
-                'error': 'Invalid date_field (must be "last_advert" or "lastmod")'
-            }), 400
-
-        # Validate numeric fields
-        if not isinstance(criteria['days'], int) or criteria['days'] < 0:
-            return jsonify({
-                'success': False,
-                'error': 'Invalid days (must be non-negative integer)'
-            }), 400
-
-        # Get all contacts
-        success_detailed, contacts_detailed, error_detailed = _device_contacts()
-        if not success_detailed:
-            return jsonify({
-                'success': False,
-                'error': error_detailed or 'Failed to get contacts'
-            }), 500
-
-        # Convert to list format (same as /api/contacts/detailed)
-        type_labels = {1: 'COM', 2: 'REP', 3: 'ROOM', 4: 'SENS'}
-        contacts = []
-        for public_key, details in contacts_detailed.items():
-            out_path_len = details.get('out_path_len', -1)
-            adv_lat, adv_lon = sanitize_latlon(details.get('adv_lat'), details.get('adv_lon'))
-            contacts.append({
-                'public_key': public_key,
-                'name': details.get('adv_name', ''),
-                'type': details.get('type'),
-                'type_label': type_labels.get(details.get('type'), 'UNKNOWN'),
-                'last_advert': details.get('last_advert'),
-                'lastmod': details.get('lastmod'),
-                'out_path_len': out_path_len,
-                'out_path': details.get('out_path', ''),
-                'out_path_hash_mode': details.get('out_path_hash_mode', 0),
-                'adv_lat': adv_lat,
-                'adv_lon': adv_lon
-            })
-
-        # Filter contacts
-        filtered_contacts = _filter_contacts_by_criteria(contacts, criteria)
-
-        return jsonify({
-            'success': True,
-            'contacts': filtered_contacts,
-            'count': len(filtered_contacts)
-        }), 200
-
-    except Exception as e:
-        logger.error(f"Error previewing cleanup: {e}")
-        return jsonify({
-            'success': False,
-            'error': str(e)
-        }), 500
-
-
-@api_bp.route('/contacts/cleanup', methods=['POST'])
-def cleanup_contacts():
-    """
-    Clean up contacts based on filter criteria.
-
-    JSON body:
-        {
-            "name_filter": "",              # Partial name match (empty = ignore)
-            "types": [1, 2, 3, 4],          # Contact types (1=COM, 2=REP, 3=ROOM, 4=SENS)
-            "date_field": "last_advert",    # "last_advert" or "lastmod"
-            "days": 2                       # Days of inactivity (0 = ignore)
-        }
-
-    Returns:
-        JSON with cleanup result:
-        {
-            "success": true,
-            "deleted_count": 15,
-            "failed_count": 2,
-            "failures": [
-                {"name": "Contact1", "error": "..."},
-                ...
-            ]
-        }
-    """
-    try:
-        data = request.get_json() or {}
-
-        # Validate criteria (same as preview)
-        criteria = {
-            'name_filter': data.get('name_filter', ''),
-            'types': data.get('types', [1, 2, 3, 4]),
-            'date_field': data.get('date_field', 'last_advert'),
-            'days': data.get('days', 0)
-        }
-
-        # Validate types
-        if not isinstance(criteria['types'], list) or not all(t in [1, 2, 3, 4] for t in criteria['types']):
-            return jsonify({
-                'success': False,
-                'error': 'Invalid types (must be list of 1, 2, 3, 4)'
-            }), 400
-
-        # Validate date_field
-        if criteria['date_field'] not in ['last_advert', 'lastmod']:
-            return jsonify({
-                'success': False,
-                'error': 'Invalid date_field (must be "last_advert" or "lastmod")'
-            }), 400
-
-        # Validate numeric fields
-        if not isinstance(criteria['days'], int) or criteria['days'] < 0:
-            return jsonify({
-                'success': False,
-                'error': 'Invalid days (must be non-negative integer)'
-            }), 400
-
-        # Get all contacts
-        success_detailed, contacts_detailed, error_detailed = _device_contacts()
-        if not success_detailed:
-            return jsonify({
-                'success': False,
-                'error': error_detailed or 'Failed to get contacts'
-            }), 500
-
-        # Convert to list format
-        type_labels = {1: 'COM', 2: 'REP', 3: 'ROOM', 4: 'SENS'}
-        contacts = []
-        for public_key, details in contacts_detailed.items():
-            out_path_len = details.get('out_path_len', -1)
-            contacts.append({
-                'public_key': public_key,
-                'name': details.get('adv_name', ''),
-                'type': details.get('type'),
-                'type_label': type_labels.get(details.get('type'), 'UNKNOWN'),
-                'last_advert': details.get('last_advert'),
-                'lastmod': details.get('lastmod'),
-                'out_path_len': out_path_len
-            })
-
-        # Filter contacts to delete
-        filtered_contacts = _filter_contacts_by_criteria(contacts, criteria)
-
-        if len(filtered_contacts) == 0:
-            return jsonify({
-                'success': True,
-                'message': 'No contacts matched the criteria',
-                'deleted_count': 0,
-                'failed_count': 0,
-                'failures': []
-            }), 200
-
-        # Delete contacts one by one, track failures
-        deleted_count = 0
-        failed_count = 0
-        failures = []
-
-        for contact in filtered_contacts:
-            contact_name = contact['name']
-            # By public key: names are not unique, and deleting by name would
-            # remove whichever contact the lookup happens to find first.
-            success, message = _delete_contact(contact['public_key'])
-
-            if success:
-                deleted_count += 1
-            else:
-                failed_count += 1
-                failures.append({
-                    'name': contact_name,
-                    'error': message
-                })
-
-        # Invalidate contacts cache after deletions
-        if deleted_count > 0:
-            invalidate_contacts_cache()
-
-        return jsonify({
-            'success': True,
-            'message': f'Cleanup completed: {deleted_count} deleted, {failed_count} failed',
-            'deleted_count': deleted_count,
-            'failed_count': failed_count,
-            'failures': failures
-        }), 200
-
-    except Exception as e:
-        logger.error(f"Error cleaning contacts: {e}")
-        return jsonify({
-            'success': False,
-            'error': str(e)
         }), 500
 
 
@@ -3888,144 +3564,46 @@ def get_blocked_names_list_api():
         return jsonify({'success': False, 'error': str(e), 'blocked_names': []}), 500
 
 
+def _cleanup_settings_answer(settings):
+    from app.archiver.manager import get_local_timezone_name
+    return jsonify({'success': True,
+                    'settings': {k: settings[k] for k in ('enabled', 'hour', 'scope', 'filters',
+                                                          'paused')},
+                    'timezone': get_local_timezone_name()}), 200
+
+
 @api_bp.route('/contacts/cleanup-settings', methods=['GET'])
 def get_cleanup_settings_api():
-    """
-    Get auto-cleanup settings.
+    """The nightly contact cleanup (T30): {enabled, hour, scope, filters, paused}.
 
-    Returns:
-        JSON with cleanup settings:
-        {
-            "success": true,
-            "settings": {
-                "enabled": false,
-                "types": [1, 2, 3, 4],
-                "date_field": "last_advert",
-                "days": 30,
-                "name_filter": "",
-                "hour": 1
-            },
-            "timezone": "Europe/Warsaw"
-        }
+    ``scope`` and ``filters`` are those of POST /api/v1/contacts/cleanup/preview.
+    ``paused``: it was on, and an update switched it off (its 2.x criteria could
+    not be carried over safely).
     """
     try:
-        from app.archiver.manager import get_local_timezone_name
-
-        settings = get_cleanup_settings()
-        timezone = get_local_timezone_name()
-
-        return jsonify({
-            'success': True,
-            'settings': settings,
-            'timezone': timezone
-        }), 200
+        return _cleanup_settings_answer(_dm_or_raise().contact_cleanup.settings())
     except Exception as e:
         logger.error(f"Error getting cleanup settings: {e}")
-        return jsonify({
-            'success': False,
-            'error': str(e),
-            'settings': {
-                'enabled': False,
-                'types': [1, 2, 3, 4],
-                'date_field': 'last_advert',
-                'days': 30,
-                'name_filter': '',
-                'hour': 1
-            },
-            'timezone': 'local'
-        }), 500
+        return jsonify({'success': False, 'error': str(e)}), 500
 
 
 @api_bp.route('/contacts/cleanup-settings', methods=['POST'])
 def update_cleanup_settings_api():
-    """
-    Update auto-cleanup settings.
-
-    JSON body:
-        {
-            "enabled": true,
-            "types": [1, 2],
-            "date_field": "last_advert",
-            "days": 30,
-            "name_filter": "",
-            "hour": 1
-        }
-
-    Returns:
-        JSON with update result:
-        {
-            "success": true,
-            "message": "Cleanup settings updated",
-            "settings": {...}
-        }
-    """
+    """Change any of enabled, hour, scope, filters; 400 with ``field`` and ``reason``."""
     try:
-        data = request.get_json() or {}
-
-        # Validate fields
-        if 'types' in data:
-            if not isinstance(data['types'], list) or not all(t in [1, 2, 3, 4] for t in data['types']):
-                return jsonify({
-                    'success': False,
-                    'error': 'Invalid types (must be list of 1, 2, 3, 4)'
-                }), 400
-
-        if 'date_field' in data:
-            if data['date_field'] not in ['last_advert', 'lastmod']:
-                return jsonify({
-                    'success': False,
-                    'error': 'Invalid date_field (must be "last_advert" or "lastmod")'
-                }), 400
-
-        if 'days' in data:
-            if not isinstance(data['days'], int) or data['days'] < 0:
-                return jsonify({
-                    'success': False,
-                    'error': 'Invalid days (must be non-negative integer)'
-                }), 400
-
-        if 'enabled' in data:
-            if not isinstance(data['enabled'], bool):
-                return jsonify({
-                    'success': False,
-                    'error': 'Invalid enabled (must be boolean)'
-                }), 400
-
-        if 'hour' in data:
-            if not isinstance(data['hour'], int) or data['hour'] < 0 or data['hour'] > 23:
-                return jsonify({
-                    'success': False,
-                    'error': 'Invalid hour (must be integer 0-23)'
-                }), 400
-
-        # Get current settings and merge with new values
-        current = get_cleanup_settings()
-        updated = {**current, **data}
-
-        # Save settings
-        if not save_cleanup_settings(updated):
-            return jsonify({
-                'success': False,
-                'error': 'Failed to save cleanup settings'
-            }), 500
-
-        # Update scheduler based on enabled state and hour
-        from app.archiver.manager import schedule_cleanup, get_local_timezone_name
-        schedule_cleanup(enabled=updated.get('enabled', False), hour=updated.get('hour', 1))
-
-        return jsonify({
-            'success': True,
-            'message': 'Cleanup settings updated',
-            'settings': updated,
-            'timezone': get_local_timezone_name()
-        }), 200
-
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            raise ValueError('Missing JSON body')
+        settings = _dm_or_raise().contact_cleanup.change_settings(data)
+        from app.archiver.manager import schedule_cleanup
+        schedule_cleanup(enabled=settings['enabled'], hour=settings['hour'])
+        return _cleanup_settings_answer(settings)
+    except ValueError as e:
+        return jsonify({'success': False, 'error': str(e), 'field': getattr(e, 'field', None),
+                        'reason': getattr(e, 'reason', None)}), 400
     except Exception as e:
         logger.error(f"Error updating cleanup settings: {e}")
-        return jsonify({
-            'success': False,
-            'error': str(e)
-        }), 500
+        return jsonify({'success': False, 'error': str(e)}), 500
 
 
 # =============================================================================

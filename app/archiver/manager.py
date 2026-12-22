@@ -53,7 +53,7 @@ def _with_app_context(fn):
     """Decorator: push Flask app_context around scheduled jobs.
 
     APScheduler runs job functions in worker threads with no Flask context.
-    Anything that reaches current_app (e.g. api.get_cleanup_settings -> _get_db)
+    Anything that reaches current_app (e.g. api.get_retention_settings -> _get_db)
     needs the context to be active.
     """
     @wraps(fn)
@@ -97,134 +97,18 @@ def get_local_timezone_name() -> str:
     return 'local'
 
 
+def _cleanup_service():
+    from flask import current_app
+    return current_app.device_manager.contact_cleanup
+
+
 @_with_app_context
 def _cleanup_job():
-    """
-    Background job that runs daily to clean up contacts.
-    Uses saved cleanup settings to filter and delete contacts.
-    """
-    logger.info("Running daily cleanup job...")
-
+    """The nightly contact cleanup (app/services/contact_cleanup.py), off by default."""
     try:
-        # Import here to avoid circular imports
-        from app.routes.api import (
-            get_cleanup_settings,
-            _filter_contacts_by_criteria
-        )
-        from flask import current_app
-        dm = current_app.device_manager
-
-        # Get cleanup settings
-        settings = get_cleanup_settings()
-
-        if not settings.get('enabled'):
-            logger.info("Auto-cleanup is disabled, skipping")
-            return
-
-        # Get contacts using the same method as preview-cleanup
-        logger.info("Fetching contacts from device...")
-        try:
-            success, contacts_detailed, error = True, dm.contacts.device_contacts(), ""
-        except Exception as e:
-            success, contacts_detailed, error = False, {}, str(e)
-        logger.info(f"get_contacts_with_last_seen returned: success={success}, contacts_count={len(contacts_detailed)}, error={error}")
-
-        if not success:
-            logger.error(f"Failed to get contacts: {error}")
-            return
-
-        # Convert to list format (same as preview-cleanup endpoint)
-        type_labels = {1: 'COM', 2: 'REP', 3: 'ROOM', 4: 'SENS'}
-        contacts = []
-        for public_key, details in contacts_detailed.items():
-            contacts.append({
-                'public_key': public_key,
-                'name': details.get('adv_name', ''),
-                'type': details.get('type'),
-                'type_label': type_labels.get(details.get('type'), 'UNKNOWN'),
-                'last_advert': details.get('last_advert'),
-                'lastmod': details.get('lastmod'),
-                'out_path_len': details.get('out_path_len', -1),
-                'out_path': details.get('out_path', ''),
-                'adv_lat': details.get('adv_lat'),
-                'adv_lon': details.get('adv_lon')
-            })
-
-        logger.info(f"Converted {len(contacts)} contacts to list format")
-
-        if not contacts:
-            logger.info("No contacts found, nothing to clean up")
-            return
-
-        # Filter contacts using saved criteria
-        criteria = {
-            'types': settings.get('types', [1, 2, 3, 4]),
-            'date_field': settings.get('date_field', 'last_advert'),
-            'days': settings.get('days', 30),
-            'name_filter': settings.get('name_filter', '')
-        }
-        logger.info(f"Filter criteria: types={criteria['types']}, date_field={criteria['date_field']}, days={criteria['days']}, name_filter='{criteria['name_filter']}'")
-
-        # Filter contacts (this function internally excludes protected contacts)
-        matching_contacts = _filter_contacts_by_criteria(contacts, criteria)
-
-        if not matching_contacts:
-            logger.info("No contacts match cleanup criteria")
-            return
-
-        logger.info(f"Found {len(matching_contacts)} contacts to clean up")
-
-        # Delete matching contacts one by one (ContactsService.delete_by_selector)
-        # Add delay between deletions to avoid overwhelming the bridge on slower hardware
-        import time
-        DELETE_DELAY = 0.5  # seconds between deletions
-        MAX_RETRIES = 2     # retry failed deletions
-
-        deleted_count = 0
-        failed_contacts = []
-
-        for i, contact in enumerate(matching_contacts):
-            # Prefer public_key for deletion (more reliable than name)
-            selector = contact.get('public_key') or contact.get('name', '')
-            if not selector:
-                continue
-
-            contact_name = contact.get('name', selector)
-
-            # Try deletion with retries
-            for attempt in range(MAX_RETRIES + 1):
-                try:
-                    result = dm.contacts.delete_by_selector(selector)
-                    success, message = result['success'], result.get('message', result.get('error', ''))
-                    if success:
-                        deleted_count += 1
-                        logger.debug(f"Deleted contact: {contact_name}")
-                        break
-                    else:
-                        if attempt < MAX_RETRIES:
-                            logger.debug(f"Retry {attempt + 1} for {contact_name}: {message}")
-                            time.sleep(DELETE_DELAY * 2)  # longer delay before retry
-                        else:
-                            logger.warning(f"Failed to delete contact {contact_name}: {message}")
-                            failed_contacts.append(contact_name)
-                except Exception as e:
-                    if attempt < MAX_RETRIES and "Broken pipe" in str(e):
-                        logger.debug(f"Retry {attempt + 1} for {contact_name} after Broken pipe")
-                        time.sleep(DELETE_DELAY * 2)  # longer delay before retry
-                    else:
-                        logger.warning(f"Error deleting contact {contact_name}: {e}")
-                        failed_contacts.append(contact_name)
-                        break
-
-            # Delay between deletions (skip after last one)
-            if i < len(matching_contacts) - 1:
-                time.sleep(DELETE_DELAY)
-
-        if failed_contacts:
-            logger.info(f"Cleanup job completed: deleted {deleted_count}/{len(matching_contacts)} contacts, {len(failed_contacts)} failed")
-        else:
-            logger.info(f"Cleanup job completed: deleted {deleted_count}/{len(matching_contacts)} contacts")
-
+        result = _cleanup_service().nightly()
+        logger.info("Auto-cleanup is disabled, skipping" if result is None
+                    else f"Nightly contact cleanup done: {result['outcomes']}")
     except Exception as e:
         logger.error(f"Cleanup job failed: {e}", exc_info=True)
 
@@ -281,17 +165,18 @@ def schedule_cleanup(enabled: bool, hour: int = 1) -> bool:
         return False
 
 
+@_with_app_context
 def init_cleanup_schedule():
     """
     Initialize cleanup schedule from saved settings.
     Called at startup after scheduler is started.
     """
     try:
-        # Import here to avoid circular imports
-        from app.routes.api import get_cleanup_settings
+        settings = _cleanup_service().settings()
 
-        settings = get_cleanup_settings()
-
+        if settings.get('paused'):
+            logger.warning("Auto-cleanup was paused by the update: check its filters under "
+                           "Contact Management and switch it on again")
         if settings.get('enabled'):
             hour = settings.get('hour', 1)
             schedule_cleanup(enabled=True, hour=hour)

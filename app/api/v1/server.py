@@ -55,7 +55,10 @@ FEATURES += [
     # the server and marked failed (T25); the heard packet of an incoming DM (T23)
     'message.echo_state', 'settings.channel_resend', 'message.dm_echoes',
     # revision 14: a DM to a contact not on the radio is 409 not_on_device (T27)
-    'dm.not_on_device']
+    'dm.not_on_device',
+    # and contacts deleted in bulk after a preview, with the last progress of an
+    # operation in GET /operations/{id} (T30)
+    'contacts.cleanup', 'contacts.cleanup.nightly', 'operations.progress']
 # Revision 6, only while MC_DEMO is on: POST /api/v1/auth/demo-device
 DEMO_FEATURES = ['auth.demo_device']
 

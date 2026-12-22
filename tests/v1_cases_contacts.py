@@ -142,7 +142,7 @@ def cases(Case):
     order, device_path, apply = f'{paths}/order', f'{one}/path', f'{path}/apply'
     kosu, cached, guarded = (f'{V1}/contacts/{{{k}}}' for k in ('pk', 'cached', 'guarded'))
     missing = f'{V1}/contacts/' + '99' * 32
-    pending = f'{V1}/contacts/pending'
+    pending, cleanup = f'{V1}/contacts/pending', f'{V1}/contacts/cleanup'
     policy, room = f'{V1}/contacts/policy', {'auto_add': {'types': {'room': True}}}
     new = {'public_key': 'ab' * 32, 'name': 'Anna'}
 
@@ -248,6 +248,37 @@ def cases(Case):
              == ['rejected', 'not_pending']),
         Case('POST', f'{pending}/reject', 400, 'owner', json={'public_keys': 'x'}),
         Case('POST', f'{pending}/reject', 503, 'owner', json={'public_keys': [PENDING]}),
+        # -- cleanup (T30) --------------------------------------------------------------
+        Case('POST', f'{cleanup}/preview', 200, 'owner', setup=_contacts,
+             json={'scope': 'cache', 'filters': {'types': [2], 'name_contains': 'cach'}},
+             check=lambda ctx, b: [(c['public_key'], c['reasons']) for c in b['contacts']]
+             == [(CACHED, ['name_contains', 'types'])] and b['kept_back']['total'] == 0),
+        Case('POST', f'{cleanup}/preview', 400, 'owner', json={'scope': 'cache', 'filters': {}},
+             check=code('invalid_request', field='filters', reason='no_filter')),
+        Case('POST', f'{cleanup}/preview', 409, 'owner',
+             json={'scope': 'cache', 'filters': {'farther_than_km': 9.5}},
+             check=code('own_position_unknown')),
+        Case('GET', f'{cleanup}/settings', 200, 'owner',
+             check=lambda ctx, b: b['settings']['enabled'] is False
+             and b['settings']['scope'] == 'device'),
+        Case('PATCH', f'{cleanup}/settings', 200, 'owner',
+             json={'enabled': True, 'hour': 4, 'scope': 'all',
+                   'filters': {'not_heard_days': 90, 'types': [2]}},
+             check=lambda ctx, b: b['settings']['filters'] == {'types': [2], 'not_heard_days': 90}
+             and b['settings']['enabled'] is True),
+        Case('PATCH', f'{cleanup}/settings', 400, 'owner',
+             json={'enabled': True, 'filters': {'same_name': True}},
+             check=code('invalid_request', field='filters.not_heard_days', reason='required')),
+        Case('PATCH', f'{cleanup}/settings', 409, 'owner', json={'hour': 4},
+             headers={'X-MC-Radio': 'ab' * 32}, check=code('radio_changed')),
+        Case('POST', cleanup, 202, 'owner', radio=True, setup=_contacts,
+             json={'scope': 'cache', 'public_keys': [CACHED]},
+             check=lambda ctx, b: ctx.app.device_manager.operations.wait(
+                 b['operation']['id'], 10).result['outcomes'] == {'deleted': 1}),
+        Case('POST', cleanup, 400, 'owner', json={'scope': 'cache', 'public_keys': []}),
+        Case('POST', cleanup, 409, 'owner', json={'scope': 'cache', 'public_keys': [CACHED]},
+             headers={'X-MC-Radio': 'ab' * 32}, check=code('radio_changed')),
+        Case('POST', cleanup, 503, 'owner', json={'scope': 'all', 'public_keys': [CACHED]}),
         # -- saved paths --------------------------------------------------------------
         Case('GET', paths, 200, 'viewer', setup=_contacts, url=f'{kosu}/paths',
              check=lambda ctx, b: [(p['path'], p['hash_size'], p['label'], p['primary'])

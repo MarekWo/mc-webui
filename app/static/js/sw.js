@@ -6,6 +6,7 @@ const ASSETS_TO_CACHE = [
     '/static/js/app.js',
     '/static/js/dm.js',
     '/static/js/contacts.js',
+    '/static/js/contact-cleanup.js',
     '/static/js/message-utils.js',
     '/static/js/filter-utils.js',
     '/static/js/geo-utils.js',

@@ -469,11 +469,17 @@ SCHEMAS = {
                    'the result; not_tried for what was left out'},
         'public_key': {'type': 'string', 'description': 'contacts.approve: the contact'},
         'outcome': {'type': 'string', 'description': 'contacts.approve: as in the result'},
+        'phase': {'type': 'string', 'description': 'contacts.cleanup: backup, then delete'},
+        'deleted': {'type': 'integer', 'description': 'contacts.cleanup: contacts deleted so far'},
+        'failed': {'type': 'integer', 'description': 'contacts.cleanup: contacts not deleted so far'},
     }, required=[], description='One step of an operation; the members depend on the kind'),
     'OperationProgress': obj({**OPERATION_FIELDS, 'info': ref('OperationProgressInfo')},
                              description='The operation of an operation.progress frame '
                              '(GET /ws): only there it has info'),
-    'OperationWithResult': obj({**OPERATION_FIELDS, 'result': {
+    'OperationWithResult': obj({**OPERATION_FIELDS, 'progress': {
+        **nullable(ref('OperationProgressInfo')), 'description': 'Revision 14 (feature '
+        'operations.progress): the info of its last operation.progress; also of a cancelled '
+        'one. Null when it made none; absent on a 202'}, 'result': {
         'nullable': True, 'description': 'Kind-specific; null unless succeeded, absent on '
         'a 202'}}, required=list(OPERATION_FIELDS)),
     'OperationEnvelope': obj({'operation': ref('Operation')}),
@@ -985,6 +991,7 @@ PATHS[f'{V1}/ws'] = {'get': {
 from app.api.v1 import openapi_messages  # noqa: E402,F401  (adds its schemas and operations)
 from app.api.v1 import openapi_channels  # noqa: E402,F401
 from app.api.v1 import openapi_contacts  # noqa: E402,F401
+from app.api.v1 import openapi_cleanup  # noqa: E402,F401
 from app.api.v1 import openapi_device  # noqa: E402,F401
 from app.api.v1 import openapi_search  # noqa: E402,F401
 from app.api.v1 import openapi_repeaters  # noqa: E402,F401

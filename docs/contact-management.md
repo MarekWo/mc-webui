@@ -304,19 +304,15 @@ If you ever need to know whether a contact is on the device or only in the cache
 
 ## Interaction With Auto-Cleanup
 
-**Auto-Cleanup** (configured at the bottom of the Contact Management page) operates on **device contacts only**. It never touches cache contacts or the ignored/blocked flags. The reasoning is straightforward:
+The **nightly cleanup** (at the bottom of the Contact Management page) works by default on **device contacts** only: they leave the radio and stay in the cache. Device contacts consume a limited resource (the 350 slots), so pruning them has a tangible benefit; cache contacts are cheap. Since 3.0 it can also forget cache contacts if you choose that. Forgetting an ignored contact ends the ignoring; blocked contacts are never deleted.
 
-- Device contacts consume a limited resource (the 350 slots). Pruning them has a tangible benefit.
-- Cache contacts are cheap; leaving them around costs nothing.
-- Ignored / blocked contacts represent explicit user decisions — they shouldn't be deleted silently.
+### Recommended nightly cleanup configuration
 
-### Recommended Auto-Cleanup configuration
-
-- **Types:** tick **REP**, **ROOM**, and optionally **SENS**. Leave **COM** unticked so that people you've talked to aren't removed automatically.
-- **Date Field:** **Last Advert** (more reliable than Last Modified).
-- **Days of Inactivity:** **30** is a good default; raise it if you have a quiet mesh.
+- **Which contacts:** **On the radio**.
+- **Types:** tick **REP**, **ROOM**, and optionally **SENS**. Leave **COM** unticked so that people you have met aren't removed automatically.
+- **Not heard for more than (days):** **30** is a good default; raise it if you have a quiet mesh.
 - **Hour:** pick an hour when the app is not busy (e.g., 03:00 local time).
-- **Protected contacts:** mark any repeater, room, or companion you never want touched as Protected — Auto-Cleanup will skip them.
+- **Protected contacts:** mark any repeater, room, or companion you never want touched as Protected. Contacts with messages, My Repeaters, repeaters in saved paths and rooms you use are kept without that.
 
 Combined with Auto-ignore, this keeps your device hovering at a healthy contact count without you thinking about it. Adverts you never interact with flow into the ignored cache; device contacts that go quiet for 30+ days roll off automatically; everything you actively use stays put.
 
@@ -368,10 +364,6 @@ Both features operate on the **cache** (pending or newly arrived adverts in the 
 **Q: Can I still use `@mentions` for cache contacts?**
 
 Yes. `@mentions` autocompletes against the full database, including cache-only contacts. This is one of the main reasons the cache exists.
-
-**Q: What's the difference between "Last Advert" and "Last Modified" in the Cleanup tool?**
-
-**Last Advert** is the timestamp of the most recent advertisement received from the contact — it's the most honest signal that a node is still alive. **Last Modified** reflects when anything about the contact record changed (including path updates from your own actions), so it can be misleading. Prefer Last Advert unless you have a specific reason not to.
 
 **Q: Can I block a contact by name pattern rather than a specific key?**
 

@@ -1,4 +1,4 @@
-"""Database file backups taken before a schema migration (R4).
+"""Database file backups taken before a schema migration (R4) or a contact cleanup (T30).
 
 The SQLite backup API reads through a connection, so rows still sitting in
 the WAL are included. Pre-migrate backups go next to the nightly ones in
@@ -27,6 +27,8 @@ logger = logging.getLogger(__name__)
 
 PRE_MIGRATE_MARK = '.pre-v'
 PRE_MIGRATE_KEEP = 3
+PRE_CLEANUP_MARK = '.pre-cleanup'
+PRE_CLEANUP_KEEP = 3
 PART = '.part'
 _HEADER = 100            # the SQLite header; its counters differ in a backup
 
@@ -74,15 +76,39 @@ def pre_migrate_backup(db_path: Path, backup_dir: Path, to_version: int,
         logger.warning(f'Backup before database upgrade to schema v{to_version}: '
                        f'the one of an earlier start still equals the database: {same}')
         return same
+    dest = _take(db_path, backup_dir, f'{PRE_MIGRATE_MARK}{to_version:04d}',
+                 'the database upgrade')
+    logger.warning(f'Backup before database upgrade to schema v{to_version}: {dest}')
+
+    _rotate(db_path, backup_dir, to_version, keep)
+    return dest
+
+
+def pre_cleanup_backup(db_path: Path, backup_dir: Path, keep: int = PRE_CLEANUP_KEEP) -> Path:
+    """Back up ``db_path`` before contacts are deleted in bulk (T30). The newest
+    ``keep`` stay, and no longer than the nightly backups do."""
+    db_path, backup_dir = Path(db_path), Path(backup_dir)
+    backup_dir.mkdir(parents=True, exist_ok=True)
+    dest = _take(db_path, backup_dir, PRE_CLEANUP_MARK, 'the contact cleanup')
+    logger.info(f'Backup before a contact cleanup: {dest}')
+    mine = sorted(backup_dir.glob(f'{db_path.stem}.*{PRE_CLEANUP_MARK}.db'),
+                  key=lambda p: p.name, reverse=True)
+    for old in mine[keep:]:
+        _remove(old, 'old')
+    return dest
+
+
+def _take(db_path: Path, backup_dir: Path, mark: str, before: str) -> Path:
+    """One complete backup ``<stem>.<now><mark>.db``, or none."""
     needed = _needed_bytes(db_path)
     free = shutil.disk_usage(backup_dir).free
     if free < needed:
         raise InsufficientSpace(
-            f'Not enough free space in {backup_dir} for a backup before the database upgrade: '
+            f'Not enough free space in {backup_dir} for a backup before {before}: '
             f'need {needed // 2**20 + 1} MB, have {free // 2**20} MB')
 
     stamp = datetime.now().strftime('%Y-%m-%d_%H%M%S')
-    dest = backup_dir / f'{db_path.stem}.{stamp}{PRE_MIGRATE_MARK}{to_version:04d}.db'
+    dest = backup_dir / f'{db_path.stem}.{stamp}{mark}.db'
     part = dest.with_name(dest.name + PART)
     try:
         backup_to(db_path, part)
@@ -92,9 +118,6 @@ def pre_migrate_backup(db_path: Path, backup_dir: Path, to_version: int,
             if left.exists():
                 _remove(left, 'unfinished')
         raise
-    logger.warning(f'Backup before database upgrade to schema v{to_version}: {dest}')
-
-    _rotate(db_path, backup_dir, to_version, keep)
     return dest
 
 

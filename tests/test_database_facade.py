@@ -9,6 +9,7 @@ PUBLIC_METHODS = {
     'claim_ack',
     'get_blocked_contacts',
     'record_pending_changed',
+    'cleanup_facts', 'forget_contacts', 'pre_cleanup_backup',       # T30
     'set_contact_out_path',
     'set_contact_state',
     'add_contact_path',

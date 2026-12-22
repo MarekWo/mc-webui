@@ -8,7 +8,8 @@ import json
 import logging
 from typing import Optional, List, Dict, Tuple
 
-from app.geo import is_valid_contact_type, sanitize_contact_latlon
+from app.domain.contact_cleanup import Facts, Node, hops_of
+from app.geo import advert_position, is_valid_contact_type, sanitize_contact_latlon
 
 from app.storage.connection import ConnectionProvider
 
@@ -187,6 +188,43 @@ class ContactRepository:
             )
             cursor = conn.execute("DELETE FROM contacts WHERE public_key = ?", (pk,))
             return cursor.rowcount > 0
+
+    def cleanup_facts(self, keys: Optional[List[str]] = None) -> Facts:
+        """What the cleanup rules need (app/domain/contact_cleanup.py), in one
+        read: every contact, or only ``keys`` (at most some hundred). A date
+        SQLite cannot read is None. ``on_device`` is what is stored; days are
+        days of the server's time zone."""
+        where = f"WHERE public_key IN ({','.join('?' * len(keys))})" if keys is not None else ''
+        with self._connect() as conn:
+            def column(sql):
+                return frozenset(r[0] for r in conn.execute(sql).fetchall())
+            rows = conn.execute(f"""
+                SELECT public_key, name, type, source, is_protected, adv_lat, adv_lon,
+                       CAST(last_advert AS INTEGER) AS advert,
+                       CAST(strftime('%s', first_seen) AS INTEGER) AS first_ts,
+                       CAST(strftime('%s', last_seen) AS INTEGER) AS last_ts,
+                       date(first_seen, 'localtime') = date(last_seen, 'localtime')
+                           AND date(last_seen, 'localtime') < date('now', 'localtime') AS one_day
+                FROM contacts {where}""", tuple(keys or ())).fetchall()
+            paths = conn.execute("SELECT DISTINCT path_hex, hash_size FROM contact_paths").fetchall()
+            facts = Facts(
+                now=conn.execute("SELECT CAST(strftime('%s', 'now') AS INTEGER)").fetchone()[0],
+                with_messages=column("SELECT DISTINCT contact_pubkey FROM direct_messages "
+                                     "WHERE contact_pubkey IS NOT NULL"),
+                my_repeaters=column("SELECT lower(public_key) FROM repeaters"),
+                rooms=column("SELECT public_key FROM rooms"),
+                blocked=column("SELECT public_key FROM blocked_contacts"),
+                ignored=column("SELECT public_key FROM ignored_contacts"),
+                hops=hops_of((r[0], r[1]) for r in paths))
+        for r in rows:
+            position = advert_position(r['adv_lat'], r['adv_lon'])
+            facts.nodes.append(Node(
+                public_key=r['public_key'], name=r['name'] or '', type=r['type'] or 0,
+                on_device=r['source'] == 'device', first_seen=r['first_ts'],
+                last_seen=r['last_ts'], last_advert=r['advert'], one_day=bool(r['one_day']),
+                position=None if position[0] is None else position,
+                protected=bool(r['is_protected'])))
+        return facts
 
     def downgrade_stale_device_contacts(self, active_device_keys: set) -> int:
         """Downgrade contacts marked 'device' that are no longer on the device."""

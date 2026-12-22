@@ -1012,14 +1012,6 @@ function setupEventListeners() {
         }
     });
 
-    // Cleanup contacts button (only exists on contact management page)
-    const cleanupBtn = document.getElementById('cleanupBtn');
-    if (cleanupBtn) {
-        cleanupBtn.addEventListener('click', function() {
-            cleanupContacts();
-        });
-    }
-
     // Track user scrolling and show/hide scroll-to-bottom button
     const container = document.getElementById('messagesContainer');
     const scrollToBottomBtn = document.getElementById('scrollToBottomBtn');
@@ -3446,43 +3438,6 @@ document.addEventListener('DOMContentLoaded', () => {
     loadChatSettings();
     loadUiSettings();
 });
-
-/**
- * Cleanup inactive contacts
- */
-async function cleanupContacts() {
-    const hours = parseInt(document.getElementById('inactiveHours').value);
-
-    if (!confirm(t('contacts.cleanup.confirm', { hours }))) {
-        return;
-    }
-
-    const btn = document.getElementById('cleanupBtn');
-    btn.disabled = true;
-
-    try {
-        const response = await fetch('/api/contacts/cleanup', {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json'
-            },
-            body: JSON.stringify({ hours: hours })
-        });
-
-        const data = await response.json();
-
-        if (data.success) {
-            showNotification(data.message, 'success');
-        } else {
-            showNotification(t('contacts.cleanup.failed', { error: data.error }), 'danger');
-        }
-    } catch (error) {
-        console.error('Error cleaning contacts:', error);
-        showNotification(t('contacts.cleanup.error'), 'danger');
-    } finally {
-        btn.disabled = false;
-    }
-}
 
 /**
  * Execute a special device command (advert, floodadv, etc.)

@@ -62,7 +62,7 @@ def get_operation(op_id):
         # Started by a 2.x route (operations.run): its result is that route's
         # answer and was not redacted for storage (repeater CLI and login
         # replies), so only operations started here carry one.
-        result['result'] = None
+        result['result'] = result['progress'] = None
     return jsonify({'operation': result})
 
 

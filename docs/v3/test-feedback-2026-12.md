@@ -396,6 +396,10 @@ all changes of this batch are done.
   (`message.resend` has its own `not_found`), with a note in the spec.
   Ideas, not decided: a hint above the message field before typing; an offer
   to restore contacts to the radio after a board swap.
+  Server part done (2026-12-22, revision 14, feature `dm.not_on_device`): 409
+  `not_on_device`, nothing sent, the `client_id` stays free for a repeat after
+  a push. Room posts get it too (same send path). The 2.x route keeps its 404
+  and its readable text.
 - **T28 (app) repeater screen: a failed button keeps its name.** After a
   failure "Pobierz stan" turns into "Spróbuj ponownie", so one can't tell what
   would be retried. The same for telemetry, owner and version, clock and any
@@ -441,3 +445,24 @@ all changes of this batch are done.
     cancellable operation with progress, after a database backup. One filter
     engine on the server for `/api/v1`, the web page and the nightly job.
     Warn that a forgotten repeater shows as a hash in routes until heard again.
+  - *Server and web UI done* (2026-12-22, revision 14, features
+    `contacts.cleanup`, `contacts.cleanup.nightly` (GET/PATCH
+    `/contacts/cleanup/settings`) and `operations.progress`): rules in
+    `app/domain/contact_cleanup.py`, the rest in
+    `app/services/contact_cleanup.py`; `POST /api/v1/contacts/cleanup/preview`,
+    then `POST /api/v1/contacts/cleanup` with the keys (operation, backup
+    first, exclusions checked again inside the delete). The 2.x routes
+    `preview-cleanup` and `cleanup` are gone. On a copy of the test server's
+    database (6440 contacts, throwaway container): a preview takes 0.3 s, the
+    delete of cached contacts runs at about 330 a second.
+  - *Added to the scope:* blocked contacts are kept back too, since forgetting
+    one would unblock it. Ignored ones are deleted, with a warning. "Heard on
+    one day only" leaves out contacts first heard today.
+  - *Not kept back:* favourites, and contacts that only have saved paths of
+    their own. To decide if that is wanted.
+  - *Nightly job, settings of 2.x:* `last_advert` goes on with both
+    conditions (the old date and `last_seen`) until the filters are saved
+    again, so it never deletes more than before; `lastmod` (failed every
+    night) and settings without days are switched off with a note on the page.
+    The job now has its own copy of the filters: editing the form no longer
+    changes what goes at night.

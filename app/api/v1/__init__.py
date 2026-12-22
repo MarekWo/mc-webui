@@ -19,6 +19,7 @@ from app.api.v1 import sending  # noqa: E402,F401
 from app.api.v1 import message_details  # noqa: E402,F401
 from app.api.v1 import channels  # noqa: E402,F401
 from app.api.v1 import contacts  # noqa: E402,F401
+from app.api.v1 import contact_cleanup  # noqa: E402,F401  (revision 14)
 from app.api.v1 import operations  # noqa: E402,F401
 from app.api.v1 import ws  # noqa: E402,F401
 from app.api.v1 import notifications  # noqa: E402,F401

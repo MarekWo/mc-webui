@@ -80,7 +80,7 @@ All paths are same-site; open them through the sign-in (`next=`), or directly on
 | Path Analyzer, one message | `/path-analyzer?hash=<packet_hash>&path=<hex path>` | viewer | opens the map with that message and echo; looks back up to 30 days. `path` optional (shortest echo) |
 | My Repeaters | `/repeaters` | viewer (login owner) | - |
 | Repeater management | `/repeaters/manage?pubkey=<64 hex>` | owner | `tool=status\|telemetry\|neighbors\|cli\|settings\|regions\|actions` opens that pane after login (admin-only tools need an admin login) |
-| Contact management | `/contacts/manage` | viewer | `section=cleanup` scrolls to contact cleanup with its filters open |
+| Contact management | `/contacts/manage` | viewer | `section=cleanup` scrolls to contact cleanup with its filters open (native in apps since revision 14, features `contacts.cleanup` and `contacts.cleanup.nightly`) |
 | Pending contacts | `/contacts/pending` | viewer | - |
 | Existing contacts | `/contacts/existing` | viewer | `sort=`, `order=` |
 | Analyzer templates | `/?open=settings&tab=analyzer` | owner to change | - |
