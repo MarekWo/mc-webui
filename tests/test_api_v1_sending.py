@@ -51,10 +51,21 @@ def test_dm_send_returns_the_stored_message(v1, device, db):
         task.cancel()
 
 
-def test_dm_to_a_contact_not_on_the_radio_is_404(v1):
-    resp = v1.post(f'/api/v1/conversations/d:{PK}/messages', json={'text': 'psst'})
-    assert resp.status_code == 404
-    assert resp.get_json()['error']['code'] == 'not_found'
+def test_dm_to_a_contact_not_on_the_radio(v1, device):
+    """T27: 409 not_on_device, nothing sent; the same client_id goes out once
+    the contact is there. An unknown contact stays a 404."""
+    body = {'text': 'psst', 'client_id': 'aaaabbbb-1'}
+    resp = v1.post(f'/api/v1/conversations/d:{PK}/messages', json=body)
+    assert resp.status_code == 409
+    assert resp.get_json()['error']['code'] == 'not_on_device'
+    assert device.commands.calls == []
+    resp = v1.post(f"/api/v1/conversations/d:{'9' * 64}/messages", json=body)
+    assert resp.status_code == 404 and resp.get_json()['error']['code'] == 'not_found'
+    device.mc.add(contact(PK))
+    resp = v1.post(f'/api/v1/conversations/d:{PK}/messages', json=body)
+    assert resp.status_code == 201, resp.get_json()
+    for task in list(device.dm.direct._retry_tasks.values()):
+        task.cancel()
 
 
 def test_bad_bodies(v1):

@@ -159,7 +159,7 @@ class TestKeyPrefix:
         result = dm.send_dm(key, TEXT)
 
         assert result['success'] is False
-        assert result['error_kind'] == 'not_found'
+        assert result['error_kind'] == 'not_on_device'
         assert result['error'].startswith('Contact not on device.')
         assert dm.mc.commands.sent == []
         assert dm._retry_tasks == {}

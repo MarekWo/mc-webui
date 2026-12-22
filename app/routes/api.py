@@ -2664,7 +2664,7 @@ def get_dm_messages():
 _DM_SEND_ERROR_STATUS = {
     'invalid': 400,
     'ambiguous': 400,
-    'not_found': 404,
+    'not_on_device': 404,       # /api/v1 answers 409 (T27); 2.x keeps its status
     'not_connected': 503,
 }
 

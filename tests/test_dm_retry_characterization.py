@@ -136,7 +136,7 @@ class TestSendDm:
         result = device.dm.send_dm(PUB, TEXT)
         assert result == {'success': False,
                           'error': f'Contact not on device. Re-add {PUB[:12]}... via Contacts page.',
-                          'error_kind': 'not_found'}
+                          'error_kind': 'not_on_device'}
         assert device.commands.calls == []
         assert db.get_dm_by_id(1) is None
 

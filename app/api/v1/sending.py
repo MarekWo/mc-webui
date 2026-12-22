@@ -17,7 +17,8 @@ if that still holds (409 radio_changed).
 A failed send raises what app/api/v1/errors.py maps: 503 not connected,
 504 radio_timeout no answer (the message may still have gone out), 504
 scope_timeout no answer to the region command before it (nothing was sent),
-502 refused by the radio, 404 an unknown recipient, 400 a bad text. A reply in a
+502 refused by the radio, 404 an unknown recipient, 409 not_on_device a
+contact the radio does not hold (T27), 400 a bad text. A reply in a
 prefix conversation (d:<12 hex>) goes to the one contact of the radio with that
 prefix, whose conversation the earlier DMs join; 404 recipient_unknown when the
 radio has none. A room post (R18) is 409
@@ -35,6 +36,7 @@ from app.auth.guard import client_ip, current_principal, current_role
 from app.auth.service import principal_key
 from app.domain.messages import check_text
 from app.radio.commands import NotConnected, RadioRejected, RadioTimeout
+from app.services.contact_admin import NotOnDevice
 from app.services.conversations import (DM_OWNER_ONLY, ROOM_TYPE, ConversationService, is_prefix,
                                         may_dm, parse_conversation, recipient_type,
                                         resolve_prefix_recipient)
@@ -70,7 +72,7 @@ def _raise_for(result: dict) -> None:
             raise NotSent(ScopeTimeout(text) if kind == 'timeout' else issued[kind](text))
         raise issued[kind](text)
     failures = {'not_connected': NotConnected, 'radio_changed': RadioChanged,
-                'not_found': LookupError, 'ambiguous': ValueError, 'invalid': ValueError,
+                'not_found': LookupError, 'not_on_device': NotOnDevice, 'ambiguous': ValueError, 'invalid': ValueError,
                 'not_resendable': NotResendable, 'firmware': FirmwareTooOld}
     if kind in failures:
         raise NotSent(failures[kind](text))

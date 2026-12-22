@@ -134,7 +134,7 @@ class DirectMessagingService(RadioService):
             return None, {'success': False, 'error_kind': 'ambiguous',
                           'error': self._radio._ambiguous_prefix_error(key, len(matches))}
         # Contact must exist on device to send DM
-        return None, {'success': False, 'error_kind': 'not_found',
+        return None, {'success': False, 'error_kind': 'not_on_device',
                       'error': (f'Contact not on device. '
                                 f'Re-add {(key or "").strip().lower()[:12]}... '
                                 f'via Contacts page.')}
@@ -147,7 +147,7 @@ class DirectMessagingService(RadioService):
         must not repeat the previous one's (R18, the room's replay guard).
 
         A failure carries error_kind, so a route can answer with the right
-        status without parsing the text: 'not_connected', 'not_found' and
+        status without parsing the text: 'not_connected', 'not_on_device' and
         'ambiguous' (the recipient), 'timeout' and 'device' (the radio's
         reply), 'exception'.
 
