@@ -494,3 +494,6 @@ switch it on again. The demo disk is 6.9 GB; the build filled it once.
   the web tools list if it is offered there. Marek's yes, 2026-12-22.
   Also waiting for the next release: guide fix b92bdac on mc-app
   `feat/t27-t30-batch`, committed and published, not pushed.
+
+Demo box: the nightly contact cleanup stays off (Marek, 2026-12-22): more
+contacts look better on the demo map.
