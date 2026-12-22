@@ -500,6 +500,12 @@ switch it on again. The demo disk is 6.9 GB; the build filled it once.
   conversation opens and the contact has `onDevice == false`, show a hint above
   the message field with the "Wgraj do radia" action T27 added; it goes away
   once the contact is on the radio. Marek's yes, 2026-12-22.
+  Rooms get the same hint, in place of the "log in to post" banner; viewers
+  see nothing, as they cannot push.
+
+T31 and T32 are done in the app (2026-12-22, no server change): ff2b1bc and
+fff9360 on mc-app `claude/t31-t32-batch-421257` (base b92bdac), 636 tests pass.
+Not pushed, not checked on a phone; the beta waits for Marek's word.
 
 Demo box: the nightly contact cleanup stays off (Marek, 2026-12-22): more
 contacts look better on the demo map.
