@@ -485,3 +485,12 @@ Released 2026-12-22: mc-app 1.0.0-beta.22 with T27-T30 (mc-app `main`
 cleanup and settings writes. Its nightly cleanup (types 2, 3, 4, no number of
 days) was paused by the update, as designed: the owner has to set the days and
 switch it on again. The demo disk is 6.9 GB; the build filled it once.
+
+## T31-...: next batch (from 2026-12-22)
+
+- **T31 (app) hide "Porządki w kontaktach" from viewers.** A viewer (every
+  demo guest) sees the item in the Contacts menu; it opens the web page and
+  the server refuses the cleanup (403). Show it to owners only, there and in
+  the web tools list if it is offered there. Marek's yes, 2026-12-22.
+  Also waiting for the next release: guide fix b92bdac on mc-app
+  `feat/t27-t30-batch`, committed and published, not pushed.
