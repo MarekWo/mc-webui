@@ -478,3 +478,10 @@ all changes of this batch are done.
 T27-T30 checked by Marek on his phone against the test server (`v3` 502bf71,
 revision 14), 2026-12-22 batch: everything works. App side on mc-app branch
 `feat/t27-t30-batch`, not pushed; the beta waits for Marek's word.
+
+Released 2026-12-22: mc-app 1.0.0-beta.22 with T27-T30 (mc-app `main`
+550fa4e), uploaded to Play by Marek, tester guide updated. Demo box updated to
+`v3` 502bf71 (revision 14), row counts unchanged, guests still get 403 on the
+cleanup and settings writes. Its nightly cleanup (types 2, 3, 4, no number of
+days) was paused by the update, as designed: the owner has to set the days and
+switch it on again. The demo disk is 6.9 GB; the build filled it once.
