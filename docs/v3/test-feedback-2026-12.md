@@ -505,7 +505,8 @@ switch it on again. The demo disk is 6.9 GB; the build filled it once.
 
 T31 and T32 are done in the app (2026-12-22, no server change): ff2b1bc and
 fff9360 on mc-app `claude/t31-t32-batch-421257` (base b92bdac), 636 tests pass.
-Not pushed, not checked on a phone; the beta waits for Marek's word.
+Checked by Marek on his phone (dev build of fff9360), 2026-12-22: works. Not
+pushed; the beta waits for Marek's word.
 
 Demo box: the nightly contact cleanup stays off (Marek, 2026-12-22): more
 contacts look better on the demo map.
