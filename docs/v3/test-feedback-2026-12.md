@@ -432,7 +432,7 @@ all changes of this batch are done.
     180+ days: 2314. No position: 1953. 300+ km from Kraków and silent for 30+
     days: 866. First and last heard on one day: 2286. Sender clock in the
     future or before 2024: 182. Names used by several keys: 292.
-  - *Proposed, waiting for Marek:* scope (radio, app memory, both) with the
+  - *Scope, accepted by Marek 2026-12-22:* scope (radio, app memory, both) with the
     matching `delete` scopes; filters: name contains / does not contain, type,
     last heard, farther than X km from own node, no position, heard on one day
     only, same name as a newer contact. Never matched: protected contacts,
