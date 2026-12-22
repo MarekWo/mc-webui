@@ -377,3 +377,27 @@ revision bump) and the web UI tooltip `chat.msg.echo_failed_title` in
 `app/translations/en.json` / `pl.json`, e.g. "No repeater was heard
 repeating it (it may still have gone out)"; mc-app may want the same wording.
 Done in the commit after a534b45 (spec text and both tooltips, no revision bump).
+
+## T27-...: next batch (from 2026-12-22)
+
+Collected for the next mc-app beta. **No beta until Marek says so**, after
+all changes of this batch are done.
+
+- **T27 (app + server) a DM to a contact that is not on the radio.** The
+  bubble says "nie wysłano (not_found)". Diagnosed 2026-12-22 on DNL-b: Marek
+  swapped the test server's board (Heltec V4 to V3, the V4 had a high noise
+  floor); the identity moved, the contact list did not, so 20 contacts became
+  cache only (`source='advert'`). `_resolve_dm_recipient`
+  (`app/services/direct.py`) refuses correctly before sending; the message is
+  the defect. App: say the contact is not on the radio (`errNotOnDevice`
+  exists) and offer "Wgraj do radia" from the failed bubble; for older
+  servers treat `not_found` with `onDevice == false` the same. Server: answer
+  409 `not_on_device` instead of 404 `not_found`, for DM sends only
+  (`message.resend` has its own `not_found`), with a note in the spec.
+  Ideas, not decided: a hint above the message field before typing; an offer
+  to restore contacts to the radio after a board swap.
+- **T28 (app) repeater screen: a failed button keeps its name.** After a
+  failure "Pobierz stan" turns into "Spróbuj ponownie", so one can't tell what
+  would be retried. The same for telemetry, owner and version, clock and any
+  other button there. Keep the original label; the red text already says to
+  try again.
