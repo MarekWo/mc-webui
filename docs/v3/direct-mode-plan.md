@@ -1,0 +1,205 @@
+# Direct mode: mc-app connected straight to a radio
+
+- **Status:** proposed 2026-12-23, waiting for Marek's decisions (last section)
+- **Goal:** mc-app talks to a MeshCore companion radio over BLE, USB or IP, with
+  no mc-webui server, and keeps as many of the server version's good solutions
+  as a phone can carry.
+- **Builds on:** [ADR-002](adr-002-protocol-core.md) (Dart core behind
+  `MeshBackend`), [feature baseline](feature-baseline.md) (official app 1.52.0).
+- **Read for this plan:** MeshCore companion firmware 1.19.0 source, mc-webui
+  `v3` at 626e05d, mc-app `main` at afacf33 (beta.23). Nothing here has been
+  measured on hardware yet; that is stage D0.
+
+## Summary
+
+- Most of it can be done. The app's screens already go through `MeshBackend`,
+  so chats, contacts, channels, the route map and the repeater screens are
+  reused. The new work is underneath: the protocol, a local store that is no
+  longer a copy of the server's, and logic the server does today.
+- Everything on Marek's list is feasible, with limits set by the radio
+  firmware (next section).
+- The main unknown is Android: who owns the radio link while the app is in the
+  background, and whether the link survives a night. D0 answers that first.
+- What cannot be replaced is the server itself: hearing the mesh 24/7, one
+  state on several devices, and history from when the phone was away.
+
+## What the radio's firmware dictates
+
+| Fact (firmware 1.19) | Consequence for the app |
+|---|---|
+| One BLE client at a time; a new TCP client kicks the old one | The official app must be disconnected first. If the radio is the one a paired server uses, the app warns before it connects |
+| Since 1.17 some builds serve BLE and Wi-Fi together, but share one message queue and send every reply to both | A radio used by a server and a phone at once is not supported: each would take messages from the other |
+| With the phone away, messages wait in the radio's RAM: 256 in most builds, 128 in some, 16 where the build sets nothing. A reboot loses them. When full, the oldest channel message is dropped | Catch-up works, within that size. The app says so |
+| Queued messages carry SNR and hop count, but no path, no RSSI and no time of receipt | A route on the map only for messages received while connected |
+| The radio removes a message from its queue before the phone confirms it | The app stores each message before asking for the next; a link lost at that very moment can still lose one |
+| Packets over 173 bytes are not reported in the RX log (MeshCore #3022) | Long messages have no copies, no route and are missing from the observer feed. "Not heard" must not be shown for them |
+| One path per contact on the radio, overwritten whenever a new one arrives | Several paths live in the app, which writes the chosen one before each attempt, as the server does |
+| The firmware sends a DM once; retrying is the client's job | The retry engine runs on the phone, so it stops if Android kills the app. State is stored and repaired at the next connection |
+| One region scope for the whole radio | The app sets it before every send, under one lock with the send |
+| Replies carry no request number | One command at a time, through a single queue |
+| Contact deletions are not reported by an incremental sync | A full contact read now and then; about 20 s for 350 contacts over BLE on an ESP32 (estimate) |
+
+## What can be done
+
+Stage numbers refer to the plan below.
+
+### Marek's list
+
+| Wanted | Verdict | How | Stage |
+|---|---|---|---|
+| Several radios, easy switching from the start screen | Yes | A "Devices" section next to "Servers", with **+ Add device** beside **+ Add server**. One entry per radio, recognised by its public key, with one history whichever way it is connected (BLE, USB, IP). History opens without a connection | D1-D2 |
+| Mobile observer | Yes, while the radio is connected and the phone has internet | Every packet from the RX log goes to the MQTT brokers in the server's format, with the same presets; the login token is signed by the radio. Runs in the background. No packets over 173 B | D4 |
+| Same analyzers as in mc-webui | Yes | A settings library on the phone shared by all devices, filled from a paired server (see "Settings shared with mc-webui") | D3 |
+| Route of an incoming message on the map | Yes, for messages received while connected | RX log copies matched to the message; the app's route resolver and map are reused | D3 |
+| Several paths per contact, retry settings | Yes | The server's engine (current path, saved paths in turn, flood, back to the primary) ported to Dart, with the same settings screen | D3 |
+| Images and links | Yes, images need internet on the phone | Already done in the app, unchanged | D2 |
+| Search in all channels | Yes, in what this phone has stored | Full-text index in the local database | D3 |
+| Notification profiles | Yes | The server's rules (mute, mention, keyword, sender) ported; profiles can come from the server | D3 |
+| Everything the official app does | Yes, in steps; exceptions below | See the next table | D2-D6 |
+
+### Official app features
+
+| Area | Features | Stage |
+|---|---|---|
+| Connection | BLE scan, pairing with PIN, USB, IP, auto-reconnect, background, cached history without a radio | D2 |
+| Channels | Public, private, #hashtag, QR and links, region scope, mentions, drafts, unread, byte counter | D2 (scope D3) |
+| Direct messages | Delivery status, automatic retry, cancel | D2 simple, D3 full |
+| Contacts | List, favourites, details, QR and links, `meshcore://`, adverts heard, auto-add rules, per-contact permissions | D2 |
+| Own radio | Name, position, radio presets, power, path hash size, telemetry modes, adverts, reboot, battery, statistics, clock, Bluetooth PIN | D2 |
+| Map | Nodes, clustering, filters, phone position | D2 |
+| Tools | Trace, ping, discover, telemetry of contacts, resend when not heard | D3 (resend), D5 |
+| Rooms | Login, posts, read-only handling | D5 |
+| Repeaters | Login, status, telemetry, console, settings, regions, neighbours, owner, clock (paid in the official mobile app) | D5 |
+| Local-only | Wi-Fi settings of the radio, identity key export and import, factory reset, position from the phone's GPS, console of the own radio, live RX log | D5 |
+| Extras | Config import and export, internet map, line of sight, coverage, quick messages, extra map layers | D6, one by one |
+
+### Kept from the server version, beyond the official app
+
+Notification profiles, several saved paths with rotation, automatic channel
+resend, every heard copy with its route, analyzers, observer, search, quoting,
+channel favourites, share cards, contact cache larger than the radio's memory,
+ignore / block / protect, cleanup with preview, forward-only clock sync,
+repeater administration without a fee.
+
+### Not possible, or only partly
+
+| Feature | Why | What is left |
+|---|---|---|
+| Hearing the mesh while the phone is away | Nothing stores it but the radio's small queue | Queue catch-up; the home server for the rest |
+| Route, RSSI and observer data from that time | Not kept by the radio | Hop count and SNR |
+| Read state, history and settings shared by several phones | No server between them | Server mode; uploading pocket history to the server stays a later idea |
+| Full Path Analyzer, archives, diagnostics, updater, web UI | Server features | A small analyzer over the phone's own history could come in D6 |
+| "Not heard" for long messages | Firmware limit | Shown as "cannot tell" |
+| Unattended start over USB after a phone restart | Android asks for USB permission | Reconnects when the cable is plugged in |
+| iPhone | No iOS build yet | The protocol core is written to allow it |
+
+## How it is built
+
+1. **`mc_protocol`, a pure Dart package:** framing, commands, replies, packet
+   parsing and encryption, one command queue, transports behind an interface.
+   Tested against a simulated radio and recorded frames, without hardware.
+2. **Radio engine:** one per device; owns the link, the queue and the local
+   database, and runs retries, echo matching, notification rules and the
+   observer. Proposal: it lives in the foreground service's isolate, so it
+   survives the screen being closed; the UI reads the database and sends
+   commands to it. Today's design (one connection for the UI, one for the
+   service) cannot work with a radio that accepts a single client. D0 confirms
+   or rejects this.
+3. **`DirectBackend`:** the second implementation of `MeshBackend`. Ids keep the
+   same format (`c:`, `d:`, `cm:`, `dm:`).
+4. **Capabilities:** the backend says what it can do, so a screen hides or
+   explains what this connection lacks. Web UI, paired devices and viewer roles
+   disappear for a device.
+5. **Local store:** its own database per radio (keyed by public key), not an
+   extension of the server cache, which is disposable by contract. New: raw
+   packets, copies with paths, retry state, saved paths, channels, regions,
+   search index, retention. Passwords and channel keys go to secure storage.
+6. **Profiles:** devices are a separate list in the app's config, so an older
+   build still reads the servers.
+
+Libraries: `universal_ble` (BSD, all platforms), `usb_serial` (BSD, Android),
+`mqtt_client` (MIT/BSD), `pointycastle` (MIT). Rejected: `flutter_blue_plus`
+(licence terms for commercial use, ADR-001) and `meshcore_dart` (GPL-3.0, does
+not fit an MIT app).
+
+**meshcore-open** (MIT, BLE/USB/TCP, active): recommendation is **our own core**,
+with meshcore-open as a reference and a source of small, attributed pieces. Its
+connection logic is one 412 KB class tied to its own UI state and to
+`flutter_blue_plus`, while our rules already exist in Python with tests that can
+be reused as vectors.
+
+This changes two rows of ADR-002, which expected a simple retry and no observer
+in direct mode. The ADR is updated once the plan is accepted.
+
+## Settings shared with mc-webui
+
+The phone keeps one library used by all its devices: **analyzers, notification
+profiles, observer brokers, regions**. For each kind the user picks:
+
+- **Own:** edited on the phone.
+- **From a server:** choose a paired server; the app copies its settings and
+  refreshes them whenever that server is reachable. One way, the server wins,
+  read-only on the phone. Unlinking keeps the last copy.
+
+Existing API is enough, with no server change. One exception by design: the
+server never gives out broker passwords, so a broker with a password needs it
+typed once; the presets log in with a token signed by the radio and need none.
+
+Separately, a one-time **"copy to this radio"** from a server: channels with
+their keys and regions (owner only), chosen contacts and their saved paths.
+
+Two-way sync is left out: it needs conflict rules and server work, for settings
+that rarely change.
+
+## Stages
+
+Sizes compare the stages with each other (S, M, L). Each ends with something to
+try on a phone.
+
+| Stage | Content | Size | Done when |
+|---|---|---|---|
+| **D0 Trial** | Throwaway app: BLE, USB and IP on two phones; the link held by the background service overnight; reconnect after leaving range, after a radio restart and after swiping the app away; losses in the RX log; largest BLE frame | S | A written go / no-go and a decision on who owns the link |
+| **D1 Foundations** | `mc_protocol` with the simulated radio; device profiles; common session for server and device; capabilities; local database | L | All existing tests pass, servers behave as before, a scripted conversation runs against the simulated radio |
+| **D2 Everyday use** | Start screen with both buttons; add over BLE, USB, IP; contacts, channels, messages, simple retry, map, own radio settings, images and links; notifications (all / mute) in the background | L | **First beta:** a day of normal use instead of the official app |
+| **D3 Our advantages** | Copies and routes on the map, several paths and the full retry, channel resend, region scope, search, notification profiles, analyzers, settings from the server | L | The same message shows the same route in mc-app and in mc-webui |
+| **D4 Mobile observer** | RX log to MQTT, presets, signed token, status, counters, background work, data and battery use measured | M | Packets visible on a public analyzer during a walk with the screen off |
+| **D5 Full parity** | Rooms, repeaters, trace, ping, discover, telemetry, local-only functions, live RX log | L | Every row of the baseline is done or listed as an exception |
+| **D6 Extras** | Cleanup, config import and export, offline maps, line of sight, several radios connected at once, Windows and Linux | item by item | Chosen after D5 |
+
+D4 needs D3's packet handling. D5 needs only D2, so it can run alongside D3 or D4
+if they touch different files. The start of D2 depends on D0's answer.
+
+### Working method
+
+- Work lands on mc-app `main` in small steps with **+ Add device** switched off,
+  so betas for the server mode continue and no long-lived branch drifts away.
+  Bluetooth and USB permissions stay in the dev flavour until D2 ships.
+- One mc-app session at a time per area; D1 is not split between sessions.
+- D2 needs a new Google Play declaration (foreground service type
+  `connectedDevice`) with a **video of pairing and connecting inside the app**,
+  recorded by Marek.
+- Android shows one permanent notification for the service, for servers and
+  radios together.
+
+### Main risks
+
+| Risk | Answer |
+|---|---|
+| The phone's system kills the link in the background (Samsung did that to the notification service without the battery exemption) | D0 measures it first; same exemption; reconnect and queue catch-up |
+| BLE frames of 174-176 bytes cut on ESP32 (suspected from the source) | Measured in D0 |
+| Retry interrupted halfway leaves a wrong path on the radio | Stored state, repaired at the next connection, as on the server |
+| A phone observer reports under the wrong region when travelling | IATA code set per device, shown on the screen, observer off by default |
+| Rules drift apart between Python and Dart | Shared test vectors exported from the Python tests |
+| Firmware changes the protocol | Version read at connection; unknown frames are logged, never fatal |
+
+## Decisions needed
+
+| # | Question | Recommendation |
+|---|---|---|
+| 1 | Direct mode before or after a production 1.0? | Put 1.0 (server mode) into production first or alongside; direct mode ships as 1.1. D0 and D1 do not disturb the release work |
+| 2 | Several radios connected at the same time? | At first one connected radio, next to any number of servers; the engine is built per device, so more can follow in D6 |
+| 3 | Settings from mc-webui: one-way from the server, or two-way? | One-way |
+| 4 | meshcore-open (roadmap decision 5) | Own core, their code as a reference |
+| 5 | Order after D3: observer first, or full parity first? | Observer (D4): it is smaller, and neither the official app's changelog nor meshcore-open's code shows one (checked 2026-12-23) |
+
+For D0 also: which radios are available for BLE and USB, and with which firmware.

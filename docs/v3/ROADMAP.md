@@ -62,7 +62,7 @@ mc-app stays on Play testing until the features that set mc-webui apart are reac
 
 Later, native if wanted: the full Path Analyzer (with the analysis moved to the server), full repeater administration, ACL and room administration (no web UI screens exist), live packet view, telemetry history.
 
-**Direct mode (1.x) is coming:** USB / BLE / Wi-Fi radios attached to the phone. Native features must keep going through the `MeshBackend` interface, so direct mode can serve them from local data. Hybrid screens are server-only by nature. That is acceptable for history-based tools (full Path Analyzer, observer, archives), but a feature needed without a server must be native.
+**Direct mode (1.x) is coming** (plan proposed 2026-12-23, decisions pending: [direct-mode-plan.md](direct-mode-plan.md)): USB / BLE / Wi-Fi radios attached to the phone. Native features must keep going through the `MeshBackend` interface, so direct mode can serve them from local data. Hybrid screens are server-only by nature. That is acceptable for history-based tools (full Path Analyzer, observer, archives), but a feature needed without a server must be native.
 
 ## Planned after 1.0: native versions of what 1.0 may leave to the web UI view
 
