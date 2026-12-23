@@ -1,7 +1,10 @@
 # ADR-002: Where the MeshCore protocol core lives
 
 - **Status:** accepted by Marek on 2026-11-27. Question 2 (stance on
-  meshcore-open) stays open until the direct-mode spike
+  meshcore-open) decided 2026-12-23: own core, their MIT code as a reference
+- **Amended 2026-12-23** by the [direct mode plan](direct-mode-plan.md): direct
+  mode gets the full DM retry with several saved paths, and an observer (MQTT)
+  on the phone; the table below shows the original decision
 - **Date:** 2026-11-27
 - **Stage:** 0
 - **Depends on:** ADR-001 (Flutter)

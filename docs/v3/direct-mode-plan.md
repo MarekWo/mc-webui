@@ -1,6 +1,6 @@
 # Direct mode: mc-app connected straight to a radio
 
-- **Status:** proposed 2026-12-23, waiting for Marek's decisions (last section)
+- **Status:** accepted by Marek on 2026-12-23 with all five recommendations (last section)
 - **Goal:** mc-app talks to a MeshCore companion radio over BLE, USB or IP, with
   no mc-webui server, and keeps as many of the server version's good solutions
   as a phone can carry.
@@ -129,7 +129,7 @@ connection logic is one 412 KB class tied to its own UI state and to
 be reused as vectors.
 
 This changes two rows of ADR-002, which expected a simple retry and no observer
-in direct mode. The ADR is updated once the plan is accepted.
+in direct mode; the ADR carries a note.
 
 ## Settings shared with mc-webui
 
@@ -192,9 +192,9 @@ if they touch different files. The start of D2 depends on D0's answer.
 | Rules drift apart between Python and Dart | Shared test vectors exported from the Python tests |
 | Firmware changes the protocol | Version read at connection; unknown frames are logged, never fatal |
 
-## Decisions needed
+## Decisions (accepted 2026-12-23)
 
-| # | Question | Recommendation |
+| # | Question | Decision |
 |---|---|---|
 | 1 | Direct mode before or after a production 1.0? | Put 1.0 (server mode) into production first or alongside; direct mode ships as 1.1. D0 and D1 do not disturb the release work |
 | 2 | Several radios connected at the same time? | At first one connected radio, next to any number of servers; the engine is built per device, so more can follow in D6 |
@@ -202,4 +202,4 @@ if they touch different files. The start of D2 depends on D0's answer.
 | 4 | meshcore-open (roadmap decision 5) | Own core, their code as a reference |
 | 5 | Order after D3: observer first, or full parity first? | Observer (D4): it is smaller, and neither the official app's changelog nor meshcore-open's code shows one (checked 2026-12-23) |
 
-For D0 also: which radios are available for BLE and USB, and with which firmware.
+Open for D0: which radios are available for BLE and USB, and with which firmware.

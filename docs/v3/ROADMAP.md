@@ -62,7 +62,7 @@ mc-app stays on Play testing until the features that set mc-webui apart are reac
 
 Later, native if wanted: the full Path Analyzer (with the analysis moved to the server), full repeater administration, ACL and room administration (no web UI screens exist), live packet view, telemetry history.
 
-**Direct mode (1.x) is coming** (plan proposed 2026-12-23, decisions pending: [direct-mode-plan.md](direct-mode-plan.md)): USB / BLE / Wi-Fi radios attached to the phone. Native features must keep going through the `MeshBackend` interface, so direct mode can serve them from local data. Hybrid screens are server-only by nature. That is acceptable for history-based tools (full Path Analyzer, observer, archives), but a feature needed without a server must be native.
+**Direct mode (1.x) is coming** (plan accepted 2026-12-23, stages D0-D6, ships as 1.1 after or alongside the server-mode 1.0: [direct-mode-plan.md](direct-mode-plan.md)): USB / BLE / Wi-Fi radios attached to the phone. Native features must keep going through the `MeshBackend` interface, so direct mode can serve them from local data. Hybrid screens are server-only by nature. That is acceptable for history-based tools (full Path Analyzer, observer, archives), but a feature needed without a server must be native.
 
 ## Planned after 1.0: native versions of what 1.0 may leave to the web UI view
 
@@ -85,7 +85,7 @@ Unchanged: a map tile provider with an SLA is needed before a public 1.0. Full r
 - Every v3 stage session works on `v3`, not `dev` — the project CLAUDE.md says
   `dev`, so stage briefs name the branch explicitly.
 
-## Decisions from stage 0 (row 5 is open and blocks nothing before 1.x)
+## Decisions from stage 0
 
 Each ADR ends with its own questions. The ones that blocked later stages:
 
@@ -95,7 +95,7 @@ Each ADR ends with its own questions. The ones that blocked later stages:
 | 2 | Background notifications in 1.0 | Foreground service holding a WebSocket to the user's server; UnifiedPush/ntfy opt-in later; no FCM unless iOS forces it (row 3). **Foreground service accepted 2026-12-01, on condition of the phone measurement, which is the first work of stage 4** | [001](adr-001-client-tech-stack.md) | stages 3, 4 |
 | 3 | Is a Google/Firebase dependency ever acceptable? Will mc-app ever be commercial? | No Google services in the Android app; the iOS push path stays open for the iOS stage. Commercial use is assumed possible, so no library limited for for-profit use. **Accepted 2026-12-01** | [001](adr-001-client-tech-stack.md) | stage 4 |
 | 4 | Protocol core | Python stays on the server; a Dart core is added in the app for direct mode; one client-side `MeshBackend` interface and one local data model. **Accepted 2026-11-27** | [002](adr-002-protocol-core.md) | stages 1, 3 |
-| 5 | Stance on meshcore-open (MIT Flutter client): reuse code, contribute, or independent | Decide at the direct-mode spike, not before 1.0 | [002](adr-002-protocol-core.md) | 1.x |
+| 5 | Stance on meshcore-open (MIT Flutter client): reuse code, contribute, or independent | Own Dart core; meshcore-open (MIT) as a reference and a source of small, attributed pieces. **Accepted 2026-12-23** | [002](adr-002-protocol-core.md) | 1.x |
 | 6 | Auth model | Single-owner server, per-device tokens, QR pairing, owner password for the web UI, `owner`/`viewer` roles. **Accepted 2026-11-27** | [003](adr-003-server-api-auth.md) | stages 1, 3 |
 | 7 | Multi-user server (household / club) in 3.0? | No. **Accepted 2026-11-27** | [003](adr-003-server-api-auth.md) | stage 3 |
 | 8 | API and realtime | `/api/v1` with OpenAPI, cursor-based sync feed, plain WebSocket; Socket.IO retired after the web UI migrates. **Accepted 2026-11-27** | [003](adr-003-server-api-auth.md) | stages 1, 3 |
