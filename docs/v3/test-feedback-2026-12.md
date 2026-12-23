@@ -505,8 +505,13 @@ switch it on again. The demo disk is 6.9 GB; the build filled it once.
 
 T31 and T32 are done in the app (2026-12-22, no server change): ff2b1bc and
 fff9360 on mc-app `claude/t31-t32-batch-421257` (base b92bdac), 636 tests pass.
-Checked by Marek on his phone (dev build of fff9360), 2026-12-22: works. Not
-pushed; the beta waits for Marek's word.
+Checked by Marek on his phone (dev build of fff9360), 2026-12-22: works.
+
+mc-app 1.0.0-beta.23 (versionCode 29) with T31, T32 and the guide fix b92bdac:
+mc-app `main` afacf33, pushed 2026-12-23, 636 tests pass. Signed and checked
+(signer of the published app, native libraries), files in
+`F:\Dev\mc-app-release\1.0.0-beta.23\`. Open: the Play upload (Marek) and the
+tester guide on meshcore.marwoj.net.
 
 Demo box: the nightly contact cleanup stays off (Marek, 2026-12-22): more
 contacts look better on the demo map.
