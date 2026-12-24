@@ -511,7 +511,7 @@ mc-app 1.0.0-beta.23 (versionCode 29) with T31, T32 and the guide fix b92bdac:
 mc-app `main` afacf33, pushed 2026-12-23, 636 tests pass. Signed and checked
 (signer of the published app, native libraries), files in
 `F:\Dev\mc-app-release\1.0.0-beta.23\`. Tester guide published
-2026-12-23 (previous page index.html.bak-beta22b). Open: the Play upload (Marek).
+2026-12-23 (previous page index.html.bak-beta22b). Uploaded to Play by Marek.
 
 Demo box: the nightly contact cleanup stays off (Marek, 2026-12-22): more
 contacts look better on the demo map.
