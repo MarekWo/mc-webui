@@ -534,9 +534,12 @@ mc-app `main` afacf33, pushed 2026-12-23, 636 tests pass. Signed and checked
   also goes through Cloudflare). It needs
   no code, no release and no extra wake-ups. A 25 s ping would also work, but
   wakes every phone more than twice as often.
-  Also worth doing in the app: 60 s is exactly nginx's default idle limit, so
-  testers with an own nginx may lose the link too; `serverPing` and the app's
-  ping at 50 s would stay under it. Not decided.
+- **T34 (app) keep the notify socket alive behind a 60 s idle limit.** Follows
+  T33: 60 s is exactly nginx's default idle limit, so testers with an own nginx
+  may lose the link too. Set `serverPing` (`service_handler.dart`) and the app's
+  own ping (`WsTiming.pingEvery`, `ws_client.dart`) to 50 s, with their comments
+  and tests. No server change. Marek's yes for the next beta, 2026-12-25; not
+  started.
 
 Demo box: the nightly contact cleanup stays off (Marek, 2026-12-22): more
 contacts look better on the demo map.
