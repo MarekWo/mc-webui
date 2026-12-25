@@ -513,5 +513,25 @@ mc-app `main` afacf33, pushed 2026-12-23, 636 tests pass. Signed and checked
 `F:\Dev\mc-app-release\1.0.0-beta.23\`. Tester guide published
 2026-12-23 (previous page index.html.bak-beta22b). Uploaded to Play by Marek.
 
+## T33-...: next batch (from 2026-12-25)
+
+- **T33 (demo hosting) phones lose the demo's notify socket every 55 s** (close
+  1006) and reconnect: battery for every demo user, no lost message known.
+  Reported by the direct mode session, also in logs of 15 December; the test
+  server is not affected.
+  Diagnosis (from code and the demo's public answers, not yet proved on the
+  proxy): the demo sits behind HAProxy on OPNsense, and the numbers fit an idle
+  timeout of 30 s, HAProxy's usual client/server value, not 60 s. The server's
+  first ping goes out 25 s after the connect; the interval the app asks for
+  (`serverPing` = 60) counts only from then, so the next one is due at 85 s, and
+  the app's own ping at 60 s. The link is silent from 25 s and is cut at
+  25 + 30 = 55 s. The full stream (ping every 25 s) stays under the limit.
+  Fix proposed: `timeout tunnel 1h` for the demo in HAProxy (Marek). It needs
+  no code, no release and no extra wake-ups. A 25 s ping would also work, but
+  wakes every phone more than twice as often.
+  Also worth doing in the app: 60 s is exactly nginx's default idle limit, so
+  testers with an own nginx may lose the link too; `serverPing` and the app's
+  ping at 50 s would stay under it. Not decided.
+
 Demo box: the nightly contact cleanup stays off (Marek, 2026-12-22): more
 contacts look better on the demo map.
