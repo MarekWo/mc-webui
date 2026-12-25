@@ -538,8 +538,11 @@ mc-app `main` afacf33, pushed 2026-12-23, 636 tests pass. Signed and checked
   T33: 60 s is exactly nginx's default idle limit, so testers with an own nginx
   may lose the link too. Set `serverPing` (`service_handler.dart`) and the app's
   own ping (`WsTiming.pingEvery`, `ws_client.dart`) to 50 s, with their comments
-  and tests. No server change. Marek's yes for the next beta, 2026-12-25; not
-  started.
+  and tests. No server change. Marek's yes for the next beta, 2026-12-25.
+  Done the same day: 9b406df on mc-app `main`, pushed, 732 tests pass. The
+  app checks its ping every 15 s, so 50 s would still have gone out at 60 s: it
+  is due after 40 s instead, sent after 55 s at the latest. The server ping is
+  50 s. Not checked on a phone or behind an nginx.
 
 Demo box: the nightly contact cleanup stays off (Marek, 2026-12-22): more
 contacts look better on the demo map.
