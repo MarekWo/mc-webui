@@ -161,7 +161,7 @@ try on a phone.
 | Stage | Content | Size | Done when |
 |---|---|---|---|
 | **D0 Trial** (done 2026-12-25: go) | Throwaway app: BLE, USB and IP on two phones; the link held by the background service overnight; reconnect after leaving range, after a radio restart and after swiping the app away; losses in the RX log; largest BLE frame | S | A written go / no-go and a decision on who owns the link |
-| **D1 Foundations** | `mc_protocol` with the simulated radio; device profiles; common session for server and device; capabilities; local database | L | All existing tests pass, servers behave as before, a scripted conversation runs against the simulated radio |
+| **D1 Foundations** (done 2026-12-25) | `mc_protocol` with the simulated radio; device profiles; common session for server and device; capabilities; local database | L | All existing tests pass, servers behave as before, a scripted conversation runs against the simulated radio |
 | **D2 Everyday use** | Start screen with both buttons; add over BLE, USB, IP; contacts, channels, messages, simple retry, map, own radio settings, images and links; notifications (all / mute) in the background | L | **First beta:** a day of normal use instead of the official app |
 | **D3 Our advantages** | Copies and routes on the map, several paths and the full retry, channel resend, region scope, search, notification profiles, analyzers, settings from the server | L | The same message shows the same route in mc-app and in mc-webui |
 | **D4 Mobile observer** | RX log to MQTT, presets, signed token, status, counters, background work, data and battery use measured | M | Packets visible on a public analyzer during a walk with the screen off |
@@ -200,6 +200,27 @@ What it changes for the design:
 5. USB: an attach filter is needed for unattended reconnects. The price is that
    the app comes to the front when the cable is plugged in.
 6. The device info frame carries the Bluetooth PIN: never logged raw.
+
+### Result of D1 (2026-12-25)
+
+On mc-app `main` at 1dc92d4, CI green; dev flavour only, behind a hidden switch.
+Design with reasons: `docs/direct-mode-design.md` in mc-app; report
+`d1-foundations.md` in the PM notes.
+
+- Built: `mc_protocol` with a simulated radio, the three transports, sessions
+  and capabilities common to server and radio, device profiles, a database per
+  radio, the engine in the service, a minimal `DirectBackend`.
+- Checked: 686 app and 68 protocol tests; server mode on the S20 FE; receiving
+  from a Heltec V4 over BLE for about 10 minutes (350 contacts in 23 s).
+- Late timers: every deadline is stored and run by whatever wakes the app
+  (radio traffic first). A short timed wake lock around a send comes in D2, an
+  exact alarm in D3. Without the battery exemption, on a silent mesh in deep
+  sleep, exact retries stay impossible, and the app must not promise them.
+- Not tried on hardware: sending, direct messages, a lost link, USB and Wi-Fi.
+
+Added to D2: the timed wake lock before the simple retry; screens that ask the
+capabilities; the radio's clock set forward only; the pending contacts list;
+contacts sorted by the radio's own change time instead of the node's clock.
 
 ### Working method
 
