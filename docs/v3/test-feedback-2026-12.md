@@ -528,7 +528,10 @@ mc-app `main` afacf33, pushed 2026-12-23, 636 tests pass. Signed and checked
   25 + 30 = 55 s. The full stream (ping every 25 s) stays under the limit.
   Fix, set 2026-12-25 about 13:54 with Marek's yes: `timeout tunnel 1h` in
   OPNsense, HAProxy, backend `demo-mc-webui_pool`, "Option pass-through" (undo:
-  clear the field, Apply). Open: no 1006 on the phone after 13:55. It needs
+  clear the field, Apply). Confirmed the same day on the demo box (open sockets,
+  read-only): a phone's two sockets stayed the same for 2 min 15 s, past two
+  cuts of the old limit. Not checked: a long run in Doze, mobile data (that way
+  also goes through Cloudflare). It needs
   no code, no release and no extra wake-ups. A 25 s ping would also work, but
   wakes every phone more than twice as often.
   Also worth doing in the app: 60 s is exactly nginx's default idle limit, so
