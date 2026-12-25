@@ -519,14 +519,16 @@ mc-app `main` afacf33, pushed 2026-12-23, 636 tests pass. Signed and checked
   1006) and reconnect: battery for every demo user, no lost message known.
   Reported by the direct mode session, also in logs of 15 December; the test
   server is not affected.
-  Diagnosis (from code and the demo's public answers, not yet proved on the
-  proxy): the demo sits behind HAProxy on OPNsense, and the numbers fit an idle
+  Diagnosis (from code and the demo's public answers; the 30 s limits were
+  then found in HAProxy's defaults): the demo sits behind HAProxy on OPNsense, and the numbers fit an idle
   timeout of 30 s, HAProxy's usual client/server value, not 60 s. The server's
   first ping goes out 25 s after the connect; the interval the app asks for
   (`serverPing` = 60) counts only from then, so the next one is due at 85 s, and
   the app's own ping at 60 s. The link is silent from 25 s and is cut at
   25 + 30 = 55 s. The full stream (ping every 25 s) stays under the limit.
-  Fix proposed: `timeout tunnel 1h` for the demo in HAProxy (Marek). It needs
+  Fix, set 2026-12-25 about 13:54 with Marek's yes: `timeout tunnel 1h` in
+  OPNsense, HAProxy, backend `demo-mc-webui_pool`, "Option pass-through" (undo:
+  clear the field, Apply). Open: no 1006 on the phone after 13:55. It needs
   no code, no release and no extra wake-ups. A 25 s ping would also work, but
   wakes every phone more than twice as often.
   Also worth doing in the app: 60 s is exactly nginx's default idle limit, so
