@@ -7,8 +7,8 @@
 - **Builds on:** [ADR-002](adr-002-protocol-core.md) (Dart core behind
   `MeshBackend`), [feature baseline](feature-baseline.md) (official app 1.52.0).
 - **Read for this plan:** MeshCore companion firmware 1.19.0 source, mc-webui
-  `v3` at 626e05d, mc-app `main` at afacf33 (beta.23). Nothing here has been
-  measured on hardware yet; that is stage D0.
+  `v3` at 626e05d, mc-app `main` at afacf33 (beta.23). Measured on hardware in
+  D0 (one phone, two radios): see "Result of D0".
 
 ## Summary
 
@@ -18,8 +18,9 @@
   longer a copy of the server's, and logic the server does today.
 - Everything on Marek's list is feasible, with limits set by the radio
   firmware (next section).
-- The main unknown is Android: who owns the radio link while the app is in the
-  background, and whether the link survives a night. D0 answers that first.
+- The main unknown was Android: who owns the radio link while the app is in the
+  background, and whether the link survives a night. D0 answered both: the
+  foreground service owns it, and it does.
 - What cannot be replaced is the server itself: hearing the mesh 24/7, one
   state on several devices, and history from when the phone was away.
 
@@ -37,7 +38,7 @@
 | The firmware sends a DM once; retrying is the client's job | The retry engine runs on the phone, so it stops if Android kills the app. State is stored and repaired at the next connection |
 | One region scope for the whole radio | The app sets it before every send, under one lock with the send |
 | Replies carry no request number | One command at a time, through a single queue |
-| Contact deletions are not reported by an incremental sync | A full contact read now and then; about 20 s for 350 contacts over BLE on an ESP32 (estimate) |
+| Contact deletions are not reported by an incremental sync | A full contact read now and then; 21 s for 350 contacts over BLE on an ESP32, under 1 s over TCP or USB (measured) |
 
 ## What can be done
 
@@ -103,8 +104,9 @@ repeater administration without a fee.
    observer. Proposal: it lives in the foreground service's isolate, so it
    survives the screen being closed; the UI reads the database and sends
    commands to it. Today's design (one connection for the UI, one for the
-   service) cannot work with a radio that accepts a single client. D0 confirms
-   or rejects this.
+   service) cannot work with a radio that accepts a single client. D0 confirmed
+   it: a link held by the UI isolate died when the app was swiped away, one held
+   by the service did not.
 3. **`DirectBackend`:** the second implementation of `MeshBackend`. Ids keep the
    same format (`c:`, `d:`, `cm:`, `dm:`).
 4. **Capabilities:** the backend says what it can do, so a screen hides or
@@ -158,7 +160,7 @@ try on a phone.
 
 | Stage | Content | Size | Done when |
 |---|---|---|---|
-| **D0 Trial** | Throwaway app: BLE, USB and IP on two phones; the link held by the background service overnight; reconnect after leaving range, after a radio restart and after swiping the app away; losses in the RX log; largest BLE frame | S | A written go / no-go and a decision on who owns the link |
+| **D0 Trial** (done 2026-12-25: go) | Throwaway app: BLE, USB and IP on two phones; the link held by the background service overnight; reconnect after leaving range, after a radio restart and after swiping the app away; losses in the RX log; largest BLE frame | S | A written go / no-go and a decision on who owns the link |
 | **D1 Foundations** | `mc_protocol` with the simulated radio; device profiles; common session for server and device; capabilities; local database | L | All existing tests pass, servers behave as before, a scripted conversation runs against the simulated radio |
 | **D2 Everyday use** | Start screen with both buttons; add over BLE, USB, IP; contacts, channels, messages, simple retry, map, own radio settings, images and links; notifications (all / mute) in the background | L | **First beta:** a day of normal use instead of the official app |
 | **D3 Our advantages** | Copies and routes on the map, several paths and the full retry, channel resend, region scope, search, notification profiles, analyzers, settings from the server | L | The same message shows the same route in mc-app and in mc-webui |
@@ -167,7 +169,37 @@ try on a phone.
 | **D6 Extras** | Cleanup, config import and export, offline maps, line of sight, several radios connected at once, Windows and Linux | item by item | Chosen after D5 |
 
 D4 needs D3's packet handling. D5 needs only D2, so it can run alongside D3 or D4
-if they touch different files. The start of D2 depends on D0's answer.
+if they touch different files. Before the D2 beta: a trial on a phone with Android 14 or later (new service
+rules) and BLE with an nRF52 radio, neither covered by D0.
+
+### Result of D0 (2026-12-24/25)
+
+Full report: `d0-link-trial.md` in the PM notes. Galaxy S20 FE (Android 13) with
+the battery exemption; Heltec V4 (BLE, TCP) and Xiao nRF52840 (USB), firmware
+1.19.0.
+
+- **Go.** BLE held for a 6.2 h untouched night without a loss (whole phone
+  98 to 88 %); in 24 h of normal use 12 losses, all repaired without help,
+  usually within seconds of the radio being back.
+- One service can hold the radio and a server socket together
+  (`connectedDevice|remoteMessaging`).
+- About 0.5 % of RX log frames missing, packets over 173 bytes included.
+
+What it changes for the design:
+
+1. **Timers do not run on time while the phone sleeps** (a 5-minute one ran every
+   25-32 min); incoming frames do wake the app. DM retry, channel resend and
+   observer keep-alives must not depend on Dart timers alone. D1 designs this,
+   D3 measures it.
+2. ESP32 radios cut BLE frames over 173 bytes. The end can be read back in
+   nearly every case; otherwise the message is marked as cut.
+3. After a reboot the radio queues messages in an older format until the app has
+   said its version: both formats must be read.
+4. Any reply can be lost without a sign (4-frame send queue on ESP32, from the
+   source): every command has a timeout, and none waits forever.
+5. USB: an attach filter is needed for unattended reconnects. The price is that
+   the app comes to the front when the cable is plugged in.
+6. The device info frame carries the Bluetooth PIN: never logged raw.
 
 ### Working method
 
@@ -185,8 +217,9 @@ if they touch different files. The start of D2 depends on D0's answer.
 
 | Risk | Answer |
 |---|---|
-| The phone's system kills the link in the background (Samsung did that to the notification service without the battery exemption) | D0 measures it first; same exemption; reconnect and queue catch-up |
-| BLE frames of 174-176 bytes cut on ESP32 (suspected from the source) | Measured in D0 |
+| The phone's system kills the link in the background (Samsung did that to the notification service without the battery exemption) | Did not happen in D0 with the exemption; other makers and Android 14+ still to be tried; reconnect and queue catch-up |
+| BLE frames of 174-176 bytes cut on ESP32 | Confirmed in D0, with a working read-back; a firmware fix can be proposed upstream |
+| DM retry late while the phone sleeps | Designed in D1, measured in D3 (see "Result of D0") |
 | Retry interrupted halfway leaves a wrong path on the radio | Stored state, repaired at the next connection, as on the server |
 | A phone observer reports under the wrong region when travelling | IATA code set per device, shown on the screen, observer off by default |
 | Rules drift apart between Python and Dart | Shared test vectors exported from the Python tests |
@@ -201,5 +234,3 @@ if they touch different files. The start of D2 depends on D0's answer.
 | 3 | Settings from mc-webui: one-way from the server, or two-way? | One-way |
 | 4 | meshcore-open (roadmap decision 5) | Own core, their code as a reference |
 | 5 | Order after D3: observer first, or full parity first? | Observer (D4): it is smaller, and neither the official app's changelog nor meshcore-open's code shows one (checked 2026-12-23) |
-
-Open for D0: which radios are available for BLE and USB, and with which firmware.
