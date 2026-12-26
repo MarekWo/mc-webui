@@ -729,7 +729,7 @@ One-click operations:
 
 - **Send zero-hop advert** - Announce the repeater to its direct neighbours. The recommended way to make it visible
 - **Send flood advert** - Advert flooded across the whole mesh. Not recommended — high network load; use sparingly
-- **Sync clock** - Set the repeater clock from your device's current time. The firmware refuses to move a clock backwards and says so
+- **Sync clock** - Set the repeater clock from the server's current time. The firmware refuses to move a clock backwards and says so; for a repeater that is ahead, see [Radio clock is ahead](troubleshooting.md#radio-clock-is-ahead)
 - **Danger zone: Reboot** - Restarts the repeater after a confirmation prompt. The firmware does not reply to this command; the repeater simply drops off the mesh for a few seconds and comes back
 - **Danger zone: Power off** - Shuts the repeater down (firmware v1.17 or newer). Unlike a reboot this cannot be undone from here: nothing on the mesh can switch a powered-off node back on, so it stays off until somebody reaches it physically. Because of that it is not confirmed with a simple Yes/No — you have to type the repeater's name to unlock the button
 

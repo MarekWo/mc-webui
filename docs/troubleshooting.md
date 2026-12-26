@@ -175,6 +175,22 @@ To see which it is, open the browser's developer tools (F12) → **Network**, re
 
 ---
 
+### Radio clock is ahead
+
+The log says `Device clock is ...s AHEAD of the host`, or the console `clock` shows a time in the future.
+
+mc-webui sets a slow radio clock right by itself, but the firmware refuses to move a clock backwards. **Restarting the radio usually does not help**: when it starts, it takes the newest change time among the contacts stored on it, and every contact heard while the clock was ahead carries the wrong, future time.
+
+- **A few seconds or minutes ahead:** leave it. The clock is right again when real time catches up.
+- **Far ahead:** the way back is to remove from the radio every contact it has heard since the clock went wrong (*To cache* in Contact Management keeps them in mc-webui), and then restart the radio at once, before it hears new ones. Keep at least one contact it has *not* heard since then: with no contacts at all, some boards keep the wrong time over a restart. After the restart mc-webui sets the clock forward to the right time, and you can put the contacts back on the radio. If even one contact with a future time stays, the clock is ahead again.
+- **A radio with GPS** (switched on, with a fix) normally takes the time from the satellites, also backwards.
+
+**A repeater that is ahead** has no such contact list. Send `clkreboot` in its remote command line (admin login): it resets the clock to May 2024 and restarts the repeater. Then log in again and press **Sync clock**.
+
+This describes MeshCore firmware 1.19, read from its source code.
+
+---
+
 ### Contact Management Issues
 
 **Check logs:**

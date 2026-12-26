@@ -40,7 +40,7 @@ repeater query, a CLI command. It gets an id at once; its state changes are even
 | `device.advert` | `flood` (default false) | `{sent, flood}` | no | transmits |
 | `device.reboot` | – | `{rebooting}` | no | the radio does not answer: done means written |
 | `device.time` | – | `{radio_time, server_time, offset}` | no | unix seconds; offset: the radio ahead |
-| `device.sync_clock` | – | as above, `outcome`: `set`, `in_sync`, `ahead` | no | forward only: `ahead` (> 30 s) sends nothing and needs a reboot |
+| `device.sync_clock` | – | as above, `outcome`: `set`, `in_sync`, `ahead` | no | forward only: `ahead` (> 30 s) sends nothing; a reboot rarely helps ([why](../troubleshooting.md#radio-clock-is-ahead)) |
 | `device.cli` | `command` | `{reply}` (redacted) | no | sensitive: never pushed over the WebSocket |
 | `repeater.mma`, `repeater.acl`, `repeater.owner` | `contact` | library data | no | request slot; no login checked (`mma`: the last hour) |
 | `repeater.login` | `public_key`, `password?` (absent: the saved one; empty: blank), `save?` | `{role, is_admin, permissions, node_time, fw_ver_level, logged_in_at, password_saved, warning}` | no | sensitive; `role` from the ACL byte (`permissions & 3`) since revision 11 |

@@ -544,5 +544,21 @@ mc-app `main` afacf33, pushed 2026-12-23, 636 tests pass. Signed and checked
   is due after 40 s instead, sent after 55 s at the latest. The server ping is
   50 s. Not checked on a phone or behind an nginx.
 
+- **T35 (server texts, docs) a reboot rarely fixes a radio clock that is
+  ahead.** mc-webui promised it would. Read in firmware 1.19: at boot the
+  companion sets its clock to the newest `lastmod` of its contacts plus 1 s, and
+  every advert, message or path received meanwhile stamped a contact with the
+  future time. That also overrides a hardware clock; with no contacts, a
+  hardware clock or the ESP32's memory keeps the wrong time over a restart. The
+  way back: take every contact with a future change time off the radio, keep an
+  older one, restart at once. A GPS fix sets the clock backwards too. A
+  repeater has no contact list: `clkreboot`, then Sync clock.
+  Done 2026-12-26: the hourly sync's log warning, `docs/troubleshooting.md` (new
+  section "Radio clock is ahead"), user guide, operations, the old What's new
+  entry, docstrings. The translations made no such promise. The steps come from
+  the source code, not tried on a radio.
+  Idea, not decided: the radio's contact change times in the API, so that the
+  affected contacts can be listed (v1 leaves `lastmod` empty).
+
 Demo box: the nightly contact cleanup stays off (Marek, 2026-12-22): more
 contacts look better on the demo map.

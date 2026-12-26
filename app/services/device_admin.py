@@ -404,8 +404,9 @@ class DeviceAdmin:
 
     def sync_clock(self, expect: Optional[Expected] = None) -> Dict:
         """Set the radio to the time of the server. Its clock only goes
-        forward: one that is ahead needs a reboot first ('ahead', nothing is
-        sent). 'set', or 'in_sync' when there is nothing to do."""
+        forward: one that is ahead stays so ('ahead', nothing is sent;
+        ClockService.sync_once says why a reboot rarely helps). 'set', or
+        'in_sync' when there is nothing to do."""
         expect = self._expect(expect)
         before = self._clocks(expect)
         if before['offset'] >= 0:

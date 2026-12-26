@@ -44,8 +44,10 @@ class ClockService(RadioService):
 
         One-way only: CMD_SET_DEVICE_TIME is rejected by the firmware when the
         new value is older than the current one, so a device running *fast*
-        cannot be corrected from here at all — it needs a reboot, which drops
-        VolatileRTCClock back to its 2024 base and lets a forward set through.
+        cannot be corrected from here at all. A reboot rarely helps: at boot the
+        companion sets its clock to the newest lastmod of its contacts plus 1 s
+        (bootstrapRTCfromContacts), and every advert, message or path received
+        while the clock was ahead has stamped a contact with the future time.
         That case is logged loudly rather than retried silently every hour.
         """
         try:
@@ -68,9 +70,10 @@ class ClockService(RadioService):
             return
         if drift > 0:
             logger.warning(
-                f"Device clock is {drift}s AHEAD of the host — the firmware refuses to "
-                f"move a clock backwards, so this cannot be fixed without rebooting "
-                f"the device. Repeater clock syncs will carry the error until then."
+                f"Device clock is {drift}s AHEAD of the host. The firmware never moves "
+                f"it backwards, and a reboot usually does not help: the radio starts "
+                f"again from the newest change time of its contacts. It stays ahead "
+                f"until real time catches up; see docs/troubleshooting.md."
             )
             return
 
