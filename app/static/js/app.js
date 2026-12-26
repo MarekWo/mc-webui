@@ -347,7 +347,7 @@ async function loadContactsGeoCache() {
         // cards need our position at render time to show distance and bearing.
         const [detailedResp, cachedResp, deviceInfoResp] = await Promise.all([
             fetch('/api/contacts/detailed'),
-            fetch('/api/contacts/cached?format=full'),
+            fetch('/api/contacts/cached?format=brief'),
             fetch('/api/device/info')
         ]);
         const detailedData = await detailedResp.json();

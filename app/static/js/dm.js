@@ -585,7 +585,7 @@ async function loadDmShareEnvironment() {
         const auth = window.MC_AUTH || {};
         const mayReadConfig = !(auth.mode === 'on' && auth.role === 'viewer');
         const [cachedResp, channelsResp, configResp] = await Promise.all([
-            fetch('/api/contacts/cached?format=full'),
+            fetch('/api/contacts/cached?format=brief'),
             fetch('/api/channels'),
             mayReadConfig ? fetch('/api/device/config') : Promise.resolve(null)
         ]);

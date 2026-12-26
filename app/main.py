@@ -500,6 +500,8 @@ def create_app(testing=False, database=None, manager=None, server_database=None,
     # Before the guard: a page it redirects to /login keeps the app's look.
     from app.web import embed as embed_mode
     embed_mode.install(app)
+    from app.web import compress
+    compress.install(app)
     auth_guard.install(app, socketio)
     # In front of Socket.IO and Flask: who may hold a thread, and how long.
     gate = Gate(app.wsgi_app, auth_guard, socketio.server)

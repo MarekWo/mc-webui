@@ -156,6 +156,7 @@ Developer documentation for the 3.0 server ("mc-server"; the repository and the 
 | `storage/radio_db/`, `storage/server_db/` | repositories |
 | `storage/secretbox.py`, `storage/backup.py`, `storage/legacy_data.py` | sealing; pre-migration copies; the legacy refusal |
 | `web/socketio_bridge.py`, `web/wiring.py` | Socket.IO as a bus subscriber; attaching it and the cache hook |
+| `web/compress.py` | gzip of API answers, scripts and styles |
 | `web/ws_hub.py`, `web/connections.py` | fan-out to `/api/v1/ws`; connection limits |
 | `api/v1/dto.py`, `api/v1/errors.py`, `api/v1/openapi.py` | response shapes; exception to status; the contract document |
 
@@ -482,6 +483,7 @@ Server-rendered pages (`app/templates/`), vanilla JavaScript, no bundler. The ma
 | `fetch-utils.js`, `geo-utils.js`, `datetime-utils.js`, `filter-utils.js`, `clipboard-utils.js`, `fab-utils.js`, `i18n-runtime.js`, `demo-lock.js` | shared | helpers |
 
 - **Live updates** come over Socket.IO. `app.js` also runs a 20 s heartbeat that resyncs after a frozen or throttled page, and reloads status every 60 s; `dm.js` rechecks every 60 s.
+- **Download size**: `app/web/compress.py` gzips JSON, scripts and styles of 1 KB and more. HTML pages and `/api/v1/auth/*` are never compressed: they carry the CSRF token or other secrets, and a compressed page that also echoes a URL parameter leaks them by its size (BREACH). The chat pages load contacts with `/api/contacts/cached?format=brief`; `full` is for the map, contact management and the Path Analyzer.
 - **Offline**: vendor libraries are bundled, and `sw.js` caches assets. Pages are not precached (with auth, `/` may be the login page).
 - **Translations**: flat JSON catalogs, merged over English, see [translations.md](translations.md). Never compose an i18n key (`t('a.' + x)`): `scripts/i18n_check.py` cannot resolve it.
 - **Path Analyzer**: `GET /api/path-analyzer/messages?days=N` joins messages with their echoes in one query; filters, statistics, map and routes are computed in the browser. An echo's SNR is measured at our receiver, so it counts for the last hop only.

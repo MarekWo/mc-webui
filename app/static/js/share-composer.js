@@ -208,7 +208,7 @@
     async function fetchAllContacts() {
         const [detailedResp, cachedResp] = await Promise.all([
             fetch('/api/contacts/detailed'),
-            fetch('/api/contacts/cached?format=full')
+            fetch('/api/contacts/cached?format=brief')
         ]);
         const detailed = await detailedResp.json();
         const cached = await cachedResp.json();

@@ -38,7 +38,7 @@ from app.domain.messages import too_long_error
 from app.services.repeaters import (REPEATER_ACTIONS, action_command, name_confirmed,
                                     neighbours_view)
 from app.contacts_cache import get_all_names, get_all_contacts
-from app.geo import sanitize_latlon, scrub_geo
+from app.geo import advert_position, sanitize_latlon, scrub_geo
 from app.auth.guard import current_principal
 from app.domain.contacts import is_chat_type
 from app.domain.rooms import repeater_role
@@ -1011,6 +1011,22 @@ def get_contacts():
         }), 500
 
 
+_CONTACT_TYPE_LABELS = {0: 'COM', 1: 'COM', 2: 'REP', 3: 'ROOM', 4: 'SENS'}
+
+
+def _brief_contact(c: dict) -> dict:
+    brief = {
+        'public_key': c.get('public_key', ''),
+        'name': c.get('name', ''),
+        'source': c.get('source', ''),
+        'type_label': _CONTACT_TYPE_LABELS.get(c.get('type', 1), 'UNKNOWN'),
+    }
+    lat, lon = advert_position(c.get('adv_lat'), c.get('adv_lon'))
+    if lat is not None:
+        brief['adv_lat'], brief['adv_lon'] = lat, lon
+    return brief
+
+
 @api_bp.route('/contacts/cached', methods=['GET'])
 def get_cached_contacts():
     """
@@ -1020,6 +1036,8 @@ def get_cached_contacts():
     Query params:
         ?format=names  - Return just name strings for @mentions (default)
         ?format=full   - Return full cache entries with public_key, timestamps, etc.
+        ?format=brief  - public_key, name, source, type_label, and adv_lat/adv_lon where
+                         known: what the chat pages need, about a third of 'full'
         ?format=count  - Return only the count (lightweight)
     """
     try:
@@ -1033,6 +1051,13 @@ def get_cached_contacts():
                 return jsonify({
                     'success': True,
                     'count': len(db_contacts)
+                }), 200
+            elif fmt == 'brief':
+                contacts = [_brief_contact(c) for c in db_contacts]
+                return jsonify({
+                    'success': True,
+                    'contacts': contacts,
+                    'count': len(contacts)
                 }), 200
             elif fmt == 'full':
                 ignored_keys = db.get_ignored_keys()
@@ -1061,7 +1086,7 @@ def get_cached_contacts():
                         'source': c.get('source', ''),
                         'adv_lat': adv_lat,
                         'adv_lon': adv_lon,
-                        'type_label': {0: 'COM', 1: 'COM', 2: 'REP', 3: 'ROOM', 4: 'SENS'}.get(c.get('type', 1), 'UNKNOWN'),
+                        'type_label': _CONTACT_TYPE_LABELS.get(c.get('type', 1), 'UNKNOWN'),
                         'is_ignored': pk in ignored_keys,
                         'is_blocked': pk in blocked_keys,
                     })
@@ -1085,7 +1110,7 @@ def get_cached_contacts():
                     'success': True,
                     'count': len(contacts)
                 }), 200
-            elif fmt == 'full':
+            elif fmt in ('full', 'brief'):
                 contacts = get_all_contacts()
                 for c in contacts:
                     c['public_key_prefix'] = c.get('public_key', '')[:12]
