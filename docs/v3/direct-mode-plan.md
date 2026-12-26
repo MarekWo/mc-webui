@@ -162,7 +162,7 @@ try on a phone.
 |---|---|---|---|
 | **D0 Trial** (done 2026-12-25: go) | Throwaway app: BLE, USB and IP on two phones; the link held by the background service overnight; reconnect after leaving range, after a radio restart and after swiping the app away; losses in the RX log; largest BLE frame | S | A written go / no-go and a decision on who owns the link |
 | **D1 Foundations** (done 2026-12-25) | `mc_protocol` with the simulated radio; device profiles; common session for server and device; capabilities; local database | L | All existing tests pass, servers behave as before, a scripted conversation runs against the simulated radio |
-| **D2 Everyday use** | Start screen with both buttons; add over BLE, USB, IP; contacts, channels, messages, simple retry, map, own radio settings, images and links; notifications (all / mute) in the background | L | A day of normal use instead of the official app, in the dev build |
+| **D2 Everyday use** (done 2026-12-26) | Start screen with both buttons; add over BLE, USB, IP; contacts, channels, messages, simple retry, map, own radio settings, images and links; notifications (all / mute) in the background | L | A day of normal use instead of the official app, in the dev build |
 | **D3 Our advantages** | Copies and routes on the map, several paths and the full retry, channel resend, region scope, search, notification profiles, analyzers, settings from the server | L | **First beta** (Marek, 2026-12-26: only after D3, not after D2); the same message shows the same route in mc-app and in mc-webui |
 | **D4 Mobile observer** | RX log to MQTT, presets, signed token, status, counters, background work, data and battery use measured | M | Packets visible on a public analyzer during a walk with the screen off |
 | **D5 Full parity** | Rooms, repeaters, trace, ping, discover, telemetry, local-only functions, live RX log | L | Every row of the baseline is done or listed as an exception |
@@ -222,11 +222,11 @@ Added to D2: the timed wake lock before the simple retry; screens that ask the
 capabilities; the radio's clock set forward only; the pending contacts list;
 contacts sorted by the radio's own change time instead of the node's clock.
 
-### D2 so far (2026-12-26)
+### Result of D2 (2026-12-26)
 
-Parts 1 to 3 (start screen and devices; contacts, channels, messages; own radio
-and notifications) are on mc-app `main` at a2a77e0, dev flavour only. Part 4,
-the hardware trials, is under way; report `d2-everyday.md` in the PM notes.
+All four parts (start screen and devices; contacts, channels, messages; own
+radio and notifications; hardware trials) are on mc-app `main` at 4b8d295, CI
+green, dev flavour only. Report `d2-everyday.md` in the PM notes.
 
 - Redmi Note 13 Pro 5G with Android 16: a night of 8 h 33 min on battery with a
   Heltec V4 over BLE, link never lost, battery 100 to 98 %. The service also
@@ -234,7 +234,13 @@ the hardware trials, is under way; report `d2-everyday.md` in the PM notes.
 - A direct message was retried on time with the screen off for 6 minutes.
 - The same radio over BLE and Wi-Fi is one entry with one history. USB and BLE
   work with the Xiao nRF52840; a first pairing that Android dropped was fixed.
-- Left: a normal day of use, a few small trials, review of the last fixes.
+- Mute, block, a new PIN, a wrong PIN, a radio held by another app, an advert
+  link and a flood advert were tried on the phone.
+- Left for the trials of D3: a normal day with the phone carried in and out of
+  range, and the current build on the S20 FE (Android 13). On Xiaomi phones the
+  app must be opened once after an update (tester notes).
+
+D3 is under way in the same session, in six parts; notes `d3-advantages.md`.
 
 ### Working method
 
