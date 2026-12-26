@@ -1,14 +1,14 @@
 # mc-webui Python Dependencies
 
 # Web Framework
-Flask==3.0.0
-Werkzeug==3.0.1
+Flask==3.1.3
+Werkzeug==3.1.9
 
 # WSGI Server for production
-gunicorn==21.2.0
+gunicorn==27.0.1
 
 # Configuration
-python-dotenv==1.0.0
+python-dotenv==1.2.4
 
 # Scheduled Tasks
 APScheduler==3.10.4
@@ -21,7 +21,7 @@ qrcode==7.4.2
 pypng==0.20220715.0
 
 # HTTP Client for MeshCore Bridge communication
-requests==2.31.0
+requests==2.34.2
 
 # Cryptography for pkt_payload computation (AES-128-ECB)
 pycryptodome==3.21.0

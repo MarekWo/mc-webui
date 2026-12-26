@@ -5,7 +5,7 @@ FROM python:3.11-slim
 
 # Install runtime + build deps, pip install, then remove build-only packages
 # Build deps (gcc, *-dev) needed for pycryptodome wheels on ARM
-RUN apt-get update && apt-get install -y \
+RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
     udev \
     bluez \
@@ -20,8 +20,12 @@ WORKDIR /app
 # Copy requirements first for better layer caching
 COPY requirements.txt .
 
-# Install Python dependencies, then remove build-only packages
-RUN pip install --no-cache-dir -r requirements.txt \
+# Install Python dependencies, then remove pip and its bootstrap wheels from the runtime.
+RUN pip install --no-cache-dir --upgrade pip==26.3.1 setuptools==84.2.1 wheel==0.48.0 \
+    && pip install --no-cache-dir -r requirements.txt \
+    && python -m pip check \
+    && python -m pip uninstall -y pip \
+    && rm -rf /usr/local/lib/python3.11/ensurepip/_bundled \
     && apt-get purge -y gcc python3-dev \
     && apt-get autoremove -y \
     && rm -rf /var/lib/apt/lists/*
