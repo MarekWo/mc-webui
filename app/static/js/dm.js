@@ -308,8 +308,8 @@ document.addEventListener('DOMContentLoaded', async function() {
     // Setup emoji picker
     setupEmojiPicker();
 
-    // Load conversations into dropdown
-    await loadConversations();
+    // Load conversations into dropdown, and what the share cards need
+    await Promise.all([loadConversations(), loadDmShareEnvironment()]);
 
     // Load connection status
     await loadStatus();
@@ -574,6 +574,10 @@ let _dmShareCachedContacts = {};   // pubkey -> { name, source }
 let _dmShareChannels = [];         // [{ index, name, key }]
 let _dmSharePosition = null;       // { lat, lon } or null
 
+// Downloads every known contact (megabytes on a busy mesh), so it runs once at
+// startup and after a contact or channel is added here, like the channel view's
+// geo cache. Never call it from loadConversations(): that repeats every 60 s and
+// on each incoming DM, even while this panel is closed.
 async function loadDmShareEnvironment() {
     try {
         // /api/device/config (the raw own position) is owner-only: a viewer
@@ -709,11 +713,9 @@ function showSharedLocationOnMap(label, lat, lon) {
  */
 async function loadConversations() {
     try {
-        // Load conversations, contacts and the share-card environment in parallel
-        const [convResponse, _, __] = await Promise.all([
+        const [convResponse] = await Promise.all([
             fetch('/api/dm/conversations?days=7'),
-            loadContacts(),
-            loadDmShareEnvironment()
+            loadContacts()
         ]);
 
         const convData = await convResponse.json();
