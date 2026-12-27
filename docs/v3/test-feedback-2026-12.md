@@ -560,5 +560,11 @@ mc-app `main` afacf33, pushed 2026-12-23, 636 tests pass. Signed and checked
   Idea, not decided: the radio's contact change times in the API, so that the
   affected contacts can be listed (v1 leaves `lastmod` empty).
 
+Next beta with server-mode fixes only: do not build it from mc-app `main`, which
+now shows direct mode in the published build (testers get that after D4 and D5,
+Marek, 2026-12-27). Cut it from 48322b0 (T34 is in it) and bring the fixes to
+`main` too. A release branch needs Marek's yes. versionCode 30 is taken in
+`main`'s pubspec but was never uploaded: agree the numbers with Marek.
+
 Demo box: the nightly contact cleanup stays off (Marek, 2026-12-22): more
 contacts look better on the demo map.
