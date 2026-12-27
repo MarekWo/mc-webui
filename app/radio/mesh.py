@@ -15,10 +15,22 @@ from meshcore.events import EventType
 
 from app.radio.commands import RadioTimeout, check
 
+#: our own radio never acknowledged the command: nothing is known to be on air
+RADIO_SILENT = 'The radio did not answer the command'
+
+
+def _sent(event):
+    """check() for the send itself, so that a silent radio does not read as a
+    silent mesh."""
+    try:
+        return check(event)
+    except RadioTimeout:
+        raise RadioTimeout(RADIO_SILENT) from None
+
 
 async def trace(mc, path: Optional[str], flags: Optional[int] = None) -> Dict:
     """CMD_SEND_TRACE_PATH and the TRACE_DATA with its tag."""
-    res = check(await mc.commands.send_trace(path=path, flags=flags))
+    res = _sent(await mc.commands.send_trace(path=path, flags=flags))
     tag = int.from_bytes(res.payload['expected_ack'], byteorder='little')
     timeout = min(60.0, res.payload['suggested_timeout'] / 1000 * 1.2)
     ev = await mc.wait_for_event(EventType.TRACE_DATA, attribute_filters={'tag': tag},
@@ -39,7 +51,7 @@ async def discover_nodes(mc, type_mask: int, quiet: float = 12.0, limit: float =
     62.5 kHz an answer came 9.0 s after the question; 5 s found nobody.
     """
     tag = random.randint(1, 0xFFFFFFFF)
-    check(await mc.commands.send_node_discover_req(type_mask, tag=tag))
+    _sent(await mc.commands.send_node_discover_req(type_mask, tag=tag))
     tag_hex = tag.to_bytes(4, 'little').hex()
     loop = asyncio.get_running_loop()
     deadline = loop.time() + limit
@@ -60,7 +72,7 @@ async def discover_nodes(mc, type_mask: int, quiet: float = 12.0, limit: float =
 
 async def discover_path(mc, contact, timeout: float = 0) -> Dict:
     """Path discovery to ``contact`` and the PATH_RESPONSE from that key."""
-    res = check(await mc.commands.send_path_discovery(contact))
+    res = _sent(await mc.commands.send_path_discovery(contact))
     suggested = (res.payload or {}).get('suggested_timeout', 0) / 800
     wait = max(timeout or suggested, 30.0) + 5
     prefix = (contact.get('public_key') or '')[:12]

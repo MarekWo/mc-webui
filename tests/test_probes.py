@@ -153,6 +153,27 @@ def test_node_discovery_keeps_only_our_tag(device):
     assert device.commands.called('send_node_discover_req')[0].args[0] == 0x04
 
 
+@pytest.mark.parametrize('command, send', [
+    ('node_discover rep', 'send_node_discover_req'), ('trace 5e', 'send_trace'),
+    ('ping Rpt', 'send_trace')])
+def test_a_silent_radio_does_not_read_as_a_silent_mesh(device, make_app, command, send):
+    """Seen on air: the radio hung, the console said "no answer within 45s"
+    after 15 s."""
+    from app import main
+    make_app(manager=device.dm)
+    device.mc.add(contact(KEY, 'Rpt', type=2))
+    device.commands.reply(send, error())
+    output = main._execute_console_command(command.split())
+    assert 'The radio did not answer the command' in output
+    assert 'within' not in output and 'neighbour' not in output
+
+
+def test_trace_timeout_names_the_time_it_waited(device):
+    device.commands.reply('send_trace', sent(timeout_ms=5000))
+    with pytest.raises(RadioTimeout, match='No trace reply within 6s'):
+        device.dm.probes.trace('5e')
+
+
 @pytest.fixture
 def airtime(device, monkeypatch):
     """``airtime(9.0, ...)``: our nodes answer that many virtual seconds after

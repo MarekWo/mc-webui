@@ -60,6 +60,11 @@ class RadioService:
             return future.result(timeout=timeout)
         except concurrent.futures.CancelledError:
             raise OperationCancelled(f'{label} cancelled') from None
+        except RadioTimeout as e:
+            # The command gave up by itself and says on what. It is also a
+            # TimeoutError: caught below it would read as our outer timeout.
+            self._log.error(f"{label} failed: {e}")
+            raise
         except concurrent.futures.TimeoutError:
             future.cancel()
             self._log.error(f"{label} failed: no answer within {timeout:g}s")

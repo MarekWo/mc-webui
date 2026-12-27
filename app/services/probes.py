@@ -83,6 +83,8 @@ class ProbeService(RadioService):
             data = self._call('Ping', lambda: mesh.trace(self.mc, prefix, flags=flags),
                               timeout=20, op=op)
         except TimeoutError as e:
+            if str(e) == mesh.RADIO_SILENT:
+                raise                              # says nothing about the neighbour
             raise type(e)(f"No answer from {contact.get('adv_name') or key[:12]}: not a direct "
                           f"neighbour, or it does not forward (companions forward only with "
                           f"client repeat on)") from None
