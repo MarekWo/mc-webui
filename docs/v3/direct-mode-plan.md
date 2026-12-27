@@ -163,9 +163,9 @@ try on a phone.
 | **D0 Trial** (done 2026-12-25: go) | Throwaway app: BLE, USB and IP on two phones; the link held by the background service overnight; reconnect after leaving range, after a radio restart and after swiping the app away; losses in the RX log; largest BLE frame | S | A written go / no-go and a decision on who owns the link |
 | **D1 Foundations** (done 2026-12-25) | `mc_protocol` with the simulated radio; device profiles; common session for server and device; capabilities; local database | L | All existing tests pass, servers behave as before, a scripted conversation runs against the simulated radio |
 | **D2 Everyday use** (done 2026-12-26) | Start screen with both buttons; add over BLE, USB, IP; contacts, channels, messages, simple retry, map, own radio settings, images and links; notifications (all / mute) in the background | L | A day of normal use instead of the official app, in the dev build |
-| **D3 Our advantages** | Copies and routes on the map, several paths and the full retry, channel resend, region scope, search, notification profiles, analyzers, settings from the server | L | **First beta** (Marek, 2026-12-26: only after D3, not after D2); the same message shows the same route in mc-app and in mc-webui |
+| **D3 Our advantages** (done 2026-12-26) | Copies and routes on the map, several paths and the full retry, channel resend, region scope, search, notification profiles, analyzers, settings from the server | L | The same message shows the same route in mc-app and in mc-webui |
 | **D4 Mobile observer** | RX log to MQTT, presets, signed token, status, counters, background work, data and battery use measured | M | Packets visible on a public analyzer during a walk with the screen off |
-| **D5 Full parity** | Rooms, repeaters, trace, ping, discover, telemetry, local-only functions, live RX log | L | Every row of the baseline is done or listed as an exception |
+| **D5 Full parity, then the first beta** | Rooms, repeaters, trace, ping, discover, telemetry, local-only functions, live RX log | L | Every row of the baseline is done or listed as an exception |
 | **D6 Extras** | Cleanup, config import and export, offline maps, line of sight, several radios connected at once, Windows and Linux | item by item | Chosen after D5 |
 
 D4 needs D3's packet handling. D5 needs only D2, so it can run alongside D3 or D4
@@ -240,13 +240,31 @@ green, dev flavour only. Report `d2-everyday.md` in the PM notes.
   range, and the current build on the S20 FE (Android 13). On Xiaomi phones the
   app must be opened once after an update (tester notes).
 
-D3 is under way in the same session, in six parts; notes `d3-advantages.md`.
+### Result of D3 (2026-12-26)
+
+On mc-app `main` at c8213ab, CI green, version 1.1.0-beta.1 (versionCode 30)
+prepared but not built for Play. Report `d3-advantages.md` in the PM notes.
+
+- Copies and routes on the map, regions per channel, channel resend, several
+  saved paths with the full retry and an exact alarm, search, notification
+  profiles, analyzers, settings and a one-time copy from a server.
+- **Direct mode is in the published build now**: the hidden switch is gone, so
+  every build from `main` shows **+ Add device** and needs the new Play
+  declaration (drafts in mc-app `docs/release/1.1.0-beta.1.md`). The last commit
+  without it is 48322b0; a beta with server fixes only, or a 1.0 with server mode
+  only, has to be cut from there.
+- **No beta after D3** (Marek, 2026-12-27): the first one comes when direct mode
+  is complete, after the observer (D4) and full parity (D5).
+
+D4 is under way: the observer publishes from a phone to a public analyzer with
+the radio's own signature (Redmi, Heltec V4). It uses a small MQTT client of our
+own instead of `mqtt_client`, because of timers in sleep. Notes `d4-observer.md`.
 
 ### Working method
 
 - Work lands on mc-app `main` in small steps with **+ Add device** switched off,
   so betas for the server mode continue and no long-lived branch drifts away.
-  Bluetooth and USB permissions stay in the dev flavour until the first beta, after D3.
+  Bluetooth and USB permissions stayed in the dev flavour until the end of D3; both flavours have them now.
 - One mc-app session at a time per area; D1 is not split between sessions.
 - The first beta needs a new Google Play declaration (foreground service type
   `connectedDevice`) with a **video of pairing and connecting inside the app**,
