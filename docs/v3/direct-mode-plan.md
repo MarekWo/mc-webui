@@ -164,7 +164,7 @@ try on a phone.
 | **D1 Foundations** (done 2026-12-25) | `mc_protocol` with the simulated radio; device profiles; common session for server and device; capabilities; local database | L | All existing tests pass, servers behave as before, a scripted conversation runs against the simulated radio |
 | **D2 Everyday use** (done 2026-12-26) | Start screen with both buttons; add over BLE, USB, IP; contacts, channels, messages, simple retry, map, own radio settings, images and links; notifications (all / mute) in the background | L | A day of normal use instead of the official app, in the dev build |
 | **D3 Our advantages** (done 2026-12-26) | Copies and routes on the map, several paths and the full retry, channel resend, region scope, search, notification profiles, analyzers, settings from the server | L | The same message shows the same route in mc-app and in mc-webui |
-| **D4 Mobile observer** | RX log to MQTT, presets, signed token, status, counters, background work, data and battery use measured | M | Packets visible on a public analyzer during a walk with the screen off |
+| **D4 Mobile observer** (done 2026-12-27) | RX log to MQTT, presets, signed token, status, counters, background work, data and battery use measured | M | Packets visible on a public analyzer during a walk with the screen off |
 | **D5 Full parity, then the first beta** | Rooms, repeaters, trace, ping, discover, telemetry, local-only functions, live RX log | L | Every row of the baseline is done or listed as an exception |
 | **D6 Extras** | Cleanup, config import and export, offline maps, line of sight, several radios connected at once, Windows and Linux | item by item | Chosen after D5 |
 
@@ -256,9 +256,19 @@ prepared but not built for Play. Report `d3-advantages.md` in the PM notes.
 - **No beta after D3** (Marek, 2026-12-27): the first one comes when direct mode
   is complete, after the observer (D4) and full parity (D5).
 
-D4 is under way: the observer publishes from a phone to a public analyzer with
-the radio's own signature (Redmi, Heltec V4). It uses a small MQTT client of our
-own instead of `mqtt_client`, because of timers in sleep. Notes `d4-observer.md`.
+### Result of D4 (2026-12-27)
+
+On mc-app `main` at ca701d1. Report `d4-observer.md` in the PM notes.
+
+- The phone publishes to public analyzers with the radio's own signature. A small
+  MQTT client of our own instead of `mqtt_client`, because of timers in sleep.
+- Walk of about 2 h (S20 FE, nRF52 radio, one hour of it on mobile data): 1103
+  packets at the analyzer, longest silence 92 s, Wi-Fi to mobile in 1.9 s.
+- About 9.4 MB of mobile data a day for one broker.
+- Left: a battery figure from a night off the cable.
+
+D5 is under way in six parts (section 16 of mc-app `docs/direct-mode-design.md`;
+notes `d5-*.md`). Baseline rows marked "later" stay for D6.
 
 ### Working method
 
