@@ -24,7 +24,9 @@ logger = logging.getLogger(__name__)
 TRACE_HASH_HEX = (2, 4, 8, 16)
 
 # Node discovery type filter: a bitmask of 1 << ADV_TYPE (firmware tests
-# filter & (1 << type)); 0xFF = every type.
+# filter & (1 << type)); 0xFF = every type. Only repeaters and sensors answer
+# (firmware 1.19), so only those are offered to users; com and room stay accepted
+# because published versions of mc-app send them.
 NODE_TYPES = {'com': 1, 'chat': 1, 'rep': 2, 'repeater': 2, 'room': 3,
               'sensor': 4, 'sens': 4}
 
@@ -49,7 +51,7 @@ def node_type_mask(type_filter: Optional[str]) -> int:
         return 0xFF
     t = NODE_TYPES.get(type_filter.lower())
     if t is None:
-        raise ValueError(f'Unknown node type {type_filter!r} (com, rep, room, sensor)')
+        raise ValueError(f'Unknown node type {type_filter!r} (rep, sensor)')
     return 1 << t
 
 

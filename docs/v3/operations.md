@@ -26,7 +26,7 @@ repeater query, a CLI command. It gets an id at once; its state changes are even
 |---|---|---|---|---|
 | `path.trace` | `path` (`5e,d1`; 1/2/4/8-byte hops) | TRACE_DATA payload (`path`: hops with SNR) | yes | matched by tag |
 | `node.ping` | `contact` | `{target, name, hash, snr_there, snr_back, rtt_ms}` | yes | one-hop trace to a direct neighbour; companions answer only with client repeat on |
-| `mesh.discover` | `type` (`com`, `rep`, `room`, `sensor`, or none) | `{nodes: [...]}` | yes | zero-hop, our tag only, ≤ 30 s |
+| `mesh.discover` | `type` (`com`, `rep`, `room`, `sensor`, or none) | `{nodes: [...]}` | yes | zero-hop, our tag only, ends after 12 s without an answer, ≤ 30 s; only repeaters and sensors answer: `com` and `room` are accepted but find nothing ([why](#node-discovery)) |
 | `path.discover` | `contact` | PATH_RESPONSE payload | yes | request slot |
 | `path.advert` | `contact` | advert path | no | 404 `NoAdvertPath` when no advert was heard since the radio started |
 | `contact.telemetry` | `contact` | `{lpp: [...]}` | yes | request slot |
@@ -163,6 +163,18 @@ are contacts on the radio.
   logged in again after the next connect or period: `POST /rooms/{key}/logout` switches
   it off.
 
+## Node discovery
+
+Only repeaters and sensors answer a discovery request (read in firmware 1.19). A companion
+only passes such packets to its app and a room server ignores them, so `type` `com` or
+`room` always ends with an empty list. The server still accepts both, because published
+versions of mc-app send them; clients should offer only `rep` and `sensor`. A repeater with
+forwarding off does not answer either.
+
+A node waits a random time before it answers: up to 20 times the airtime of its answer
+times its `txdelay`. On a slow preset (SF8, 62.5 kHz) an answer came 9.0 s after the
+question, so the wait ends after 12 s without an answer, and after 30 s in any case.
+
 ## The request slot
 
 The companion keeps one pending request: login, status, path discovery, telemetry and
@@ -172,7 +184,7 @@ submitted operations 30 s, then `RadioBusy` (429).
 
 ## Behaviour changes (3.0 notes)
 
-- `node_discover rep|room|sensor` now gets replies: the type filter is a bitmask, as the
+- `node_discover rep|sensor` now gets replies: the type filter is a bitmask, as the
   firmware reads it.
 - A trace or path discovery refused by the radio says why instead of timing out.
 - `advert_path` with no advert heard says "No advert path to X: no advert from it heard

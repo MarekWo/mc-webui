@@ -264,7 +264,7 @@ docker logs --tail 80 mc-webui 2>&1 | grep -A5 -E "Refusing to start|MigrationEr
 - Behind a proxy without `MC_TRUST_PROXY`, all clients share one address: at most 8
   `/api/v1/ws` connections in total then.
 
-- Operations (R15, [operations.md](operations.md)): `node_discover rep|room|sensor` gets
+- Operations (R15, [operations.md](operations.md)): `node_discover rep|sensor` gets
   replies now (bitmask filter); a refused trace or path discovery says why; `advert_path`
   with no advert heard says so clearly; console telemetry/neighbours wait for a running
   repeater request instead of corrupting it; contact flag changes are stored; new console

@@ -1824,7 +1824,7 @@ def _execute_console_command(args: list) -> str:
             "  ver                  — Firmware version\n"
             "  scope <scope>        — Set flood scope\n"
             "  self_telemetry       — Own telemetry data\n"
-            "  node_discover [type] — Discover mesh nodes (com, rep, room, sensor)\n"
+            "  node_discover [type] — Discover nodes in direct range (rep, sensor)\n"
             "  ping <name>          — One-hop ping of a direct neighbour\n\n"
             " Channels\n"
             "  get_channel <n>            — Channel info\n"

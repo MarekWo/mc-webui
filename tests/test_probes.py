@@ -151,3 +151,64 @@ def test_node_discovery_keeps_only_our_tag(device):
     assert result['success'] is True
     assert [n['pubkey'] for n in result['data']] == ['aa' * 8]
     assert device.commands.called('send_node_discover_req')[0].args[0] == 0x04
+
+
+@pytest.fixture
+def airtime(device, monkeypatch):
+    """``airtime(9.0, ...)``: our nodes answer that many virtual seconds after
+    the request; returns the keys that discovery should be able to hear."""
+    from types import SimpleNamespace
+
+    from app.radio import mesh
+    clock = device.clock
+    monkeypatch.setattr(mesh, 'asyncio', SimpleNamespace(
+        get_running_loop=lambda: SimpleNamespace(time=clock.time)))
+    device.commands.reply('send_node_discover_req', Event(EventType.OK, {}))
+    start = clock.time()
+
+    def schedule(*times):
+        pending = [(start + t, f'{i:02x}' * 8) for i, t in enumerate(times, 1)]
+
+        def on_wait(wait):
+            if not pending or pending[0][0] - clock.time() >= wait.timeout:
+                return None                        # nothing in time: the wait runs out
+            at, key = pending.pop(0)
+            clock.advance(at - clock.time())
+            tag = device.commands.called('send_node_discover_req')[0].kwargs['tag']
+            return discover_reply(tag.to_bytes(4, 'little').hex(), key)
+        device.dispatcher.on_wait = on_wait
+        return [key for _, key in pending]
+    schedule.elapsed = lambda: clock.time() - start
+    return schedule
+
+
+@pytest.mark.parametrize('times', [(9.0,), (1.0, 9.0), (2.0, 13.0, 24.0)])
+def test_node_discovery_waits_for_slow_answers(device, airtime, times):
+    """A repeater answers after a random delay, on air up to 9 s was seen."""
+    keys = airtime(*times)
+    assert [n['pubkey'] for n in device.dm.probes.discover_nodes('rep')] == keys
+
+
+def test_node_discovery_ends_after_12_quiet_seconds(device, airtime):
+    airtime(2.0, 15.0)
+    assert len(device.dm.probes.discover_nodes()) == 1
+    assert airtime.elapsed() == pytest.approx(14.0)
+
+
+def test_node_discovery_ends_after_30_seconds_in_all(device, airtime):
+    airtime(8.0, 16.0, 24.0, 32.0)
+    assert len(device.dm.probes.discover_nodes()) == 3
+    assert airtime.elapsed() == pytest.approx(30.0)
+
+
+def test_types_that_never_answer_are_accepted_but_not_offered(device_app):
+    """Published mc-app versions still send com and room."""
+    from app.main import _execute_console_command
+    from app.services.capabilities import CAPABILITIES
+    for kind in ('com', 'room'):
+        assert CAPABILITIES['mesh.discover'].validate({'type': kind}) == {'type': kind}
+    line = next(x for x in _execute_console_command(['help']).splitlines()
+                if 'node_discover' in x)
+    assert '(rep, sensor)' in line
+    with pytest.raises(ValueError, match=r'\(rep, sensor\)$'):
+        node_type_mask('toaster')

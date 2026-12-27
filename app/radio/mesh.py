@@ -7,6 +7,7 @@ timeout) and filters the reply it waits for, so a late answer to an earlier
 request is not taken for this one. Cancelling the task (R15 cancel, or a
 timeout in RadioService._call) stops the wait.
 """
+import asyncio
 import random
 from typing import Dict, List, Optional
 
@@ -27,10 +28,16 @@ async def trace(mc, path: Optional[str], flags: Optional[int] = None) -> Dict:
     return ev.payload
 
 
-async def discover_nodes(mc, type_mask: int, quiet: float = 5.0, limit: float = 30.0) -> List[Dict]:
+async def discover_nodes(mc, type_mask: int, quiet: float = 12.0, limit: float = 30.0) -> List[Dict]:
     """Zero-hop node discovery: replies carrying our tag until ``quiet``
-    seconds pass without one, at most ``limit`` seconds in all."""
-    import asyncio
+    seconds pass without one, at most ``limit`` seconds in all.
+
+    ``quiet`` is long because a node waits a random time before it answers, so
+    that neighbours do not answer at once: up to 20 times the airtime of its
+    answer times its ``txdelay`` (firmware simple_repeater/MyMesh.cpp,
+    getRetransmitDelay(resp)*4, itself 0 to 5 times the airtime). At SF8 and
+    62.5 kHz an answer came 9.0 s after the question; 5 s found nobody.
+    """
     tag = random.randint(1, 0xFFFFFFFF)
     check(await mc.commands.send_node_discover_req(type_mask, tag=tag))
     tag_hex = tag.to_bytes(4, 'little').hex()
