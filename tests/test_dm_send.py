@@ -529,3 +529,99 @@ class TestIncomingSenderTypeAndFlags:
         receive(receiver, incoming(PUB[:12]))
 
         assert self.type_and_flags(receiver.db, PUB) == (2, 1)
+
+
+# ================================================================
+# DM retry fallback for 0-hop direct contacts (out_path_len == 0)
+# ================================================================
+
+def run_dm_retry(tmp_path, monkeypatch, *, out_path_len,
+                 no_auto_flood=False, configured=(), ack_on_wait=None):
+    """Run _dm_retry_task() with instant waits and return (calls, waits, contact, row)."""
+    db = Database(tmp_path / 'test.db')
+    db.upsert_contact(PUB, name='Peer', source='device')
+    if no_auto_flood:
+        db.set_contact_no_auto_flood(PUB, True)
+    for i, (path_hex, hash_size, is_primary) in enumerate(configured):
+        db.add_contact_path(PUB, path_hex, hash_size=hash_size,
+                            label=f'p{i}', is_primary=is_primary)
+
+    dm_id = db.insert_direct_message(PUB, 'out', TEXT, 1795000000, expected_ack=ACK)
+    contact = {'public_key': PUB, 'adv_name': 'Peer', 'out_path': '',
+               'out_path_len': out_path_len, 'out_path_hash_mode': 0}
+    calls, waits = [], []
+
+    async def send_msg(c, text, timestamp=None, attempt=0):
+        calls.append(('send', attempt))
+        return Event(EventType.MSG_SENT, {'type': 0, 'expected_ack': bytes.fromhex(f'{attempt:08x}'),
+                                          'suggested_timeout': 10000})
+
+    async def reset_path(c):
+        calls.append(('reset_path',))
+        c['out_path_len'], c['out_path'] = -1, ''
+        return Event(EventType.OK, {})
+
+    async def change_contact_path(c, path_hex, path_hash_mode=0):
+        calls.append(('change_path', path_hex, path_hash_mode))
+        return Event(EventType.OK, {})
+
+    async def wait_for_event(event_type, attribute_filters=None, timeout=None):
+        waits.append(timeout)
+        if ack_on_wait is not None and len(waits) == ack_on_wait:
+            return Event(EventType.ACK, {'code': (attribute_filters or {}).get('code', ACK), 'snr': 6.0})
+        return None
+
+    async def no_sleep(_s):
+        return None
+
+    manager = DeviceManager(config=SimpleNamespace(MC_DEVICE_NAME='auto'), db=db)
+    manager.mc = SimpleNamespace(
+        commands=SimpleNamespace(send_msg=send_msg, reset_path=reset_path,
+                                 change_contact_path=change_contact_path),
+        dispatcher=SimpleNamespace(wait_for_event=wait_for_event),
+        contacts={PUB: contact})
+    manager._connected = True
+    monkeypatch.setattr(asyncio, 'sleep', no_sleep)
+
+    asyncio.run(manager._dm_retry_task(dm_id, contact, TEXT, 1795000000, ACK, 10000))
+    return calls, waits, contact, db.get_dm_by_id(dm_id)
+
+
+class TestZeroHopRetryFallback:
+    """A 0-hop neighbour (out_path_len == 0) is a known direct path, not flood."""
+
+    def test_zero_hop_resets_to_flood_after_direct_retries(self, tmp_path, monkeypatch):
+        calls, waits, contact, row = run_dm_retry(tmp_path, monkeypatch, out_path_len=0)
+        assert waits == [30, 30, 30, 30, 60]
+        assert calls == [('send', 1), ('send', 2), ('send', 3), ('reset_path',), ('send', 4)]
+        assert contact['out_path_len'] == -1
+        assert row['delivery_status'] == 'failed'
+
+    def test_zero_hop_delivers_on_flood_fallback(self, tmp_path, monkeypatch):
+        calls, waits, contact, row = run_dm_retry(tmp_path, monkeypatch, out_path_len=0, ack_on_wait=5)
+        assert waits == [30, 30, 30, 30, 60]
+        assert calls == [('send', 1), ('send', 2), ('send', 3), ('reset_path',), ('send', 4)]
+        assert contact['out_path_len'] == -1
+        assert (row['delivery_status'], row['delivery_attempt'], row['delivery_path']) == ('delivered', 5, '')
+
+    def test_zero_hop_with_keep_path_stays_direct(self, tmp_path, monkeypatch):
+        calls, waits, contact, _ = run_dm_retry(tmp_path, monkeypatch, out_path_len=0, no_auto_flood=True)
+        assert waits == [30, 30, 30, 30]
+        assert calls == [('send', 1), ('send', 2), ('send', 3)]
+        assert contact['out_path_len'] == 0
+
+    def test_zero_hop_with_configured_paths_rotates_then_floods(self, tmp_path, monkeypatch):
+        calls, waits, _, _ = run_dm_retry(tmp_path, monkeypatch, out_path_len=0, configured=[('aa', 1, True)])
+        assert waits == [30] * 7 + [60] * 3
+        assert calls == [
+            ('send', 1), ('send', 2), ('send', 3),
+            ('change_path', 'aa', 0), ('send', 4), ('send', 5), ('send', 6),
+            ('reset_path',), ('send', 7), ('send', 8), ('send', 9),
+            ('change_path', 'aa', 0),
+        ]
+
+    def test_flood_contact_stays_in_s1_flood(self, tmp_path, monkeypatch):
+        calls, waits, contact, _ = run_dm_retry(tmp_path, monkeypatch, out_path_len=-1)
+        assert waits == [60, 60, 60, 60]
+        assert calls == [('send', 1), ('send', 2), ('send', 3)]
+        assert contact['out_path_len'] == -1
