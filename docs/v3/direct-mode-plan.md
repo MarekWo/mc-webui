@@ -165,7 +165,7 @@ try on a phone.
 | **D2 Everyday use** (done 2026-12-26) | Start screen with both buttons; add over BLE, USB, IP; contacts, channels, messages, simple retry, map, own radio settings, images and links; notifications (all / mute) in the background | L | A day of normal use instead of the official app, in the dev build |
 | **D3 Our advantages** (done 2026-12-26) | Copies and routes on the map, several paths and the full retry, channel resend, region scope, search, notification profiles, analyzers, settings from the server | L | The same message shows the same route in mc-app and in mc-webui |
 | **D4 Mobile observer** (done 2026-12-27) | RX log to MQTT, presets, signed token, status, counters, background work, data and battery use measured | M | Packets visible on a public analyzer during a walk with the screen off |
-| **D5 Full parity, then the first beta** | Rooms, repeaters, trace, ping, discover, telemetry, local-only functions, live RX log | L | Every row of the baseline is done or listed as an exception |
+| **D5 Full parity, then the first beta** (done 2026-12-28) | Rooms, repeaters, trace, ping, discover, telemetry, local-only functions, live RX log | L | Every row of the baseline is done or listed as an exception |
 | **D6 Extras** | Cleanup, config import and export, offline maps, line of sight, several radios connected at once, Windows and Linux | item by item | Chosen after D5 |
 
 D4 needs D3's packet handling. D5 needs only D2, so it can run alongside D3 or D4
@@ -267,8 +267,23 @@ On mc-app `main` at ca701d1. Report `d4-observer.md` in the PM notes.
 - About 9.4 MB of mobile data a day for one broker.
 - Left: a battery figure from a night off the cable.
 
-D5 is under way in six parts (section 16 of mc-app `docs/direct-mode-design.md`;
-notes `d5-*.md`). Baseline rows marked "later" stay for D6.
+### Result of D5 and the first beta (2026-12-28)
+
+On mc-app `main` at 98b4d2b, CI green. **1.1.0-beta.1 (versionCode 30), the first
+beta with direct mode, is on Play internal testing** (uploaded by Marek), with the
+tester guide on meshcore.marwoj.net/mc-app. Report `d5-parity.md` in the PM notes.
+
+- Rooms, repeaters (status, telemetry, neighbours, console, settings, regions,
+  actions), trace, ping, discovery, telemetry of contacts, the own radio's
+  console, Wi-Fi, key and factory reset, packets live. Each part was tried on a
+  real radio.
+- No row of the baseline is missing as a whole; the smaller gaps are listed with
+  reasons in section 16 of mc-app `docs/direct-mode-design.md`. Rows marked
+  "later" stay for D6.
+- An update from beta.23 kept a server's data and settings (S20 FE).
+- Remarks on the beta are collected in `test-feedback-1.1.0-beta.1.md`.
+- Open: the Play declaration with a video if the Console asks for it; a battery
+  figure for the observer; the choice of D6 items.
 
 ### Working method
 
