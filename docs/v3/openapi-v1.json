@@ -397,7 +397,7 @@
             "type": "boolean"
           },
           "notify_profile": {
-            "description": "A profile id, or null (or empty) for every message. Choosing a profile unmutes the channel",
+            "description": "A profile id, or null (or empty) for every message. \"*\" (revision 15, feature notify_any_profile): any of the profiles, one that passes is enough, also one made later. Choosing a profile unmutes the channel",
             "nullable": true,
             "type": "string"
           },
@@ -1310,7 +1310,7 @@
             "type": "string"
           },
           "notify_profile": {
-            "description": "The channel's notification profile id",
+            "description": "The channel's notification profile id; \"*\" since revision 15 (feature notify_any_profile): any of the profiles; without any, every message alerts. Deleting a profile does not change it",
             "nullable": true,
             "type": "string"
           },

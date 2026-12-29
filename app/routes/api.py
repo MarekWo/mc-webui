@@ -1980,9 +1980,10 @@ def get_messages_updates():
             # longer exists counts everything - louder beats silently missing news.
             last_seen_ts = last_seen.get(ch_idx, 0)
             if ts > last_seen_ts:
-                profile = profiles.get(channel_notify_profiles.get(ch_idx))
-                if profile is None or notify_profiles.profile_matches(
-                        profile, msg.get('sender', ''), msg.get('content', ''), own_name):
+                chosen = notify_profiles.profiles_for(profiles, channel_notify_profiles.get(ch_idx))
+                if not chosen or any(notify_profiles.profile_matches(
+                        p, msg.get('sender', ''), msg.get('content', ''), own_name)
+                        for p in chosen.values()):
                     channel_stats[ch_idx]['unread_count'] += 1
 
         # Build response
@@ -5354,7 +5355,7 @@ def set_channel_notifications_api(index):
     Set how a channel asks for attention.
 
     Body: {mode: 'muted' | 'all' | 'profile', profile_id?: str}
-    'profile' needs an existing profile id; the badge and the browser
+    'profile' needs an existing profile id, or '*' for any of them; the badge and the browser
     notification then follow that profile's rules (see /notification-profiles).
     """
     try:
@@ -5370,7 +5371,8 @@ def set_channel_notifications_api(index):
             profile_id = str(data.get('profile_id') or '').strip()
             if not profile_id:
                 return jsonify({'success': False, 'error': 'profile_id is required for profile mode'}), 400
-            if notify_profiles.get_profile(profile_id) is None:
+            if (profile_id != notify_profiles.ANY_PROFILE
+                    and notify_profiles.get_profile(profile_id) is None):
                 return jsonify({'success': False, 'error': 'Profile not found'}), 404
 
         if not read_status.set_channel_notify(index, mode, profile_id):
@@ -5471,7 +5473,8 @@ def update_notification_profile_api(profile_id):
 def delete_notification_profile_api(profile_id):
     """
     Delete a profile. Channels using it go back to every message; their
-    indices come back as `cleared_channels` so the page can follow suit.
+    indices come back as `cleared_channels` so the page can follow suit. A
+    channel on any of the profiles ('*') keeps that and is not among them.
     """
     try:
         if not _get_db():

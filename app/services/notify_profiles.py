@@ -9,7 +9,7 @@ import logging
 import secrets
 from typing import Callable, Dict, List, Optional
 
-from app.domain.notify_rules import validate_profile
+from app.domain.notify_rules import ANY_PROFILE, validate_profile
 from app.services.sends import DatabaseSwapped, Expected, RadioChanged, db_path, in_database
 
 logger = logging.getLogger(__name__)
@@ -95,7 +95,8 @@ class ProfilesService:
         return made
 
     def delete(self, profile_id: str, expect: Optional[Expected] = None) -> Dict:
-        """{'slots', 'channels'}: those that used it, on every message now."""
+        """{'slots', 'channels'}: those that used it, on every message now.
+        A channel on any of the profiles (ANY_PROFILE) keeps that."""
         def change(profiles):
             kept = [p for p in profiles if p.get('id') != profile_id]
             if len(kept) == len(profiles):
@@ -106,8 +107,8 @@ class ProfilesService:
 
     def change_channel(self, channel_id: str, changes: Dict,
                        expect: Optional[Expected] = None) -> None:
-        """Any of ``muted``, ``favorite``, ``notify_profile`` (None: none) and
-        ``region`` of a channel. Read, checked and written in one writer job: a
+        """Any of ``muted``, ``favorite``, ``notify_profile`` (an id, ANY_PROFILE
+        or None: none) and ``region`` of a channel. Read, checked and written in one writer job: a
         profile deleted meanwhile does not come back, and any bad value changes
         nothing. LookupError, ValueError, RadioChanged."""
         db = self._db()
@@ -117,10 +118,11 @@ class ProfilesService:
             if not rows:
                 raise LookupError(f'No channel {channel_id[:80]}')
             row, slot = rows[0], int(rows[0]['idx'])
-            known = [p['id'] for p in db.get_notification_profiles()]
+            known = [ANY_PROFILE] + [p['id'] for p in db.get_notification_profiles()]
             profile = changes.get('notify_profile')
             if profile is not None and profile not in known:
-                raise ValueError('notify_profile must be the id of an existing profile, or null')
+                raise ValueError('notify_profile must be the id of an existing profile, '
+                                 f'"{ANY_PROFILE}" for any of them, or null')
             if 'region' in changes:
                 db.set_channel_region(channel_id, changes['region'])    # an unknown one raises
             if 'muted' in changes or 'notify_profile' in changes:

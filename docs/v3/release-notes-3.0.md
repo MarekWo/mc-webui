@@ -213,6 +213,10 @@ docker logs --tail 80 mc-webui 2>&1 | grep -A5 -E "Refusing to start|MigrationEr
   Viewers and demo visitors get notifications only for what they may read. New:
   `GET /api/v1/notification-profiles`, `PATCH /api/v1/channels/{id}` (mute, favourite,
   profile). The browser's notification switch stays in the browser.
+- **A channel can go by any of the notification profiles** (B16): one that passes is enough,
+  also one made later. In the bell menu of Manage Channels from two profiles up; in `/api/v1`
+  `notify_profile: "*"` (revision 15, feature `notify_any_profile`). Without any profile every
+  message alerts, and the choice stays.
 - **Room servers** (R18): every room server contact is a resource in `/api/v1`:
   `GET /api/v1/rooms` and `/rooms/{key}` (session state, role, can post),
   owner `PATCH /rooms/{key}` (saved password, auto-login, muted, what viewers may do:

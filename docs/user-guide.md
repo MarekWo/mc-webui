@@ -139,11 +139,12 @@ When you send a message on a channel, mc-webui pushes the channel's scope key to
 
 ### Per-Channel Notifications
 
-Each channel row in **Manage Channels** has a 🔔 bell button. It opens a small menu with three choices:
+Each channel row in **Manage Channels** has a 🔔 bell button. It opens a small menu with these choices:
 
 - **Off** — the channel never asks for attention: no unread badge, no browser or Android notification. Messages still arrive in the chat.
 - **Every message** — the default. Every new message counts toward the badge and, when notifications are enabled, posts one.
 - **A notification profile** — only messages matching the profile's rules count. Profiles are listed by name; define them under **Settings → Notifications** (the menu's **Manage profiles…** entry takes you there).
+- **Any of the profiles** — shown from two profiles up. A message counts when it matches at least one of your profiles, including profiles you add later. If you delete all profiles, every message counts again, and the channel keeps this choice.
 
 A channel on a profile shows a green badge with the profile's name next to the channel name, and its bell is filled in green. The unread badge on that channel, the navbar bell total and the app-icon badge then all count only the matching messages, and so does the notification you get while the app is hidden. Everything else on the channel is still there when you open it — it just no longer calls you.
 
@@ -1040,7 +1041,7 @@ A profile narrows what counts as news on a channel. It is a named list of rules;
   - **Message contains** — the text you enter appears in the message. A word or any part of one: `webui` matches *mc-webui*.
   - **Sender name contains** — the same test against the sender's name.
 - Matching ignores letter case and diacritics: `krakow` also finds *Kraków*.
-- Each profile in the list shows its rules in one line and how many channels use it. ✏️ edits it, 🗑️ deletes it — channels that used a deleted profile go back to **Every message**.
+- Each profile in the list shows its rules in one line and how many channels use it. ✏️ edits it, 🗑️ deletes it — channels that used a deleted profile go back to **Every message**. A channel set to **Any of the profiles** keeps that choice.
 
 Profiles are stored on the server, so they apply on every device you open mc-webui from. The on/off toggle above stays per browser.
 

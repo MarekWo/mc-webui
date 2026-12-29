@@ -16,21 +16,30 @@ Matching is case-insensitive and folds diacritics ("Krakow" matches
 (app/static/js/filter-utils.js normalizeText). A profile's ``match`` says
 whether ``any`` rule or ``all`` rules must pass.
 
+A channel goes by one profile, or by any of them (``ANY_PROFILE`` in place of
+an id, B16): one that passes is enough, also one made later. Without any
+profile every message asks for attention, and the choice stays. mc-app has a
+port for radios it talks to directly (lib/features/notifications/
+notify_rules.dart): change both.
+
 Attention values (``evaluate``):
 
 - ``all``     -- a channel message on a channel without a profile: badge + alert
-- ``profile`` -- it passed the channel's profile: badge + alert
-- ``quiet``   -- it failed the channel's profile: no badge, no alert
+- ``profile`` -- it passed the channel's profile (or any of them): badge + alert
+- ``quiet``   -- it failed the channel's profile (or all of them): no badge, no alert
 - ``muted``   -- the channel is muted: badge, no alert
 - ``dm``      -- a direct message: badge + alert
 - ``own``     -- our own message: neither
 """
 
 from dataclasses import dataclass, field
+from functools import lru_cache
 from typing import Dict, FrozenSet, Optional, Tuple
 
 RULE_TYPES = ('mention', 'text', 'sender')
 MATCH_MODES = ('any', 'all')
+# In place of a channel's profile id: any of the profiles. No id looks like this.
+ANY_PROFILE = '*'
 
 MAX_NAME_LEN = 60
 MAX_RULES = 20
@@ -66,9 +75,14 @@ _DIACRITIC_TABLE = str.maketrans(_DIACRITIC_MAP)
 
 def normalize(text) -> str:
     """Lowercase and fold diacritics, exactly as the chat filter does."""
-    if not text:
-        return ''
-    return str(text).lower().translate(_DIACRITIC_TABLE)
+    return _fold(str(text)) if text else ''
+
+
+# Kept, as an unread count tests up to 500 messages against every rule of every
+# profile (ANY_PROFILE): more entries than there are rules (50 profiles of 20)
+@lru_cache(maxsize=4096)
+def _fold(text: str) -> str:
+    return text.lower().translate(_DIACRITIC_TABLE)
 
 
 def rule_matches(rule: dict, sender: str, content: str, own_name: str) -> bool:
@@ -101,6 +115,15 @@ def profile_matches(profile: dict, sender: str, content: str, own_name: str) -> 
     if profile.get('match') == 'all':
         return all(results)
     return any(results)
+
+
+def profiles_for(profiles: Dict[str, dict], profile_id: Optional[str]) -> Dict[str, dict]:
+    """The profiles a channel with ``profile_id`` goes by, of those there are;
+    one that passes is enough. Empty (none chosen, a deleted one, or
+    ``ANY_PROFILE`` without any): every message asks for attention."""
+    if profile_id == ANY_PROFILE:
+        return profiles
+    return {profile_id: profiles[profile_id]} if profile_id in profiles else {}
 
 
 # ================================================================
@@ -163,14 +186,14 @@ class NotifyContext:
     """The shared notification state (audit section 13 answer 3): profile
     definitions, the profile assigned to each channel slot, muted slots."""
     profiles: Dict[str, dict] = field(default_factory=dict)        # id -> profile
-    channel_profiles: Dict[int, str] = field(default_factory=dict)  # slot -> profile id
+    channel_profiles: Dict[int, str] = field(default_factory=dict)  # slot -> profile id or ANY_PROFILE
     muted: FrozenSet[int] = frozenset()
 
 
 @dataclass(frozen=True)
 class Decision:
     attention: str                       # one of ATTENTION
-    profile_id: Optional[str] = None     # the profile that passed (attention 'profile')
+    profile_id: Optional[str] = None     # the (first) profile that passed (attention 'profile')
 
     @property
     def alerts(self) -> bool:
@@ -190,16 +213,14 @@ def channel_attention(ctx: NotifyContext, channel_idx, sender: str, content: str
         return Decision(ALL)
     if slot in ctx.muted:
         return Decision(MUTED)
-    profile_id = ctx.channel_profiles.get(slot)
-    if not profile_id:
+    profiles = profiles_for(ctx.profiles, ctx.channel_profiles.get(slot))
+    if not profiles:
+        # Also a profile deleted under the channel: count everything (fail
+        # open), as the 2.x unread count always has.
         return Decision(ALL)
-    profile = ctx.profiles.get(profile_id)
-    if profile is None:
-        # A profile deleted under the channel: count everything (fail open),
-        # as the 2.x unread count always has.
-        return Decision(ALL)
-    if profile_matches(profile, sender or '', content or '', own_name or ''):
-        return Decision(PROFILE, profile_id)
+    for profile_id, profile in profiles.items():
+        if profile_matches(profile, sender or '', content or '', own_name or ''):
+            return Decision(PROFILE, profile_id)
     return Decision(QUIET)
 
 

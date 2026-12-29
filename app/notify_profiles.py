@@ -4,7 +4,8 @@ Notification profiles — what counts as news on a channel.
 A profile is a named list of rules a channel message is tested against. A
 channel in profile mode raises its unread badge and posts a browser
 notification only for messages that pass; the rest still land in the chat,
-they just do not call for attention. Profiles apply to channels only — a
+they just do not call for attention. It may also go by any of the profiles
+(``ANY_PROFILE``): one that passes is enough. Profiles apply to channels only — a
 direct message is always news.
 
 Rules (`type`, optional `value`):
@@ -41,8 +42,8 @@ from app.services.notify_profiles import new_profile_id  # noqa: E402,F401
 # The rules themselves live in app/domain/notify_rules.py (R17); re-exported
 # here for the 2.x routes and the existing tests.
 from app.domain.notify_rules import (  # noqa: E402,F401
-    MATCH_MODES, MAX_NAME_LEN, MAX_RULES, MAX_VALUE_LEN, RULE_TYPES,
-    normalize, profile_matches, rule_matches, validate_profile,
+    ANY_PROFILE, MATCH_MODES, MAX_NAME_LEN, MAX_RULES, MAX_VALUE_LEN, RULE_TYPES,
+    normalize, profile_matches, profiles_for, rule_matches, validate_profile,
 )
 
 

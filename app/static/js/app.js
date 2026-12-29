@@ -12,7 +12,7 @@ let lastSeenTimestamps = {};  // Track last seen message timestamp per channel
 let unreadCounts = {};  // Track unread message counts per channel
 let channelLastMessages = {};  // channel_idx -> {preview, timestamp}
 let mutedChannels = new Set();  // Channel indices with muted notifications
-let channelNotifyProfiles = {}; // Channel idx -> notification profile id (channels in profile mode)
+let channelNotifyProfiles = {}; // Channel idx -> notification profile id or ANY_NOTIFY_PROFILE (channels in profile mode)
 let channelStateVersion = 0;    // Bumped on every local mute/profile/favorite change, so a poll
                                 // that left before the change cannot overwrite it on return
 let notificationProfiles = [];  // Profiles defined in Settings > Notifications
@@ -5088,6 +5088,14 @@ function syncChannelNotifyProfiles(map) {
     }
 }
 
+/** In place of a profile id: any of the profiles (ANY_PROFILE in notify_rules.py). */
+const ANY_NOTIFY_PROFILE = '*';
+
+/** Whether a channel goes by any of the profiles: each change of one matters to it. */
+function anyNotifyProfileInUse() {
+    return Object.values(channelNotifyProfiles).includes(ANY_NOTIFY_PROFILE);
+}
+
 function getNotificationProfile(id) {
     return (notificationProfiles || []).find(p => p && p.id === id) || null;
 }
@@ -5095,10 +5103,12 @@ function getNotificationProfile(id) {
 /**
  * The profile a channel is on, or null when it takes every message or is
  * muted. A profile that no longer exists reads as null too - everything,
- * rather than nothing, is the safer misreading.
+ * rather than nothing, is the safer misreading. "Any of the profiles" is a
+ * choice of its own and stays, however many profiles are left.
  */
 function channelNotifyProfile(idx) {
     const id = channelNotifyProfiles[idx];
+    if (id === ANY_NOTIFY_PROFILE) return { id, name: t('channels.notify.any_profile') };
     return id ? getNotificationProfile(id) : null;
 }
 
@@ -5373,8 +5383,9 @@ async function saveNotifyProfileFromForm() {
         }
         bootstrap.Modal.getInstance(document.getElementById('notifyProfileEditModal'))?.hide();
         await loadNotificationProfiles();
-        // An edited profile changes what counts as unread on the channels using it
-        if (id) checkForUpdates();
+        // An edited profile changes what counts as unread on the channels using
+        // it, a new one on those that go by any of them
+        if (id || anyNotifyProfileInUse()) checkForUpdates();
     } catch (e) {
         console.error('Error saving notification profile:', e);
         showNotifyProfileFormError(t('settings.notif.profiles.toast.save_error'));
@@ -5407,7 +5418,7 @@ async function deleteNotifyProfile(id) {
         const cleared = data.cleared_channels || [];
         cleared.forEach(idx => { delete channelNotifyProfiles[idx]; });
         await loadNotificationProfiles();
-        if (cleared.length > 0) {
+        if (cleared.length > 0 || anyNotifyProfileInUse()) {
             updateUnreadBadges();
             checkForUpdates();
         }
@@ -6949,8 +6960,18 @@ function displayChannelsList(channels) {
         const bellIcon = notifyMode === 'muted' ? 'bi-bell-slash'
             : notifyMode === 'profile' ? 'bi-bell-fill' : 'bi-bell';
         const bellTitle = notifyMode === 'muted' ? tHtml('channels.notify.title_off')
+            : notifyProfile?.id === ANY_NOTIFY_PROFILE ? tHtml('channels.notify.title_any_profile')
             : notifyMode === 'profile' ? tHtml('channels.notify.title_profile', { name: notifyProfile.name })
             : tHtml('channels.notify.title_all');
+        // With one profile it would say the same as that one; a channel that
+        // has it keeps showing it
+        const onAnyProfile = notifyProfile?.id === ANY_NOTIFY_PROFILE;
+        const anyProfileItem = onAnyProfile || (notificationProfiles || []).length > 1 ? `
+                <li><button type="button" class="dropdown-item ${onAnyProfile ? 'active' : ''}"
+                            onclick="setChannelNotify(${channel.index}, 'profile', '${ANY_NOTIFY_PROFILE}')"
+                            title="${tHtml('channels.notify.any_profile_hint')}">
+                    <i class="bi bi-funnel-fill"></i> ${tHtml('channels.notify.any_profile')}
+                </button></li>` : '';
         const profileItems = (notificationProfiles || []).length === 0
             ? `<li><span class="dropdown-item-text text-muted small">${tHtml('channels.notify.no_profiles')}</span></li>`
             : notificationProfiles.map(p => `
@@ -6987,6 +7008,7 @@ function displayChannelsList(channels) {
                         </button></li>
                         <li><hr class="dropdown-divider"></li>
                         <li><h6 class="dropdown-header">${tHtml('channels.notify.profiles_header')}</h6></li>
+                        ${anyProfileItem}
                         ${profileItems}
                         <li><hr class="dropdown-divider"></li>
                         <li><button type="button" class="dropdown-item" onclick="openNotificationProfilesSettings()">
@@ -7211,7 +7233,7 @@ function updateChannelSidebarBadges() {
  *
  * @param {number} index - Channel index
  * @param {'muted'|'all'|'profile'} mode
- * @param {string|null} profileId - Required for 'profile'
+ * @param {string|null} profileId - Required for 'profile'; ANY_NOTIFY_PROFILE for any of them
  */
 async function setChannelNotify(index, mode, profileId = null) {
     channelStateVersion++;

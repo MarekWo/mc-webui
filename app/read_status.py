@@ -10,6 +10,8 @@ import logging
 import time
 from flask import current_app
 
+from app.domain.notify_rules import ANY_PROFILE
+
 logger = logging.getLogger(__name__)
 
 
@@ -24,7 +26,8 @@ def load_read_status():
     Returns:
         dict: Read status with 'channels', 'dm', 'muted_channels',
         'favorite_channels' and 'channel_notify_profiles' keys. The last is
-        {"<channel idx>": "<profile id>"} for channels in profile mode.
+        {"<channel idx>": "<profile id or ANY_PROFILE>"} for channels in
+        profile mode.
     """
     try:
         db = _get_db()
@@ -146,7 +149,8 @@ def set_channel_notify(channel_idx, mode, profile_id=None):
 
     Args:
         mode: 'muted' (never), 'all' (every message) or 'profile' (only
-              messages passing the notification profile `profile_id`)
+              messages passing the notification profile `profile_id`, or
+              any of them: ANY_PROFILE)
     """
     try:
         db = _get_db()
@@ -154,7 +158,7 @@ def set_channel_notify(channel_idx, mode, profile_id=None):
 
         def job():
             # A profile deleted meanwhile does not come back
-            if mode == 'profile' and profile_id not in [
+            if mode == 'profile' and profile_id != ANY_PROFILE and profile_id not in [
                     p['id'] for p in db.get_notification_profiles()]:
                 raise LookupError('the profile is gone')
             db.set_channel_notify(int(channel_idx), muted,
@@ -171,7 +175,7 @@ def set_channel_notify(channel_idx, mode, profile_id=None):
 
 
 def get_channel_notify_profiles():
-    """Channels in profile mode: {channel_idx: profile_id}."""
+    """Channels in profile mode: {channel_idx: profile_id or ANY_PROFILE}."""
     try:
         db = _get_db()
         return db.get_channel_notify_profiles()

@@ -531,6 +531,11 @@ CASES = [
          check=lambda ctx, b: b['conversation']['notify_profile'] == 'p1'
          and b['conversation']['muted'] is False and b['conversation']['attention_count'] == 1
          and b['conversation']['unread_count'] == 2),
+    Case('PATCH', f'{V1}/channels/{{channel_id}}', 200, 'owner', setup=_profiles, name='any profile',
+         url=f'{V1}/channels/{{cid}}', json={'notify_profile': '*'},
+         check=lambda ctx, b: b['conversation']['notify_profile'] == '*'
+         and b['conversation']['attention_count'] == 1
+         and b['conversation']['unread_count'] == 2),
     Case('PATCH', f'{V1}/channels/{{channel_id}}', 200, 'owner', setup=_profiles, name='mute',
          url=f'{V1}/channels/{{cid}}', json={'muted': True, 'favorite': True},
          check=lambda ctx, b: b['conversation']['muted'] and b['conversation']['favorite']

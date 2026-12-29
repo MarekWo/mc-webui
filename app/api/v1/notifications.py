@@ -19,6 +19,7 @@ from flask import current_app, g, jsonify, request
 from app.api.v1 import api_v1_bp
 from app.api.v1.errors import error
 from app.api.v1.radio_guard import expected
+from app.domain.notify_rules import ANY_PROFILE
 from app.services.conversations import is_channel_id
 from app.services.notify_profiles import MAX_PROFILES, ProfilesService
 
@@ -189,7 +190,8 @@ def update_channel(channel_id):
         profile = None
     if has_p and profile is not None:
         if not isinstance(profile, str):
-            raise ValueError('notify_profile must be the id of an existing profile, or null')
+            raise ValueError('notify_profile must be the id of an existing profile, '
+                             f'"{ANY_PROFILE}" for any of them, or null')
     has_r = 'region' in body
     region = body.get('region')
     if region == '':

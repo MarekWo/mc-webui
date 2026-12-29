@@ -44,7 +44,8 @@ class ReadStatusRepository:
                            profile_id: Optional[str] = None) -> None:
         """
         Set how a channel asks for attention: muted, every message, or only
-        messages passing a notification profile. The three are one state, so
+        messages passing a notification profile (its id, or ANY_PROFILE of
+        app/domain/notify_rules.py). The three are one state, so
         both columns are always written together — a mute never leaves a
         profile behind to resurface on unmute.
         """
@@ -72,7 +73,7 @@ class ReadStatusRepository:
             return [int(r['key'][5:]) for r in rows]
 
     def get_channel_notify_profiles(self) -> Dict[int, str]:
-        """Channels in profile mode: {channel_idx: profile_id}."""
+        """Channels in profile mode: {channel_idx: profile_id or ANY_PROFILE}."""
         with self._connect() as conn:
             rows = conn.execute(
                 """SELECT key, notify_profile FROM read_status

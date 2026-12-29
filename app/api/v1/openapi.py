@@ -183,6 +183,8 @@ SCHEMAS = {
     'ChannelUpdate': obj({
         'muted': B, 'favorite': B,
         'notify_profile': {**NS, 'description': 'A profile id, or null (or empty) for every message. '
+                           '"*" (revision 15, feature notify_any_profile): any of the '
+                           'profiles, one that passes is enough, also one made later. '
                            'Choosing a profile unmutes the channel'},
         'region': {**NS, 'description': 'Name of a region (GET /regions) the sends of this '
                    'channel are scoped to; null or empty: none. Read it back in Channel'},
@@ -382,7 +384,10 @@ SCHEMAS = {
         'favorite': {**B, 'description': 'Channel: its favourite switch. Direct and room '
                      '(revision 9): the contact\'s favourite flag on the radio '
                      '(contact.flags bit 0); false in a prefix conversation'},
-        'notify_profile': {**NS, 'description': "The channel's notification profile id"},
+        'notify_profile': {**NS, 'description': "The channel's notification profile id; "
+                           '"*" since revision 15 (feature notify_any_profile): any of the '
+                           'profiles; without any, every message alerts. Deleting a profile '
+                           'does not change it'},
         'last_message': nullable(ref('Message')),
         'room': {**nullable(ref('ConversationRoom')), 'description': 'Room conversations only'},
     }),

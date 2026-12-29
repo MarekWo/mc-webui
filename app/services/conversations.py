@@ -17,7 +17,7 @@ import re
 import time
 from typing import Callable, Dict, List, Optional, Tuple
 
-from app.domain.notify_rules import channel_attention
+from app.domain.notify_rules import channel_attention, profiles_for
 from app.domain.rooms import pick_author
 from app.services import message_meta
 
@@ -202,13 +202,14 @@ class ConversationService:
     @staticmethod
     def _channel_attention(db, c: Dict, ctx, own) -> int:
         """Unread messages that call for attention (R17): none on a muted
-        channel, only those passing the profile on a profile channel."""
+        channel, only those passing the profile (or any of them) on a profile
+        channel."""
         unread = c.get('unread_count') or 0
         if ctx is None or not unread:
             return 0 if c.get('muted') else unread
         if c.get('muted'):
             return 0
-        if not c.get('notify_profile') or c['notify_profile'] not in ctx.profiles:
+        if not profiles_for(ctx.profiles, c.get('notify_profile')):
             return unread
         n = 0
         for m in db.unread_channel_texts(c['channel_id'], c.get('read_ts') or 0):
