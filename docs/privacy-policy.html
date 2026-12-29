@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Privacy Policy — mc-webui for Android</title>
+<title>Privacy Policy — mc-app (mc-webui for Android)</title>
 <meta name="description" content="Privacy policy for the mc-webui companion app for Android: the app collects no personal data, contains no analytics or advertising, and talks to no server other than the one you configure yourself.">
 <style>
   :root {
@@ -143,316 +143,157 @@
 </div>
 
 <!-- ===================================================== ENGLISH ========== -->
-<h1 id="english">Privacy Policy — mc-webui for Android</h1>
-<p class="updated">Last updated: 6 September 2026 · Applies to the app <code>it.wojtaszek.mc.wrapper</code></p>
+<h1 id="english">Privacy Policy — mc-app (mc-webui for Android)</h1>
+<p class="updated">Last updated: 29 December 2026 · Applies to the app <code>it.wojtaszek.mc.wrapper</code></p>
 
 <div class="note">
-  <p><strong>In short:</strong> this app collects no personal data. It contains no
-  analytics, no advertising and no tracking of any kind. The developer runs no
-  servers and receives nothing from the app. Everything the app does happens
-  between your phone and the mc-webui server whose address you type in yourself.</p>
+<p><strong>In short:</strong> the app has no analytics, no advertising and no tracking. Your messages and contacts stay on your phone, on your radio and on the mc-webui server you connect to. The developer does not receive them. Optional services, such as the public demo or packet analyzers, get data only if you choose to use them. Your phone's position is read only while the app is on the screen.</p>
 </div>
 
 <h2>1. What this app is</h2>
-<p><strong>mc-webui for Android</strong> is a companion app for
-<a href="https://github.com/MarekWo/mc-webui">mc-webui</a>, an open-source web
-interface for the MeshCore mesh network that users install and run on their own
-hardware.</p>
-<p>The app is a thin wrapper: it asks once for the address of <em>your</em>
-mc-webui server and then displays that interface full screen. It contains no
-mesh logic of its own, no accounts, and no content of its own. The full source
-code of the app is public in the repository linked above.</p>
-<p>The app is published by Marek Wojtaszek, the author of the mc-webui project.</p>
+<p>mc-app is a messenger for the MeshCore mesh network. It works with an <a href="https://github.com/MarekWo/mc-webui">mc-webui</a> server that you or someone you trust runs, or directly with your own MeshCore radio over Bluetooth, USB or Wi-Fi. The source code is public at <a href="https://github.com/MarekWo/mc-app">github.com/MarekWo/mc-app</a>. The app is published by Marek Wojtaszek.</p>
+<p>Versions published before mc-app were a wrapper that only displayed the web page of your server. They use no location, Bluetooth or USB access.</p>
 
-<h2>2. Data collected by the developer</h2>
-<p><strong>None.</strong> The developer operates no backend, no telemetry
-endpoint and no account system, and therefore receives no data from the app —
-not usage statistics, not crash reports, not identifiers, not your server
-address.</p>
+<h2>2. What the developer receives</h2>
+<p>The app sends the developer no usage statistics, crash reports or identifiers.</p>
+<p>The app offers a <strong>public demo</strong> server (<code>demo-mc-webui.marwoj.net</code>), run by the developer, for trying the app without a server of your own. You do not have to use it. The screen for adding a server only checks whether the demo is available, and as with any internet connection the demo server and Cloudflare, which passes the traffic on, see your IP address. If you join, the demo receives the device name shown on that screen and what you do there. Messages you send there go out over the radio and are visible to other visitors. The entry of your device, which includes its name, your IP address and the type of the app, is deleted after 14 days without use.</p>
 
-<h2>3. Data stored on your device</h2>
-<p>The app keeps the following in its own private application storage, which on
-a standard, non-rooted Android device is readable only by this app:</p>
+<h2>3. What is stored on your phone</h2>
+<ul>
+  <li>Addresses of your servers and radios, and the app's settings.</li>
+  <li>Messages, contacts, channels and drafts, including positions that other nodes announce.</li>
+  <li>Access tokens, passwords, channel keys and repeater passwords you choose to save, in Android's encrypted storage.</li>
+  <li>Map tiles and image previews, as a temporary cache.</li>
+  <li>A diagnostic log, only if you switch it on. It holds connection events, no message texts and no passwords, and is not sent anywhere by itself.</li>
+</ul>
+<p>The app excludes its data from Android's cloud backup and from transfer to a new phone.</p>
 
+<h2>4. Location</h2>
+<p>The app reads the phone's position only while it is on the screen, never in the background, and only after you allow it in Android.</p>
+<ul>
+  <li><strong>Maps.</strong> The “My position” button shows where you are. With a radio connected directly to the phone, an open map follows your position by itself; you can switch this off for each radio. The app does not store this position or send its coordinates.</li>
+  <li><strong>Position of your radio.</strong> If you choose to fill it in from the phone and save it, it is written to the radio, through your server if you use one. Depending on the radio's settings, the radio then announces it to others by radio.</li>
+  <li><strong>Bluetooth on Android 11 and older.</strong> These systems require the location permission to search for a radio. The app reads no position for this.</li>
+</ul>
+<p>Map pictures are downloaded for the area you look at. When the map is centred on you, the map provider can tell roughly where you are, see section 5.</p>
+
+<h2>5. Where data is sent</h2>
 <table>
-  <thead>
-    <tr><th>What</th><th>Why</th></tr>
-  </thead>
+  <thead><tr><th>To whom</th><th>What and when</th></tr></thead>
   <tbody>
-    <tr>
-      <td>The server address you entered</td>
-      <td>So you do not have to type it again on every launch</td>
-    </tr>
-    <tr>
-      <td>Username and password, per server host — only if your server asks for
-          HTTP authentication</td>
-      <td>So the app can sign in again on the next launch instead of prompting
-          every time</td>
-    </tr>
-    <tr>
-      <td>The addresses of servers you have connected to before</td>
-      <td>So you can switch back to one without typing it again. Kept only on
-          the phone, at most six of them, and any of them can be removed from
-          the address screen</td>
-    </tr>
-    <tr>
-      <td>A flag recording whether the notification permission has already been
-          requested</td>
-      <td>To tell "not asked yet" apart from "declined", so the app does not
-          keep asking</td>
-    </tr>
-    <tr>
-      <td>The WebView's own cache, cookies and local storage for your server</td>
-      <td>Standard web browsing storage, the same as a browser would keep for
-          that site</td>
-    </tr>
+    <tr><td>Your mc-webui server</td><td>Everything you do in the app for that server: messages, contacts, settings, and the name of your device. The server is run by you or by someone you trust, and this policy does not cover it.</td></tr>
+    <tr><td>Your radio and the mesh network</td><td>Messages and adverts you send. They travel by radio through other people's devices. Everyone who has a channel's key can read that channel, and anyone can read public channels.</td></tr>
+    <tr><td>OpenStreetMap (<a href="https://osmfoundation.org/wiki/Privacy_Policy">OpenStreetMap Foundation</a>)</td><td>When you open a map: your IP address and the map area shown.</td></tr>
+    <tr><td>Websites linked in messages</td><td>A preview of a linked image is downloaded straight from its site, which sees your IP address. Previews are on by default; you can switch them off in Settings.</td></tr>
+    <tr><td>Packet analyzers you choose (observer)</td><td>The observer is off by default. If you switch it on, the app sends to the MQTT brokers you pick from the list or add yourself: every packet your radio hears, its name, public key, model, firmware and radio settings, the app's version and the airport code you enter. Never the phone's position. Analyzers publish this data. Each has its own privacy policy, which applies there; for example that of the <a href="https://meshcore.marwoj.net/privacy/">MarWoj Analyzer</a>, a separate service of the same author.</td></tr>
+    <tr><td>Links you open</td><td>Links to analyzers and other sites open in your browser or another app when you tap them. Their own privacy policies apply.</td></tr>
   </tbody>
 </table>
+<p>The app does not sell data and contains no advertising, analytics or social network libraries.</p>
 
-<p>None of this is transmitted anywhere except, where relevant, to the mc-webui
-server you configured.</p>
-
-<h2>4. Data sent to your server</h2>
-<p>Everything you do in the interface — messages, contacts, settings — is sent to
-the mc-webui instance at the address you entered, exactly as it would be if you
-opened that address in a web browser.</p>
-<p>That server is operated by you, or by whoever you chose to trust with it. It
-is not operated by the developer of this app, and this policy does not govern
-what happens on it.</p>
-
-<h2>5. Permissions and what they are used for</h2>
-
+<h2>6. Permissions</h2>
 <table>
-  <thead>
-    <tr><th>Permission</th><th>Used for</th></tr>
-  </thead>
+  <thead><tr><th>Permission</th><th>Used for</th></tr></thead>
   <tbody>
-    <tr>
-      <td><code>INTERNET</code></td>
-      <td>Reaching the mc-webui server you configured. It is the only network
-          destination the app loads.</td>
-    </tr>
-    <tr>
-      <td><code>CAMERA</code></td>
-      <td>Scanning QR codes when adding a contact. The camera is opened only
-          when the interface asks for it, the image is processed on the device
-          by the page itself, and the app neither stores nor uploads any image.
-          The app works fully without this permission, minus QR scanning.</td>
-    </tr>
-    <tr>
-      <td><code>POST_NOTIFICATIONS</code></td>
-      <td>Showing alerts about new messages, generated locally from what your
-          own server reports. There is no push service and no third party
-          involved.</td>
-    </tr>
-    <tr>
-      <td><code>FOREGROUND_SERVICE</code><br><code>FOREGROUND_SERVICE_REMOTE_MESSAGING</code></td>
-      <td>Keeping the app running while it is in the background, so that alerts
-          about new messages still reach you rather than stopping a few minutes
-          after you switch away. The service starts only once you turn
-          notifications on in mc-webui itself, shows a permanent notice while it
-          runs, and can be stopped from that notice. It sends nothing anywhere:
-          the connection it holds open is the one to your own server.</td>
-    </tr>
-    <tr>
-      <td><code>WRITE_EXTERNAL_STORAGE</code><br>(Android 9 and older only)</td>
-      <td>Saving files you choose to download from your own server, such as a
-          database backup, into the phone's Downloads folder.</td>
-    </tr>
+    <tr><td><code>ACCESS_FINE_LOCATION</code><br><code>ACCESS_COARSE_LOCATION</code></td><td>As described in section 4.</td></tr>
+    <tr><td><code>BLUETOOTH_SCAN</code><br><code>BLUETOOTH_CONNECT</code><br><code>BLUETOOTH</code><br><code>BLUETOOTH_ADMIN</code></td><td>Finding and connecting to your radio. Not used to determine your location.</td></tr>
+    <tr><td><code>CAMERA</code></td><td>Scanning QR codes. The image is processed on the phone and not stored.</td></tr>
+    <tr><td><code>POST_NOTIFICATIONS</code></td><td>Alerts for new messages. They are created on the phone, without a push service.</td></tr>
+    <tr><td><code>FOREGROUND_SERVICE</code><br><code>FOREGROUND_SERVICE_REMOTE_MESSAGING</code><br><code>FOREGROUND_SERVICE_CONNECTED_DEVICE</code><br><code>WAKE_LOCK</code><br><code>RECEIVE_BOOT_COMPLETED</code></td><td>Keeping the connection to your server or radio in the background, also after a restart. A permanent notification shows it; you can switch it off.</td></tr>
+    <tr><td><code>INTERNET</code><br><code>ACCESS_NETWORK_STATE</code><br><code>CHANGE_NETWORK_STATE</code></td><td>Network connections listed in section 5, and a radio over Wi-Fi.</td></tr>
   </tbody>
 </table>
-
-<p>The app requests no location permission, reads no contacts, and accesses no
-files other than the downloads you start yourself.</p>
-
-<h2>6. Third parties</h2>
-<p>The app bundles no analytics SDK, no advertising SDK, no crash-reporting
-service and no social-network integration. No data is shared with, or sold to,
-anyone.</p>
-<p>Links that point outside your server — for example a link inside a message —
-are opened in the phone's own browser or the appropriate app. From that moment
-on the privacy policy of that site or app applies, not this one.</p>
+<p>USB access to a radio is confirmed separately in Android.</p>
 
 <h2>7. Children</h2>
-<p>The app is a technical tool for operators of MeshCore radio nodes. It is not
-directed at children and contains nothing aimed at them.</p>
+<p>The app is a technical tool for users of MeshCore radios. It is not directed at children.</p>
 
 <h2>8. Deleting your data</h2>
-<p>Everything the app stores lives on your device. To remove all of it, clear
-the app's storage in Android settings (<em>Settings → Apps → mc-webui → Storage →
-Clear storage</em>) or uninstall the app. There is nothing held elsewhere for the
-developer to delete on your behalf.</p>
+<p>Removing a server or a radio in the app deletes its data from the phone. Clearing the app's storage in Android's settings, or uninstalling the app, deletes everything. This does not delete what was already sent to a server, a radio, the mesh network or an analyzer. For those, contact whoever runs them.</p>
 
 <h2>9. Changes to this policy</h2>
-<p>Any change is published on this page with an updated date at the top. The
-history of changes is visible in the project repository, since this page is part
-of it.</p>
+<p>Changes are published on this page with a new date. Earlier versions are in the history of the mc-webui repository.</p>
 
 <h2>10. Contact</h2>
-<p>Questions about this policy, or about the app's handling of data, can be
-raised at
-<a href="https://github.com/MarekWo/mc-webui/issues">github.com/MarekWo/mc-webui/issues</a>.</p>
+<p>Questions about this policy or your data on the demo: <a href="mailto:privacy@marwoj.net">privacy@marwoj.net</a>. Questions about the app: <a href="https://github.com/MarekWo/mc-app/issues">github.com/MarekWo/mc-app/issues</a>.</p>
 
-<hr>
 
-<!-- ====================================================== POLSKI ========== -->
-<h1 id="polski" lang="pl">Polityka prywatności — mc-webui dla Androida</h1>
+<!-- ===================================================== POLISH =========== -->
+<h1 id="polski" lang="pl">Polityka prywatności — mc-app (mc-webui dla Androida)</h1>
 <div lang="pl">
-<p class="updated">Ostatnia aktualizacja: 6 września 2026 · Dotyczy aplikacji <code>it.wojtaszek.mc.wrapper</code></p>
+<p class="updated">Ostatnia aktualizacja: 29 grudnia 2026 · Dotyczy aplikacji <code>it.wojtaszek.mc.wrapper</code></p>
 
 <div class="note">
-  <p><strong>W skrócie:</strong> ta aplikacja nie zbiera żadnych danych
-  osobowych. Nie zawiera analityki, reklam ani śledzenia w jakiejkolwiek
-  postaci. Autor nie prowadzi żadnych serwerów i nie otrzymuje z aplikacji
-  niczego. Wszystko, co aplikacja robi, dzieje się między Twoim telefonem
-  a serwerem mc-webui, którego adres sam wpisujesz.</p>
+<p><strong>W skrócie:</strong> aplikacja nie ma analityki, reklam ani śledzenia. Twoje wiadomości i kontakty są w Twoim telefonie, w Twoim radiu i na serwerze mc-webui, z którym się łączysz. Autor ich nie otrzymuje. Nieobowiązkowe usługi, takie jak publiczne demo czy analizatory pakietów, dostają dane tylko wtedy, gdy zechcesz z nich korzystać. Pozycja telefonu jest odczytywana tylko wtedy, gdy aplikacja jest na ekranie.</p>
 </div>
 
 <h2>1. Czym jest ta aplikacja</h2>
-<p><strong>mc-webui dla Androida</strong> to aplikacja towarzysząca projektowi
-<a href="https://github.com/MarekWo/mc-webui">mc-webui</a> — otwartoźródłowego
-interfejsu webowego dla sieci mesh MeshCore, który użytkownicy instalują
-i uruchamiają na własnym sprzęcie.</p>
-<p>Aplikacja jest cienką nakładką: raz pyta o adres <em>Twojego</em> serwera
-mc-webui, a następnie wyświetla ten interfejs na pełnym ekranie. Nie zawiera
-własnej logiki sieci mesh, nie ma kont użytkowników ani własnych treści. Pełny
-kod źródłowy aplikacji jest publicznie dostępny w repozytorium wskazanym
-powyżej.</p>
-<p>Wydawcą aplikacji jest Marek Wojtaszek, autor projektu mc-webui.</p>
+<p>mc-app to komunikator dla sieci mesh MeshCore. Działa z serwerem <a href="https://github.com/MarekWo/mc-webui">mc-webui</a>, który prowadzisz Ty albo ktoś, komu ufasz, lub bezpośrednio z Twoim radiem MeshCore przez Bluetooth, USB albo Wi-Fi. Kod źródłowy jest publiczny: <a href="https://github.com/MarekWo/mc-app">github.com/MarekWo/mc-app</a>. Wydawcą aplikacji jest Marek Wojtaszek.</p>
+<p>Wersje wydane przed mc-app były nakładką, która tylko wyświetlała stronę Twojego serwera. Nie używają lokalizacji, Bluetootha ani USB.</p>
 
-<h2>2. Dane zbierane przez autora aplikacji</h2>
-<p><strong>Żadne.</strong> Autor nie prowadzi zaplecza serwerowego, punktu
-telemetrycznego ani systemu kont, a więc nie otrzymuje z aplikacji żadnych
-danych — ani statystyk użycia, ani raportów o awariach, ani identyfikatorów, ani
-adresu Twojego serwera.</p>
+<h2>2. Co otrzymuje autor</h2>
+<p>Aplikacja nie wysyła autorowi statystyk użycia, raportów o awariach ani identyfikatorów.</p>
+<p>Aplikacja proponuje <strong>publiczny serwer demo</strong> (<code>demo-mc-webui.marwoj.net</code>), prowadzony przez autora, żeby można było ją wypróbować bez własnego serwera. Nie musisz z niego korzystać. Ekran dodawania serwera sprawdza tylko, czy demo jest dostępne, i jak przy każdym połączeniu z internetem serwer demo oraz pośredniczące w ruchu Cloudflare widzą Twój adres IP. Jeśli dołączysz do demo, otrzyma ono nazwę urządzenia widoczną na tym ekranie i to, co tam robisz. Wysłane tam wiadomości idą w sieć radiową i widzą je inni odwiedzający. Wpis Twojego urządzenia, czyli jego nazwa, Twój adres IP i rodzaj aplikacji, jest usuwany po 14 dniach nieużywania.</p>
 
-<h2>3. Dane przechowywane na Twoim urządzeniu</h2>
-<p>Aplikacja trzyma poniższe informacje we własnej, prywatnej pamięci aplikacji,
-która na standardowym urządzeniu z Androidem (bez roota) jest czytelna wyłącznie
-dla niej:</p>
+<h2>3. Co jest zapisane w telefonie</h2>
+<ul>
+  <li>Adresy Twoich serwerów i radii oraz ustawienia aplikacji.</li>
+  <li>Wiadomości, kontakty, kanały i szkice, także pozycje ogłaszane przez inne węzły.</li>
+  <li>Tokeny dostępu, hasła, klucze kanałów i hasła repeaterów, które zechcesz zapisać, w szyfrowanym magazynie Androida.</li>
+  <li>Fragmenty map i podglądy obrazków, jako pamięć podręczna.</li>
+  <li>Dziennik diagnostyczny, tylko jeśli go włączysz. Zawiera zdarzenia połączeń, bez treści wiadomości i haseł, i sam nie jest nigdzie wysyłany.</li>
+</ul>
+<p>Aplikacja wyłącza swoje dane z kopii zapasowej Androida w chmurze i z przenoszenia na nowy telefon.</p>
 
+<h2>4. Lokalizacja</h2>
+<p>Aplikacja odczytuje pozycję telefonu tylko wtedy, gdy jest na ekranie, nigdy w tle, i dopiero po Twojej zgodzie w Androidzie.</p>
+<ul>
+  <li><strong>Mapy.</strong> Przycisk „Moja pozycja” pokazuje, gdzie jesteś. Gdy radio jest połączone bezpośrednio z telefonem, otwarta mapa sama śledzi Twoją pozycję; możesz to wyłączyć osobno dla każdego radia. Aplikacja nie zapisuje tej pozycji i nie wysyła jej współrzędnych.</li>
+  <li><strong>Pozycja Twojego radia.</strong> Jeśli wypełnisz ją pozycją telefonu i zapiszesz, trafi do radia, a gdy używasz serwera, to za jego pośrednictwem. Zależnie od ustawień radia będzie ono ogłaszać ją innym drogą radiową.</li>
+  <li><strong>Bluetooth w Androidzie 11 i starszych.</strong> Te systemy wymagają uprawnienia do lokalizacji, żeby wyszukać radio. Aplikacja nie odczytuje przy tym pozycji.</li>
+</ul>
+<p>Obrazy mapy są pobierane dla obszaru, który oglądasz. Gdy mapa jest ustawiona na Ciebie, dostawca map może z grubsza określić, gdzie jesteś, patrz punkt 5.</p>
+
+<h2>5. Dokąd trafiają dane</h2>
 <table>
-  <thead>
-    <tr><th>Co</th><th>Po co</th></tr>
-  </thead>
+  <thead><tr><th>Do kogo</th><th>Co i kiedy</th></tr></thead>
   <tbody>
-    <tr>
-      <td>Wpisany przez Ciebie adres serwera</td>
-      <td>Żebyś nie musiał wpisywać go przy każdym uruchomieniu</td>
-    </tr>
-    <tr>
-      <td>Nazwa użytkownika i hasło, osobno dla każdego serwera — tylko jeśli
-          Twój serwer wymaga uwierzytelnienia HTTP</td>
-      <td>Żeby aplikacja mogła zalogować się ponownie przy kolejnym
-          uruchomieniu, zamiast pytać za każdym razem</td>
-    </tr>
-    <tr>
-      <td>Adresy serwerów, z którymi łączyłeś się wcześniej</td>
-      <td>Żebyś mógł wrócić do jednego z nich bez wpisywania adresu od nowa.
-          Przechowywane wyłącznie na telefonie, najwyżej sześć, i każdy z nich
-          można usunąć z ekranu adresu</td>
-    </tr>
-    <tr>
-      <td>Znacznik, czy pytano już o zgodę na powiadomienia</td>
-      <td>Żeby odróżnić „jeszcze nie pytano" od „odmówiono" i nie pytać
-          w kółko</td>
-    </tr>
-    <tr>
-      <td>Pamięć podręczna, ciasteczka i local storage komponentu WebView dla
-          Twojego serwera</td>
-      <td>Standardowa pamięć przeglądania, taka sama jaką dla tej strony
-          trzymałaby przeglądarka</td>
-    </tr>
+    <tr><td>Twój serwer mc-webui</td><td>Wszystko, co robisz w aplikacji dla tego serwera: wiadomości, kontakty, ustawienia oraz nazwa urządzenia. Serwer prowadzisz Ty albo ktoś, komu ufasz, i ta polityka go nie obejmuje.</td></tr>
+    <tr><td>Twoje radio i sieć mesh</td><td>Wiadomości i ogłoszenia, które wysyłasz. Idą drogą radiową przez urządzenia innych osób. Kanał może czytać każdy, kto ma jego klucz, a kanały publiczne każdy.</td></tr>
+    <tr><td>OpenStreetMap (<a href="https://osmfoundation.org/wiki/Privacy_Policy">OpenStreetMap Foundation</a>)</td><td>Gdy otwierasz mapę: Twój adres IP i oglądany obszar mapy.</td></tr>
+    <tr><td>Strony, do których linki są w wiadomościach</td><td>Podgląd obrazka jest pobierany wprost z jego strony, która widzi Twój adres IP. Podglądy są domyślnie włączone; wyłączysz je w Ustawieniach.</td></tr>
+    <tr><td>Wybrane przez Ciebie analizatory pakietów (observer)</td><td>Observer jest domyślnie wyłączony. Jeśli go włączysz, aplikacja wysyła do brokerów MQTT, które wybierzesz z listy albo dodasz sam: każdy pakiet usłyszany przez radio, jego nazwa, klucz publiczny, model, firmware i ustawienia radiowe, wersja aplikacji i wpisany przez Ciebie kod lotniska. Nigdy pozycja telefonu. Analizatory publikują te dane. Każdy ma własną politykę prywatności, która tam obowiązuje, na przykład <a href="https://meshcore.marwoj.net/privacy/">MarWoj Analyzer</a>, osobna usługa tego samego autora.</td></tr>
+    <tr><td>Linki, które otwierasz</td><td>Linki do analizatorów i innych stron otwierają się w przeglądarce lub innej aplikacji, gdy ich dotkniesz. Obowiązują tam ich własne polityki prywatności.</td></tr>
   </tbody>
 </table>
+<p>Aplikacja nie sprzedaje danych i nie zawiera bibliotek reklamowych, analitycznych ani społecznościowych.</p>
 
-<p>Żadna z tych informacji nie jest nigdzie przesyłana poza — tam gdzie to
-wynika z działania interfejsu — skonfigurowany przez Ciebie serwer mc-webui.</p>
-
-<h2>4. Dane wysyłane do Twojego serwera</h2>
-<p>Wszystko, co robisz w interfejsie — wiadomości, kontakty, ustawienia — trafia
-do instancji mc-webui pod adresem, który wpisałeś, dokładnie tak samo jak
-gdybyś otworzył ten adres w przeglądarce.</p>
-<p>Ten serwer prowadzisz Ty albo osoba, której zdecydowałeś się zaufać. Nie
-prowadzi go autor tej aplikacji i niniejsza polityka nie reguluje tego, co się
-na nim dzieje.</p>
-
-<h2>5. Uprawnienia i do czego służą</h2>
-
+<h2>6. Uprawnienia</h2>
 <table>
-  <thead>
-    <tr><th>Uprawnienie</th><th>Zastosowanie</th></tr>
-  </thead>
+  <thead><tr><th>Uprawnienie</th><th>Do czego służy</th></tr></thead>
   <tbody>
-    <tr>
-      <td><code>INTERNET</code></td>
-      <td>Połączenie ze skonfigurowanym przez Ciebie serwerem mc-webui. To
-          jedyny adres sieciowy, jaki aplikacja wczytuje.</td>
-    </tr>
-    <tr>
-      <td><code>CAMERA</code></td>
-      <td>Skanowanie kodów QR przy dodawaniu kontaktu. Aparat uruchamia się
-          wyłącznie wtedy, gdy interfejs o to poprosi, obraz jest przetwarzany
-          na urządzeniu przez samą stronę, a aplikacja nie zapisuje ani nie
-          wysyła żadnego zdjęcia. Bez tego uprawnienia aplikacja działa
-          w pełni, poza skanowaniem QR.</td>
-    </tr>
-    <tr>
-      <td><code>POST_NOTIFICATIONS</code></td>
-      <td>Pokazywanie powiadomień o nowych wiadomościach, tworzonych lokalnie
-          na podstawie tego, co zgłasza Twój własny serwer. Nie ma tu żadnej
-          usługi push ani podmiotu trzeciego.</td>
-    </tr>
-    <tr>
-      <td><code>FOREGROUND_SERVICE</code><br><code>FOREGROUND_SERVICE_REMOTE_MESSAGING</code></td>
-      <td>Utrzymywanie aplikacji przy życiu, gdy jest w tle, żeby powiadomienia
-          o nowych wiadomościach nadal do Ciebie docierały, a nie milkły kilka
-          minut po przełączeniu się na coś innego. Usługa uruchamia się dopiero
-          po włączeniu powiadomień w samym mc-webui, przez cały czas działania
-          pokazuje stałe powiadomienie i można ją z niego zatrzymać. Niczego
-          nigdzie nie wysyła: podtrzymuje połączenie z Twoim własnym serwerem.</td>
-    </tr>
-    <tr>
-      <td><code>WRITE_EXTERNAL_STORAGE</code><br>(tylko Android 9 i starszy)</td>
-      <td>Zapisywanie plików, które sam pobierasz z własnego serwera, na
-          przykład kopii zapasowej bazy danych, do folderu Pobrane.</td>
-    </tr>
+    <tr><td><code>ACCESS_FINE_LOCATION</code><br><code>ACCESS_COARSE_LOCATION</code></td><td>Zgodnie z opisem w punkcie 4.</td></tr>
+    <tr><td><code>BLUETOOTH_SCAN</code><br><code>BLUETOOTH_CONNECT</code><br><code>BLUETOOTH</code><br><code>BLUETOOTH_ADMIN</code></td><td>Wyszukanie Twojego radia i połączenie z nim. Nie służą do ustalania lokalizacji.</td></tr>
+    <tr><td><code>CAMERA</code></td><td>Skanowanie kodów QR. Obraz jest przetwarzany w telefonie i nie jest zapisywany.</td></tr>
+    <tr><td><code>POST_NOTIFICATIONS</code></td><td>Powiadomienia o nowych wiadomościach. Powstają w telefonie, bez usługi push.</td></tr>
+    <tr><td><code>FOREGROUND_SERVICE</code><br><code>FOREGROUND_SERVICE_REMOTE_MESSAGING</code><br><code>FOREGROUND_SERVICE_CONNECTED_DEVICE</code><br><code>WAKE_LOCK</code><br><code>RECEIVE_BOOT_COMPLETED</code></td><td>Utrzymywanie w tle połączenia z Twoim serwerem lub radiem, także po ponownym uruchomieniu telefonu. Pokazuje to stałe powiadomienie; możesz to wyłączyć.</td></tr>
+    <tr><td><code>INTERNET</code><br><code>ACCESS_NETWORK_STATE</code><br><code>CHANGE_NETWORK_STATE</code></td><td>Połączenia sieciowe wymienione w punkcie 5 oraz radio przez Wi-Fi.</td></tr>
   </tbody>
 </table>
-
-<p>Aplikacja nie prosi o dostęp do lokalizacji, nie odczytuje kontaktów i nie
-sięga do żadnych plików poza pobraniami, które sam rozpoczniesz.</p>
-
-<h2>6. Podmioty trzecie</h2>
-<p>Aplikacja nie zawiera bibliotek analitycznych, reklamowych, usług
-raportowania awarii ani integracji z sieciami społecznościowymi. Żadne dane nie
-są nikomu udostępniane ani sprzedawane.</p>
-<p>Odnośniki prowadzące poza Twój serwer — na przykład link w treści wiadomości —
-otwierają się w przeglądarce telefonu lub odpowiedniej aplikacji. Od tego
-momentu obowiązuje polityka prywatności tamtej strony lub aplikacji, a nie
-niniejsza.</p>
+<p>Dostęp do radia przez USB potwierdzasz osobno w Androidzie.</p>
 
 <h2>7. Dzieci</h2>
-<p>Aplikacja jest narzędziem technicznym dla operatorów węzłów radiowych
-MeshCore. Nie jest kierowana do dzieci i nie zawiera treści adresowanych do
-nich.</p>
+<p>Aplikacja jest narzędziem technicznym dla użytkowników radii MeshCore. Nie jest kierowana do dzieci.</p>
 
 <h2>8. Usuwanie danych</h2>
-<p>Wszystko, co aplikacja przechowuje, znajduje się na Twoim urządzeniu. Aby to
-usunąć, wyczyść dane aplikacji w ustawieniach Androida (<em>Ustawienia →
-Aplikacje → mc-webui → Pamięć → Wyczyść dane</em>) albo odinstaluj aplikację. Nie
-ma niczego przechowywanego gdzie indziej, co autor mógłby usunąć w Twoim
-imieniu.</p>
+<p>Usunięcie serwera lub radia w aplikacji kasuje jego dane z telefonu. Wyczyszczenie pamięci aplikacji w ustawieniach Androida albo jej odinstalowanie kasuje wszystko. Nie usuwa to danych już wysłanych na serwer, do radia, do sieci mesh ani do analizatora. W ich sprawie zwróć się do tego, kto je prowadzi.</p>
 
 <h2>9. Zmiany w polityce</h2>
-<p>Każda zmiana jest publikowana na tej stronie wraz z aktualną datą u góry.
-Historia zmian jest widoczna w repozytorium projektu, którego ta strona jest
-częścią.</p>
+<p>Zmiany są publikowane na tej stronie z nową datą. Wcześniejsze wersje są w historii repozytorium mc-webui.</p>
 
 <h2>10. Kontakt</h2>
-<p>Pytania dotyczące tej polityki lub sposobu, w jaki aplikacja obchodzi się
-z danymi, można zgłaszać pod adresem
-<a href="https://github.com/MarekWo/mc-webui/issues">github.com/MarekWo/mc-webui/issues</a>.</p>
+<p>W sprawach tej polityki i Twoich danych w demo: <a href="mailto:privacy@marwoj.net">privacy@marwoj.net</a>. Pytania o aplikację: <a href="https://github.com/MarekWo/mc-app/issues">github.com/MarekWo/mc-app/issues</a>.</p>
+
 </div>
 
 <footer>
