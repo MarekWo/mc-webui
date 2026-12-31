@@ -308,6 +308,7 @@ def _choose_radio_db(db, public_key: str):
         # Target DB already exists — switch to it
         db.db_path = target
         db._init_db()
+        db.seed_default_analyzers()     # it may be older than a seed
         logger.info(f"Switched to existing database: {target.name}")
         return
 
@@ -551,7 +552,7 @@ def create_app(testing=False, database=None, manager=None, server_database=None,
         logger.warning("MC_AUTH=off: authentication is disabled, anyone who reaches "
                        "this port controls the radio. Use it only behind your own proxy.")
 
-    # One-time seed: add Letsmesh Analyzer row so it behaves like any other entry.
+    # One-time seeds: ready-made analyzers, rows like any other entry.
     db.seed_default_analyzers()
 
     # Observer: MQTT packet capture (starts once the device connects)

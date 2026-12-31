@@ -21,7 +21,8 @@ from app.storage.radio_db.read_model import sender_prefix_sql
 _SENDER_PREFIX = sender_prefix_sql('d')
 
 # settings a client never shows (internal markers)
-INTERNAL_SETTINGS = {'analyzer_letsmesh_seeded', 'manual_add_unknown', 'new_radio_hash_size'}
+INTERNAL_SETTINGS = {'analyzer_letsmesh_seeded', 'analyzer_presets_seeded', 'manual_add_unknown',
+                     'new_radio_hash_size'}
 
 # settings of GET /api/v1/settings: the id of their event is the group
 SETTING_GROUPS = {
@@ -405,5 +406,5 @@ EXEMPT = {
     'vacuum': 'no domain change',
     'create_backup': 'no domain change',
     'cleanup_old_backups': 'no domain change',
-    'seed_default_analyzers': 'one-time startup seed (first sync is a resync)',
+    'seed_default_analyzers': 'one-time startup seeds: Letsmesh (first sync is a resync), then create_analyzer',
 }

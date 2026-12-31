@@ -33,9 +33,9 @@ def _no_secret(body) -> bool:
 
 
 def _names(body):
-    """Without the seeded Letsmesh row."""
+    """Without the seeded rows."""
     return [(a['name'], a['is_default'], a['is_disabled']) for a in body['analyzers']
-            if a['name'] != 'Letsmesh Analyzer']
+            if a['name'] in ('One', 'Off')]
 
 
 def cases(Case):

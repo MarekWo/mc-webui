@@ -7,6 +7,7 @@ Synchronous wrapper with WAL mode. Thread-safe via connection-per-call pattern.
 import logging
 from pathlib import Path
 from typing import Optional
+from urllib.parse import urlsplit
 
 from app.storage import progress
 from app.storage.connection import ConnectionProvider
@@ -40,6 +41,13 @@ logger = logging.getLogger(__name__)
 
 SCHEMA_FILE = Path(__file__).parent / 'storage' / 'migrations' / 'radio' / '0001_baseline.sql'
 RADIO_MIGRATIONS = discover('app.storage.migrations.radio')
+
+
+def _url_host(url: str) -> str:
+    try:
+        return (urlsplit(url).hostname or '').rstrip('.')
+    except ValueError:
+        return ''
 
 
 class Database:
@@ -403,21 +411,44 @@ class Database:
     LETSMESH_ANALYZER_URL_TEMPLATE = 'https://analyzer.letsmesh.net/packets?packet_hash={packetHash}'
     LETSMESH_ANALYZER_NAME = 'Letsmesh Analyzer'
     _LETSMESH_SEED_FLAG = 'analyzer_letsmesh_seeded'
+    # Added in 3.0 (B21), to existing installations too
+    ANALYZER_PRESETS = (
+        ('MeshCore Analyzer EU', 'https://meshcore-analyzer.eu/#packets?packet={packetHash}'),
+        ('Meshcore-Polska', 'https://analyzer.meshcore-polska.pl/#packets?packet={packetHash}'),
+        ('MarWoj Analyzer', 'https://analyzer.marwoj.net/#/packets/{packetHash}'),
+    )
+    _PRESETS_SEED_FLAG = 'analyzer_presets_seeded'
 
     def seed_default_analyzers(self) -> None:
-        """Seed the Letsmesh Analyzer row on first startup after this feature was added.
+        """Add the ready-made analyzers, each group once per database.
 
-        Uses an app_settings flag so the seed happens exactly once per installation.
-        If the user later renames, disables or deletes the row, we won't re-create it.
+        An app_settings flag per group marks it as done, so a row the user
+        later renames, disables or deletes is not created again.
         """
-        if self.get_setting(self._LETSMESH_SEED_FLAG) is not None:
-            return
+        if self.get_setting(self._LETSMESH_SEED_FLAG) is None:
+            self._seed_letsmesh_analyzer()
+        if self.get_setting(self._PRESETS_SEED_FLAG) is None:
+            self._seed_analyzer_presets()
+
+    def _seed_letsmesh_analyzer(self) -> None:
         with self._connect() as conn:
             conn.execute(
                 "INSERT OR IGNORE INTO analyzers (name, url_template) VALUES (?, ?)",
                 (self.LETSMESH_ANALYZER_NAME, self.LETSMESH_ANALYZER_URL_TEMPLATE)
             )
         self.set_setting(self._LETSMESH_SEED_FLAG, '1')
+
+    def _seed_analyzer_presets(self) -> None:
+        """ANALYZER_PRESETS, but for a site (or a name) that is in the list
+        already. Through create_analyzer: clients of an existing installation
+        hear of the new rows."""
+        rows = self.list_analyzers()
+        hosts = {_url_host(r['url_template']) for r in rows}
+        names = {r['name'] for r in rows}
+        for name, url in self.ANALYZER_PRESETS:
+            if _url_host(url) not in hosts and name not in names:
+                self.create_analyzer(name, url)
+        self.set_setting(self._PRESETS_SEED_FLAG, '1')
 
     def create_analyzer(self, *args, **kwargs):
         return self._evwrite('create_analyzer', self.analyzer_repo.create_analyzer, args, kwargs)

@@ -987,7 +987,7 @@ Manage MeshCore region scopes (also called flood scopes). See [Region Scopes](#r
 
 ### Analyzer Tab
 
-Configure MeshCore Analyzer services used by the chart icon under each group-chat message. The **Letsmesh Analyzer** is added for you on first startup as an ordinary entry — you can rename, disable, star, or delete it just like any service you add yourself. The chart icon resolves at click time depending on what you have enabled here:
+Configure MeshCore Analyzer services used by the chart icon under each group-chat message. Four services are added for you as ordinary entries: **Letsmesh Analyzer**, **MeshCore Analyzer EU**, **Meshcore-Polska** and **MarWoj Analyzer**. You can rename, disable, star, or delete them just like any service you add yourself, and a deleted one does not come back. The last three also reach installations made before they existed, once, unless the same site is already on your list. None is starred for you, so star the one you use to skip the chooser. The chart icon resolves at click time depending on what you have enabled here:
 
 - **Nothing enabled** (everything disabled or deleted) → a toast tells you "No analyzer configured" and points you back to this tab
 - **A default is set** → opens that service directly
