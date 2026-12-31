@@ -237,7 +237,16 @@ def _migrate_db_to_pubkey(db, public_key: str, registry=None):
     (the server database's radio registry) remembers which file each radio
     uses and makes a radio change visible in the log; without it the file
     choice alone runs, as before R5.
+
+    True when the registry had this radio before, or cannot say.
     """
+    known = False
+    if registry is not None:
+        try:
+            known = registry.get(public_key) is not None
+        except Exception as e:
+            known = True
+            logger.error(f"Radio registry lookup failed: {e}")
     writer = getattr(db, '_writer', None)
     if writer is not None:
         # One job on the database's writer thread (R6): writes queued before
@@ -250,6 +259,7 @@ def _migrate_db_to_pubkey(db, public_key: str, registry=None):
             _record_radio(registry, public_key, db.db_path.name)
         except Exception as e:
             logger.error(f"Radio registry update failed: {e}")
+    return known
 
 
 def _record_radio(registry, public_key: str, db_file: str):
@@ -595,7 +605,7 @@ def create_app(testing=False, database=None, manager=None, server_database=None,
     # connect sequence writes anything (device row, channels) into it.
     def _on_device_identity(public_key):
         try:
-            _migrate_db_to_pubkey(db, public_key, registry=server_db.radios)
+            return _migrate_db_to_pubkey(db, public_key, registry=server_db.radios)
         finally:
             # The file may have changed, also when the switch failed after
             # re-pointing it: reload off the loop

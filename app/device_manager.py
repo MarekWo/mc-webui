@@ -32,7 +32,7 @@ from app.domain.dm_frames import DmFrameMatcher
 from app.radio.gateway import RadioGateway
 from app.radio.commands import (
     NotConnected, RadioError, RadioRejected, RadioTimeout,
-    _event_error_text, _event_failed, _reply_was_lost, check,
+    _event_error_text, _event_failed, _reply_was_lost, check, failure_kind,
 )
 from app.redact import redact_command
 from app.services.clock import ClockService
@@ -65,6 +65,10 @@ from app.services.rooms import RoomService
 
 # Forced to DEBUG by app.main.configure_logging() at startup, not here at import.
 logger = logging.getLogger(__name__)
+
+# Setting: the key of a radio this server met for the first time, until the
+# size of its path hashes was seen to (B19)
+NEW_RADIO_HASH_SIZE = 'new_radio_hash_size'
 
 
 
@@ -99,6 +103,7 @@ class DeviceManager:
         self.diagnostics = diagnostics  # DiagnosticsManager (support capture; usually idle)
         # callable(public_key), run at connect before anything is written to
         # the database. main.py uses it to pick the file that belongs to this radio.
+        # True when the server has seen that radio before.
         self.on_device_identity = None
         # Loop, thread, bridge and connection live in the gateway (R3); the
         # properties below keep the old attribute names working.
@@ -123,7 +128,8 @@ class DeviceManager:
         self.device = DeviceService(self, send_lock=self._send_lock,
                                     on_name_adopted=self._adopt_renamed,
                                     store=self._store_device,
-                                    on_read=lambda *a: self.contacts.settle_manual_add(*a))
+                                    on_read=lambda *a: self.contacts.settle_manual_add(*a),
+                                    on_hash_mode=self._hash_size_settled)
         self.device_admin = DeviceAdmin(self, lambda: self.db)        # /api/v1 (G5)
         self.clock = ClockService(self)
         self.regions = RegionsService(self, lambda: self.db)
@@ -500,17 +506,61 @@ class DeviceManager:
         into it first would erase the only evidence of whose history it holds.
         """
         public_key = self._self_info.get('public_key', '')
+        known = not public_key
         if self.on_device_identity and public_key:
             try:
-                self.on_device_identity(public_key)
+                known = bool(self.on_device_identity(public_key))
             except Exception as e:
+                known = True        # not certain that it is new: left as it is
                 logger.error(f"Database selection for {public_key[:8]} failed: {e}")
+        # A file with a device row had a radio before this server kept a registry
+        if not known and not getattr(self.db, 'get_device_info', lambda: True)():
+            self.db.set_setting_json(NEW_RADIO_HASH_SIZE, public_key.lower())
         self.db.set_device_info(
             public_key=public_key,
             name=self._device_name,
             self_info=json.dumps(self._self_info, default=str)
         )
         self.contacts.settle_manual_add(public_key.lower(), self._self_info)
+
+    def _hash_size_settled(self, radio: str) -> None:
+        """The path hashes of that radio are not to be widened any more."""
+        db = self.db
+
+        def job():      # on the writer thread, where the file is switched
+            if db.get_setting_json(NEW_RADIO_HASH_SIZE) == radio:
+                db.set_setting_json(NEW_RADIO_HASH_SIZE, None)
+        if hasattr(db, 'submit'):
+            db.submit(job).result()
+
+    async def _widen_new_radio_hashes(self, dev_info: dict) -> None:
+        """2 bytes per hop in place of 1 for a radio met for the first time (B19).
+
+        A radio cannot say whether 1 byte is its default or a choice, so this
+        is done once, and never for a radio known before. Without an answer it
+        is tried again at the next connect.
+        """
+        radio, version = self.radio_key, dev_info.get('fw ver')
+        mode = dev_info.get('path_hash_mode')
+        get = getattr(self.db, 'get_setting_json', None)
+        if get is None or not radio or await self._db(get, NEW_RADIO_HASH_SIZE) != radio:
+            return
+        if not isinstance(version, int) or (version >= 10 and mode is None):
+            return
+        if version >= 10 and mode == 0:
+            event = await self.mc.commands.set_path_hash_mode(1)
+            if not _event_failed(event):
+                dev_info['path_hash_mode'] = self._path_hash_mode = 1
+                await self._db(self._store_device, radio, None, {'path_hash_mode': 1})
+                logger.info(f"New radio {radio[:8]}: path hashes set to 2 bytes per hop")
+            elif failure_kind(event) == 'device':
+                logger.warning(f"New radio {radio[:8]} refused 2-byte path hashes: "
+                               f"{_event_error_text(event)}")
+            else:
+                logger.warning(f"New radio {radio[:8]} did not answer about its path hashes; "
+                               f"trying again at the next connect")
+                return
+        await self._db(self._hash_size_settled, radio)
 
     async def _connect(self):
         """Connect to device via BLE, TCP, or serial and subscribe to events."""
@@ -595,6 +645,10 @@ class DeviceManager:
                                 f"path_hash_mode={self._path_hash_mode}")
             except Exception as e:
                 logger.warning(f"Could not fetch device_info: {e}")
+            try:
+                await self._widen_new_radio_hashes(dev_info)
+            except Exception as e:
+                logger.warning(f"Path hashes of a new radio not set: {e}")
 
             # Hand device identity to the observer and start it if enabled
             if self.observer:

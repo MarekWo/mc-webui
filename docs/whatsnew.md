@@ -14,6 +14,7 @@ For deep technical notes, see [architecture.md](architecture.md). For the full g
 
 - **Observer: ready-made broker for MeshCore Analyzer EU, no login needed.** In Settings → Observer → Add broker, pick **MeshCore Analyzer EU** from the new **Broker type** list and set a location code (IATA). There is nothing else to type: the broker accepts a token your radio signs with its own key (the private key never leaves the radio), and the app renews it daily. Your observer then shows up on [meshcore-analyzer.eu](https://meshcore-analyzer.eu/). Requires firmware that can sign on request.
 - **Observer: ready-made broker for MarWoj Analyzer (CoreScope).** The same no-password login for [analyzer.marwoj.net](https://analyzer.marwoj.net/). New nodes are accepted at once: pick the preset, set a location code (IATA), and your packets appear on the analyzer.
+- **A new radio starts with 2-byte path hashes.** With the factory setting of 1 byte per hop, many repeaters share the same hash and routes are hard to tell apart. When the server meets a radio for the first time and finds it on 1 byte, it now sets 2 bytes, once. Radios the server already knows keep their setting, also after this update, and you can change it at any time in **Settings → Device → Path hash mode**. Needs firmware v1.14 or newer.
 
 ### Fixes
 

@@ -106,7 +106,8 @@ def stored_self_info(db) -> Dict:
 class DeviceService(RadioService):
     """Identity, settings and statistics of the connected companion."""
 
-    def __init__(self, radio, *, send_lock, on_name_adopted, store=None, on_read=None):
+    def __init__(self, radio, *, send_lock, on_name_adopted, store=None, on_read=None,
+                 on_hash_mode=None):
         super().__init__(radio, logger)
         # A rename waits for a channel send in flight (it reads the name
         # under the same lock), see rename().
@@ -118,6 +119,8 @@ class DeviceService(RadioService):
         self._store = store or (lambda *a: None)
         # callable(public_key, self_info): the radio just said this. As _store.
         self._on_read = on_read or (lambda *a: None)
+        # callable(public_key): someone chose the path hash size. As _store.
+        self._on_hash_mode = on_hash_mode or (lambda *a: None)
         self.download = ContactDownload()
         self._stats: Optional[dict] = None      # last known, see keep_stats()
         # Last battery answer with its own time: {'key', 'battery', 'read_at'}.
@@ -251,6 +254,7 @@ class DeviceService(RadioService):
                 if radio == self.radio_key:
                     self.path_hash_mode = mode
                 self._store(radio, None, {'path_hash_mode': mode})
+                self._on_hash_mode(radio)
             if changes:
                 if radio == self.radio_key and self._self_info:
                     self._self_info = {**self._self_info, **changes}
