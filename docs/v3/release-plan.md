@@ -1,8 +1,8 @@
 # Release plan: mc-webui 3.0 and the production mc-app
 
-Written by the PM session on 2027-01-01. Marek decides the open points in
-section 7. **3.0 is not released before about 2027-01-08**, and only after
-users' remarks are in. Nothing here is approved by being written down: every
+Written by the PM session on 2027-01-01 and **accepted by Marek the same day
+with every recommendation in section 7**. **3.0 is not released before about 2027-01-08**, and only after
+users' remarks are in. Accepting the plan approves no single step: every
 push, merge, release, deploy and Play upload still needs Marek's own yes.
 
 ## 1. Where we stand (checked 2027-01-01)
@@ -143,9 +143,9 @@ need a revert on `main`.
   v2.21.0 when first needed.
 - The project CLAUDE.md, memory and the demo box (tracks `v3`) follow.
 
-## 7. Decisions for Marek
+## 7. Decisions (all accepted by Marek, 2027-01-01)
 
-| # | Question | Recommendation |
+| # | Question | Decision |
 |---|---|---|
 | 1 | mc-app: 1.0 (server only) or 1.1 first? | **1.1.** Testers use it; a 1.0 would be cut from the old 48322b0 and tested again. Replaces the 1.0-first order in the roadmap |
 | 2 | Release 2.21.0 first, already next week? | **Yes.** It is the only way to warn 2.x users, and its fixes are ready |

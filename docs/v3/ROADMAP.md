@@ -30,8 +30,8 @@ mc-webui apart from every other MeshCore client and they stay the core of v3.
 **Big release (2027-01-01):** mc-webui 3.0 and the production mc-app follow
 [release-plan.md](release-plan.md). Marek waits for users' remarks until about
 2027-01-08 before releasing. mc-app 1.1.0-beta.2 to beta.4 (versionCode 33) are on
-Play internal testing. Whether 1.0 or 1.1 goes to production first is open; the plan
-recommends 1.1, which would replace points 1 and 2 below.
+Play internal testing. Accepted by Marek 2027-01-01: **1.1 goes to production first**,
+there is no separate 1.0; this replaces points 1 and 2 below.
 
 1. **mc-app 1.0** (the first release is numbered 1.0 although the Play listing
    it updates shows 2.x; decided by Marek 2026-12-01; only `versionCode` must
