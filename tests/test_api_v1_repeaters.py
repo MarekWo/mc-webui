@@ -1142,9 +1142,16 @@ def test_a_command_fits_the_frames_of_the_radio(api, node, device, quick_silence
     device.dm._fw_ver_code = code
     assert failure(api, 'cli', command='x' * limit) == 'RadioTimeout'
     start(api, 'cli', 400, command='x' * (limit + 1))
-    text = 'x' * (limit - len('set owner.info '))
-    run(api, 'settings.write', values={'owner.info': text})
-    start(api, 'settings.write', 400, values={'owner.info': text + 'x'})
+
+
+def test_settings_the_node_would_store_wrong_send_nothing(api, node, device):
+    node.session()
+    for values in ({'owner.info': 'x' * 120}, {'flood.max': 300}, {'tx': '200'}):
+        start(api, 'settings.write', 400, values=values)
+    assert device.commands.calls == []
+    node.answers['set owner.info ' + 'x' * 119] = 'OK'
+    assert run(api, 'settings.write', values={'owner.info': 'x' * 119})[
+        'fields']['owner.info']['status'] == 'applied'
 
 
 @pytest.mark.parametrize('field, value', [
