@@ -546,7 +546,7 @@ class RepeaterAdmin:
         else:
             got = self._repeaters.cli(key, params['command'], FIELD_TIMEOUT, call=call)
             done = region_result(action, params['command'], got['reply'])
-        outcome = region_outcome(action, done['reply'])
+        outcome = region_outcome(action, done['reply'], params['name'])
         if not done['ok'] and outcome == 'applied':     # a move whose tree was something else
             outcome = 'failed'
         return {**out, **self._answer(done['reply'], outcome),

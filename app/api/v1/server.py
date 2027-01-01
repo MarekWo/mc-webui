@@ -14,7 +14,7 @@ from app.auth.guard import TOKEN_HEADER
 API_VERSION = 1
 # Grows with every additive change of v1 (J4). Clients still test features;
 # the revision is for messages ("update the server") and support.
-API_REVISION = 15
+API_REVISION = 16
 # Oldest app release this server still serves, or None: the server's half of
 # "which side must be updated". Set only when v1 drops something an app needs.
 MIN_APP = None
@@ -60,7 +60,10 @@ FEATURES += [
     # operation in GET /operations/{id} (T30)
     'contacts.cleanup', 'contacts.cleanup.nightly', 'operations.progress',
     # revision 15: a channel may go by any of the notification profiles, '*' (B16)
-    'notify_any_profile']
+    'notify_any_profile',
+    # revision 16: settings the node would store wrong are refused, a region move whose
+    # answer was lost denies flood again or fails with flood_unsure (T36)
+    'repeater.checked_changes']
 # Revision 6, only while MC_DEMO is on: POST /api/v1/auth/demo-device
 DEMO_FEATURES = ['auth.demo_device']
 

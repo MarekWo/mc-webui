@@ -14,7 +14,8 @@ _PASSWORD = {**NS, 'maxLength': MAX_PASSWORD, 'description': f'Write-only; at mo
 _OUTCOMES = ['applied', 'refused', 'unsupported', 'failed']
 _OUTCOME = {'type': 'string', 'enum': _OUTCOMES,
             'description': 'By the reply; nothing is read back. unsupported: the node does not '
-            'know the command; failed: a reply that means nothing known'}
+            'know the command; failed: a reply that means nothing known, or home or default is now '
+            'another region than the one asked for'}
 _MESSAGE = {**NS, 'description': 'What the node said, for people'}
 _FIELD_ERROR = {**NS, 'description': 'Of a failed field: refused, empty_reply, unexpected_reply, '
                 'radio_timeout (the node did not answer: a write may have been done), '
@@ -178,7 +179,9 @@ SCHEMAS.update({
         'values': {'type': 'object', 'additionalProperties': {'nullable': True},
                    'description': 'Any of ' + ', '.join(sorted(REPEATER_SETTINGS_WRITABLE))
                    + '; strings (or numbers) as the CLI takes them, in one line. password is '
-                   'the admin password'},
+                   'the admin password. Revision 16: invalid_request for a number the '
+                   'node would wrap into one byte (flood.max 300) and for an owner.info '
+                   'over 119 bytes'},
     }),
     'RepeaterSettingsWriteResult': obj({
         'fields': {'type': 'object', 'additionalProperties': ref('RepeaterSettingWritten')},
@@ -203,8 +206,8 @@ SCHEMAS.update({
     }),
     'RepeaterRegionsResult': obj({
         'entries': array(ref('RepeaterRegion')),
-        'truncated': {**B, 'description': 'The tree is longer than the 160 bytes of the reply: '
-                      'the end is missing, the last name may be cut'},
+        'truncated': {**B, 'description': 'The tree is longer than the reply: the end is missing '
+                      'or may be, the last name may be cut'},
         'default_known': {**B, 'description': 'False: the second reply was lost'},
         'default_scope': {**NS, 'description': 'Null: none'},
     }),

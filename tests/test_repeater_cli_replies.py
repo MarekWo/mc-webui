@@ -17,6 +17,9 @@ from app.domain.repeater_cli import (
     _region_descendants,
     _region_tree_truncated,
     _reply_is_unsupported,
+    region_outcome,
+    region_result,
+    set_command,
 )
 
 
@@ -130,9 +133,44 @@ def test_full_length_reply_without_trailing_newline_is_truncated():
     assert _region_tree_truncated(raw) is True
 
 
-def test_full_length_reply_that_ends_cleanly_is_not_truncated():
-    raw = '* F\n' + ''.join(f' region{i:02d} F\n' for i in range(14))
-    assert len(raw) >= 158 and raw.endswith('\n')
+def test_a_tree_cut_short_by_an_older_radio_is_truncated():
+    assert _region_tree_truncated('*^ F\n pl F\n  kr') is True
+    assert _region_tree_truncated('') is False
+
+
+def test_a_full_buffer_may_have_lost_lines():
+    raw = '* F\n' + ''.join(f' region{i:02d} F\n' for i in range(12)) + ' region013\n'
+    assert len(raw) == 159 and _region_tree_truncated(raw) is True
+
+
+def test_numbers_that_would_wrap_are_refused():
+    for field, value in (('flood.max', 300), ('flood.max', '-1'), ('tx', '200'),
+                         ('int.thresh', '256'), ('agc.reset.interval', 1024),
+                         ('multi.acks', 'on'), ('path.hash.mode', '1e3')):
+        command, error = set_command(field, value)
+        assert command is None and error.startswith(f'{field} must be a number')
+    assert set_command('flood.max', 64) == ('set flood.max 64', None)
+    assert set_command('tx', '-9') == ('set tx -9', None)
+    assert set_command('dutycycle', '300') == ('set dutycycle 300', None)   # the node refuses it
+
+
+def test_owner_info_is_counted_in_bytes():
+    assert set_command('owner.info', 'x' * 119)[1] is None
+    assert set_command('owner.info', 'x' * 120)[0] is None
+    assert set_command('owner.info', 'ż' * 60)[1] == 'owner.info must be at most 119 bytes'
+
+
+def test_home_or_default_of_another_region_is_no_success():
+    got = region_result('set_home', 'region home pl', ' home is now pl-kra')
+    assert not got['ok'] and 'pl-kra' in got['error']
+    assert region_result('set_default', 'region default pl', ' default scope is now #pl')['ok']
+    assert region_outcome('set_default', ' default scope is now pl-kra', 'pl') == 'failed'
+    assert region_outcome('set_home', ' home is now #pl', 'pl') == 'applied'
+
+
+def test_long_reply_that_ends_cleanly_is_not_truncated():
+    raw = '* F\n' + ''.join(f' region{i:02d} F\n' for i in range(12)) + ' plkra F\n'
+    assert len(raw) == 157 and raw.endswith('\n')
     assert _region_tree_truncated(raw) is False
 
 

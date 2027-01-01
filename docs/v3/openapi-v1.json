@@ -4230,7 +4230,7 @@
             "type": "string"
           },
           "outcome": {
-            "description": "By the reply; nothing is read back. unsupported: the node does not know the command; failed: a reply that means nothing known",
+            "description": "By the reply; nothing is read back. unsupported: the node does not know the command; failed: a reply that means nothing known, or home or default is now another region than the one asked for",
             "enum": [
               "applied",
               "refused",
@@ -4372,7 +4372,7 @@
             "type": "string"
           },
           "flood_restored": {
-            "description": "move of a region that denies flood: the firmware allows it again; whether that was undone",
+            "description": "move of a region that denies flood: the firmware allows it again; whether that was undone. When the answer to the move itself was lost, the operation fails: radio_timeout (it may be done, flood is denied again) or flood_unsure (and flood may be allowed now: read the regions)",
             "nullable": true,
             "type": "boolean"
           },
@@ -4386,7 +4386,7 @@
             "type": "string"
           },
           "outcome": {
-            "description": "By the reply; nothing is read back. unsupported: the node does not know the command; failed: a reply that means nothing known",
+            "description": "By the reply; nothing is read back. unsupported: the node does not know the command; failed: a reply that means nothing known, or home or default is now another region than the one asked for",
             "enum": [
               "applied",
               "refused",
@@ -4454,7 +4454,7 @@
             "type": "array"
           },
           "truncated": {
-            "description": "The tree is longer than the 160 bytes of the reply: the end is missing, the last name may be cut",
+            "description": "The tree is longer than the reply: the end is missing or may be, the last name may be cut",
             "type": "boolean"
           }
         },
@@ -4714,7 +4714,7 @@
             "additionalProperties": {
               "nullable": true
             },
-            "description": "Any of advert.interval, agc.reset.interval, allow.read.only, cad, direct.txdelay, dutycycle, flood.advert.interval, flood.max, flood.max.advert, flood.max.unscoped, guest.password, int.thresh, lat, lon, loop.detect, multi.acks, name, owner.info, password, path.hash.mode, radio, radio.rxgain, repeat, rxdelay, tx, txdelay; strings (or numbers) as the CLI takes them, in one line. password is the admin password",
+            "description": "Any of advert.interval, agc.reset.interval, allow.read.only, cad, direct.txdelay, dutycycle, flood.advert.interval, flood.max, flood.max.advert, flood.max.unscoped, guest.password, int.thresh, lat, lon, loop.detect, multi.acks, name, owner.info, password, path.hash.mode, radio, radio.rxgain, repeat, rxdelay, tx, txdelay; strings (or numbers) as the CLI takes them, in one line. password is the admin password. Revision 16: invalid_request for a number the node would wrap into one byte (flood.max 300) and for an owner.info over 119 bytes",
             "type": "object"
           }
         },

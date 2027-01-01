@@ -119,13 +119,16 @@ def _parse_region_tree(raw):
 
 
 def _region_tree_truncated(raw):
-    """True when the firmware's 160-byte export buffer clipped the tree.
+    """True when the tree lost its tail, or may have.
 
     A complete export always ends with the newline printChildRegions() writes
-    after the last region, so a full-length reply without one lost its tail.
+    after the last region. Without one it was clipped: by the firmware's
+    160-byte export buffer, or earlier by an own radio with shorter frames. A
+    buffer that is full (159 bytes and the NUL) may also end at a line by chance.
     """
     text = raw or ''
-    return len(text) >= _REGION_TREE_MAX - 2 and not text.endswith('\n')
+    return bool(text.strip()) and (
+        not text.endswith('\n') or len(text.encode('utf-8')) >= _REGION_TREE_MAX - 1)
 
 
 def _region_descendants(entries, name):
@@ -197,6 +200,30 @@ REPEATER_SETTINGS_FIELDS = {
                  'int.thresh', 'agc.reset.interval', 'cad'),
 }
 
+# The firmware casts these to one byte before it looks at them: `flood.max 300`
+# is stored as 44, with an OK. A number that fits it may still refuse.
+_BYTE_FIELDS = {
+    'flood.max': (0, 255), 'flood.max.unscoped': (0, 255), 'flood.max.advert': (0, 255),
+    'path.hash.mode': (0, 255), 'multi.acks': (0, 255), 'int.thresh': (0, 255),
+    'agc.reset.interval': (0, 1023), 'tx': (-128, 127),
+}
+MAX_OWNER_INFO = 119            # bytes; the rest is cut off without a word
+
+
+def _unfit(field, value):
+    """Why the node would store something else than ``value``, or None."""
+    if field == 'owner.info' and len(value.encode('utf-8', 'replace')) > MAX_OWNER_INFO:
+        return f'owner.info must be at most {MAX_OWNER_INFO} bytes'
+    if field not in _BYTE_FIELDS:
+        return None
+    low, high = _BYTE_FIELDS[field]
+    try:
+        fits = low <= float(value) <= high
+    except ValueError:
+        fits = False            # atoi() would read it as 0
+    return None if fits else f'{field} must be a number from {low} to {high}'
+
+
 REPEATER_SETTINGS_WRITABLE = frozenset(
     field for fields in REPEATER_SETTINGS_FIELDS.values() for field in fields
 ) | {'password'}
@@ -218,6 +245,9 @@ def set_command(field, raw):
     value = value.replace('\r', ' ').replace('\n', ' ').strip()
     if not value and field != 'owner.info':
         return None, 'Empty value not allowed'
+    unfit = _unfit(field, value)
+    if unfit:
+        return None, unfit
     return (f'password {value}' if field == 'password' else f'set {field} {value}'), None
 
 
@@ -266,6 +296,17 @@ def check_region_edit(action, name, parent):
     return None, parent, None if ok else f'Invalid parent: {err}'
 
 
+def _named_other(action, name, reply):
+    """The region home or default was set to when it is not ``name``, or None.
+    The firmware takes the start of a name for the region it begins."""
+    said = {'set_home': 'home is now ', 'set_default': 'default scope is now '}.get(action)
+    reply = (reply or '').strip()
+    if said is None or not reply.startswith(said):
+        return None
+    got = reply[len(said):].strip()
+    return None if got.lstrip('#') == (name or '').strip().lstrip('#') else got
+
+
 def region_result(action, cmd, reply, elapsed_ms=None):
     """What a region command did, from its reply.
 
@@ -279,8 +320,11 @@ def region_result(action, cmd, reply, elapsed_ms=None):
     """
     reply = (reply or '').strip()
     ok = region_reply_ok(reply)
-    return {'ok': ok, 'action': action, 'command': cmd, 'reply': reply,
-            'error': None if ok else (reply or 'Empty reply'),
+    error = None if ok else (reply or 'Empty reply')
+    other = _named_other(action, (cmd or '').rpartition(' ')[2], reply)
+    if other is not None:
+        ok, error = False, f'The repeater took another region: {other}'
+    return {'ok': ok, 'action': action, 'command': cmd, 'reply': reply, 'error': error,
             'dirty': ok and action in _REGION_DIRTYING, 'elapsed_ms': elapsed_ms}
 
 
@@ -294,14 +338,15 @@ def reply_outcome(reply):
     return 'refused' if low.lstrip('(').startswith(('err', 'error')) else 'failed'
 
 
-def region_outcome(action, reply):
-    """As reply_outcome, with what the firmware answers to each edit."""
+def region_outcome(action, reply, name=None):
+    """As reply_outcome, with what the firmware answers to each edit. Home and
+    default count only for the region ``name`` that was asked for."""
     low = (reply or '').strip().lower()
     said = {'set_home': 'home is now ', 'set_default': 'default scope is now ',
             'clear_default': 'default scope is now <null>'}.get(action)
     if said is None:
         return reply_outcome(reply)
-    if low.startswith(said.strip()) and (action != 'set_default' or '<null>' not in low):
+    if low.startswith(said.strip()) and _named_other(action, name, reply) is None:
         return 'applied'
     outcome = reply_outcome(reply)
     return 'failed' if outcome == 'applied' else outcome
@@ -444,9 +489,11 @@ def check_setting(field, value):
         check_password(text, field)
     if field == 'name' and _utf8_len(text.strip(), field) > MAX_NODE_NAME:
         raise ValueError(f'name must be at most {MAX_NODE_NAME} bytes')
+    if not text.strip() and field != 'owner.info':
+        raise ValueError(f'{field} must not be empty')
     cmd, error = set_command(field, text)
     if error:
-        raise ValueError(f'{field} must not be empty')
+        raise ValueError(error)
     if _utf8_len(cmd, field) > MAX_COMMAND:
         raise ValueError(f'{field} is too long')
     return cmd

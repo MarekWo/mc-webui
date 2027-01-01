@@ -52,9 +52,9 @@ repeater query, a CLI command. It gets an id at once; its state changes are even
 | `repeater.owner_info` | `public_key` | `{name, owner, firmware_version}` | yes | revision 11, feature `repeater.owner_info`: request 0x07, any login role; not rooms; refused without sending when the login's `fw_ver_level` < 2 |
 | `repeater.neighbour_remove` | `public_key`, `prefix` or `all: true` | `{all, outcome, message}` | no | admin, sensitive; not rooms |
 | `repeater.settings.read` | `public_key`, `fields` | `{fields: {name: {status, value, error}}}` | between fields | admin, sensitive (`guest.password`) |
-| `repeater.settings.write` | `public_key`, `values` | `{fields: {name: {status, error, message}}, saved_password, room_password, warning}` | between fields | admin, sensitive |
+| `repeater.settings.write` | `public_key`, `values` | `{fields: {name: {status, error, message}}, saved_password, room_password, warning}` | between fields | admin, sensitive; revision 16 refuses numbers the node would wrap into a byte and an `owner.info` over 119 bytes |
 | `repeater.regions.read` | `public_key` | `{entries, truncated, default_known, default_scope}` | yes | admin, sensitive |
-| `repeater.regions.edit` | `public_key`, `action`, `name?`, `parent?` | `{action, name, parent, outcome, message, unsaved, flood_restored}` | no | admin, sensitive |
+| `repeater.regions.edit` | `public_key`, `action`, `name?`, `parent?` | `{action, name, parent, outcome, message, unsaved, flood_restored}` | no | admin, sensitive; revision 16 (feature `repeater.checked_changes`): a move whose answer was lost denies flood again (`radio_timeout`) or fails with `flood_unsure` |
 | `repeater.regions.anonymous` | `public_key` | `{regions, repeater_time}` | yes | revision 12, feature `repeater.regions.anonymous`: anonymous 0x01, no login (any role or none); flat list of the regions it forwards flood for (`*` = wildcard), no hierarchy, deny flags or home marker; direct route only, 4 anonymous requests per 3 min for all senders; not rooms |
 | `repeater.action` | `public_key`, `action`, `confirm_name?` | `{action, outcome, message}` | no | admin, sensitive |
 | `repeater.cli` | `public_key`, `command`, `confirm_name?` | `{reply, elapsed_ms}` | no | admin, sensitive |
