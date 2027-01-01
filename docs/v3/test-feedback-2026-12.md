@@ -560,6 +560,36 @@ mc-app `main` afacf33, pushed 2026-12-23, 636 tests pass. Signed and checked
   Idea, not decided: the radio's contact change times in the API, so that the
   affected contacts can be listed (v1 leaves `lastmod` empty).
 
+- **T36 (server) changing repeater settings and regions.** From an independent
+  review of the same code in mc-app, passed on by the PM session 2027-01-01;
+  each point checked in the code and in firmware 1.19. All five were real.
+  1. Moving a region that denies flood: `region put` allows flood again, and when
+     its answer was lost (or said nothing known, or the operation was cancelled)
+     the deny was not put back. Now it is, asked for twice; when the node does
+     not confirm it, the operation fails with `flood_unsure` (504), and the 2.x
+     page shows the same in words.
+  2. Numbers the firmware casts to one byte are refused before sending
+     (`flood.max`, `.unscoped`, `.advert`, `path.hash.mode`, `multi.acks`,
+     `int.thresh`, `agc.reset.interval`, `tx`), and text in them (read as 0).
+  3. `owner.info` over 119 bytes is refused.
+  4. Home or default set to another region than the one asked for is no success.
+  5. A tree without its last newline, or one that fills the buffer, is reported
+     as truncated; its last line is not used for a move.
+  `/api/v1` revision 16, feature `repeater.checked_changes`.
+- **T37 (server, docs) another web port.** The health check in both compose files
+  follows `FLASK_PORT`, read in the container; `update.sh` and `update-image.sh`
+  ask the container for its port; "Changing the web port" in
+  `docs/troubleshooting.md` (`.env` wins over the compose default, ports browsers
+  block). An override file with its own health check still wins. The watchdog
+  has no fixed port. Port 5000 in the HTTPS guide is the default and stays.
+- **T38 (server) a dead TCP link is noticed sooner.** After 45 s without anything
+  the liveness watcher (every 60 s) asks the radio for its time, twice at most,
+  10 s each: no answer means a reconnect, so a dead link is found in about 1 to 2
+  minutes instead of 5 to 6. A radio that answers is left alone, also after 300 s
+  of a quiet mesh. It takes the send lock without waiting, so a running command
+  is not disturbed; the 300 s rule is left for that case. The answer does not
+  count for `/health/strict`. Tested on a fake radio only.
+
 Next beta with server-mode fixes only: do not build it from mc-app `main`, which
 now shows direct mode in the published build (testers get that after D4 and D5,
 Marek, 2026-12-27). Cut it from 48322b0 (T34 is in it) and bring the fixes to
