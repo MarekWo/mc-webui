@@ -594,7 +594,10 @@ mc-app `main` afacf33, pushed 2026-12-23, 636 tests pass. Signed and checked
   count for `/health/strict`. Tested on a fake radio only.
 
 T36 to T38 are on `v3` (2c51962), on the test server and the demo since
-2027-01-01; no needless reconnect in the first minutes, with a busy mesh on both.
+2027-01-01. T38 in the first 6 hours there (14:12 to about 20:27, from the logs):
+no reconnect on either, with 128 and 144 gaps of 45 s or more between logged
+packets, the longest about 260 s. That the radio was asked and answered in them is
+inferred (a good answer is not logged). A real dead link was not seen yet.
 
 Next beta with server-mode fixes only: do not build it from mc-app `main`, which
 now shows direct mode in the published build (testers get that after D4 and D5,
