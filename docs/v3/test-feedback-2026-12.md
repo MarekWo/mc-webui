@@ -576,6 +576,9 @@ mc-app `main` afacf33, pushed 2026-12-23, 636 tests pass. Signed and checked
   5. A tree without its last newline, or one that fills the buffer, is reported
      as truncated; its last line is not used for a move.
   `/api/v1` revision 16, feature `repeater.checked_changes`.
+  Tried by Marek on a real repeater through the web page, 2027-01-01: a region
+  that denies flood still denies it after a move, and 130 characters of
+  `owner.info` are refused. Not tried live: a lost answer to the move.
 - **T37 (server, docs) another web port.** The health check in both compose files
   follows `FLASK_PORT`, read in the container; `update.sh` and `update-image.sh`
   ask the container for its port; "Changing the web port" in
@@ -589,6 +592,9 @@ mc-app `main` afacf33, pushed 2026-12-23, 636 tests pass. Signed and checked
   of a quiet mesh. It takes the send lock without waiting, so a running command
   is not disturbed; the 300 s rule is left for that case. The answer does not
   count for `/health/strict`. Tested on a fake radio only.
+
+T36 to T38 are on `v3` (2c51962), on the test server and the demo since
+2027-01-01; no needless reconnect in the first minutes, with a busy mesh on both.
 
 Next beta with server-mode fixes only: do not build it from mc-app `main`, which
 now shows direct mode in the published build (testers get that after D4 and D5,
