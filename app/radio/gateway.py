@@ -16,14 +16,23 @@ import time
 from concurrent.futures import TimeoutError as FuturesTimeoutError
 from typing import Any, Awaitable, Callable, Optional
 
+from app.radio.commands import failure_kind
+
 logger = logging.getLogger(__name__)
+
+# The liveness watcher (serial and TCP), in seconds
+CHECK_INTERVAL_SEC = 60
+PROBE_AFTER_SEC = 45            # silence after which the radio is asked for its time
+PROBE_TIMEOUT_SEC = 10          # per question; two without an answer: reconnect
+STALE_THRESHOLD_SEC = 300       # mirrors HEALTH_STRICT_MAX_RX_STALE_SEC
 
 
 class RadioGateway:
     def __init__(self, on_loop_start: Optional[Callable[[], Awaitable]] = None,
                  connect: Optional[Callable[[], Awaitable]] = None,
                  publish: Optional[Callable[..., None]] = None,
-                 config_source: Optional[Callable[[], Any]] = None):
+                 config_source: Optional[Callable[[], Any]] = None,
+                 send_lock: Optional[threading.Lock] = None):
         # Hooks into the owner (DeviceManager), all called late so the owner
         # and tests can replace them after construction:
         #   on_loop_start() - coroutine run first on the new loop;
@@ -45,6 +54,11 @@ class RadioGateway:
         self._liveness_task = None        # asyncio.Task for periodic rx-stale check
         # Liveness telemetry for /health/strict and the watchdog
         self._last_rx_at: float = 0.0     # unix ts of last RX_LOG_DATA / event from device
+
+        # When the radio last answered the watcher. Apart from _last_rx_at, so
+        # that /health/strict still tells how long the mesh has been silent.
+        self._last_answer_at: float = 0.0
+        self._send_lock = send_lock     # held while a command is on its way
 
         # In-place reconnect (heals degraded long-lived TCP without container restart)
         self._reconnect_lock = threading.Lock()  # prevents concurrent force_reconnect calls
@@ -362,16 +376,47 @@ class RadioGateway:
             if release_now:
                 self._reconnect_lock.release()
 
+    async def _radio_answers(self) -> Optional[bool]:
+        """Ask the radio for its time. True: it answered (a refusal counts), or
+        something else came in meanwhile. False: silence, twice. None: not
+        asked, because another command is on its way."""
+        mc, heard = self.mc, self._last_rx_at
+        if mc is None:
+            return None
+        for _ in range(2):
+            # Never waits for the lock: this runs on the radio loop
+            if self._send_lock is not None and not self._send_lock.acquire(blocking=False):
+                return None
+            try:
+                event = await asyncio.wait_for(mc.commands.get_time(), PROBE_TIMEOUT_SEC)
+                answered = event is not None and (
+                    getattr(event.type, 'name', None) != 'ERROR' or failure_kind(event) == 'device')
+            except Exception as e:      # a timeout, or the transport failed
+                logger.debug(f"Liveness probe: {type(e).__name__}")
+                answered = False
+            finally:
+                if self._send_lock is not None:
+                    self._send_lock.release()
+            if answered or self._last_rx_at != heard:
+                return True
+            if self.mc is not mc or not self.connected:
+                return None             # reconnected meanwhile by someone else
+        return False
+
     async def _liveness_watcher_loop(self):
-        """Watch for stale RX and self-heal via force_reconnect().
+        """Watch for a dead link and self-heal via force_reconnect().
+
+        A TCP socket can stay ESTABLISHED while nothing comes through (seen
+        over Tailscale, T38). So a radio that has been silent for a while is
+        asked for its time; no answer, twice, means the link is dead. One that
+        answers sits in a quiet mesh and is left alone. The rule of 300 s
+        without anything stays for when it could not be asked.
 
         The /health/strict endpoint surfaces the same signal for an external
         watchdog, but nothing in the host setup actually polls it — so the DM
         also acts on the signal itself. BLE is excluded (handled by its own
         keepalive + permanent-fail path).
         """
-        STALE_THRESHOLD_SEC = 300  # mirrors HEALTH_STRICT_MAX_RX_STALE_SEC
-        CHECK_INTERVAL_SEC = 60
         try:
             while True:
                 await asyncio.sleep(CHECK_INTERVAL_SEC)
@@ -389,11 +434,20 @@ class RadioGateway:
                         None, self.force_reconnect
                     )
                     continue
-                stale = time.time() - (self._last_rx_at or 0.0)
-                if self._last_rx_at and stale > STALE_THRESHOLD_SEC:
+                if not self._last_rx_at:
+                    continue
+                silent = time.time() - self._last_rx_at
+                if silent < PROBE_AFTER_SEC:
+                    continue
+                answers = await self._radio_answers()
+                if answers:
+                    self._last_answer_at = time.time()
+                stale = time.time() - max(self._last_rx_at, self._last_answer_at)
+                if answers is False or stale > STALE_THRESHOLD_SEC:
                     logger.warning(
-                        f"Liveness watcher: no RX for {int(stale)}s "
-                        f"(> {STALE_THRESHOLD_SEC}s) — forcing reconnect"
+                        f"Liveness watcher: nothing received for {int(silent)}s and "
+                        f"{'no answer from the radio' if answers is False else 'it is busy'}"
+                        f" — forcing reconnect"
                     )
                     # force_reconnect() blocks on the same loop we're on, so
                     # delegate to a thread to avoid deadlocking ourselves.

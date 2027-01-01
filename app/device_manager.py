@@ -107,16 +107,17 @@ class DeviceManager:
         self.on_device_identity = None
         # Loop, thread, bridge and connection live in the gateway (R3); the
         # properties below keep the old attribute names working.
+        self._send_lock = threading.Lock()  # serialize set-scope + send-channel-message pair (used in PR #4)
         self._gateway = RadioGateway(
             on_loop_start=lambda: self._connect_with_retry(),
             connect=lambda: self._connect(),
             publish=self._publish_status,
             config_source=lambda: self.config,
+            send_lock=self._send_lock,
         )
         self._device_name = None
         self._name_lock = threading.RLock()     # the name and whose it is
         self._subscriptions = []    # active event subscriptions
-        self._send_lock = threading.Lock()  # serialize set-scope + send-channel-message pair (used in PR #4)
 
         # Repeater administration (My Repeaters panel + console commands).
         # The companion firmware tracks a single pending remote request, so
