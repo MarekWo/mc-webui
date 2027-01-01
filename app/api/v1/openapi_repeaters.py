@@ -222,7 +222,10 @@ SCHEMAS.update({
         'unsaved': {**B, 'description': 'In memory only: save keeps it over a reboot (the '
                     'default scope is saved at once)'},
         'flood_restored': {**nullable(B), 'description': 'move of a region that denies flood: '
-                           'the firmware allows it again; whether that was undone'},
+                           'the firmware allows it again; whether that was undone. When the answer to the '
+                           'move itself was lost, the operation fails: radio_timeout (it may be '
+                           'done, flood is denied again) or flood_unsure (and flood may be '
+                           'allowed now: read the regions)'},
     }),
     'RepeaterActionParams': obj({
         'public_key': _KEY,

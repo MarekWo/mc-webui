@@ -198,7 +198,15 @@ class TestSettingsBatches:
         assert events == [{'field': 'guest.password', 'status': 'value'}]
 
 
-TREE = '*^ F\n pl F\n  kra\n de F'
+TREE = '*^ F\n pl F\n  kra\n de F\n'
+
+
+@pytest.fixture
+def no_wait(monkeypatch):
+    """A missing reply is missing at once, not after 10 s and more."""
+    from app.services.repeaters import RepeaterService
+    monkeypatch.setattr(RepeaterService, '_wait_reply',
+                        staticmethod(lambda event, seconds, call: event.is_set()))
 
 
 class TestRegions:
@@ -237,3 +245,29 @@ class TestRegions:
         result = rpt.dm.repeater_region_move('Rpt', 'kra', 'de')
         assert result['flood_restore_failed'] is True
         assert result['flood_restore_error'] == 'Err - nope'
+
+    def test_a_lost_answer_to_the_move_still_denies_flood(self, rpt, no_wait):
+        sent = cli_replies(rpt, {'region': TREE, 'region denyf kra': 'OK'})
+        result = rpt.dm.repeater_region_move('Rpt', 'kra', 'de')
+        assert not result['success'] and result['timeout'] and 'flood' not in result['error']
+        assert sent == ['region', 'region put kra de', 'region denyf kra']
+
+    def test_a_lost_answer_and_no_deny_says_so(self, rpt, no_wait):
+        sent = cli_replies(rpt, {'region': TREE})
+        result = rpt.dm.repeater_region_move('Rpt', 'kra', 'de')
+        assert not result['success'] and 'may allow flood now' in result['error']
+        assert sent[2:] == ['region denyf kra'] * 2
+
+    def test_a_region_that_allows_flood_is_not_denied(self, rpt, no_wait):
+        sent = cli_replies(rpt, {'region': TREE})
+        assert rpt.dm.repeater_region_move('Rpt', 'de', 'pl')['timeout']
+        assert sent == ['region', 'region put de pl']
+
+    def test_the_late_answer_of_the_move_is_no_deny(self, rpt, no_wait):
+        cli_replies(rpt, {'region': TREE, 'region denyf kra': 'OK - (flood allowed)'})
+        assert 'may allow flood now' in rpt.dm.repeater_region_move('Rpt', 'kra', 'de')['error']
+
+    def test_the_cut_last_region_is_not_moved(self, rpt):
+        sent = cli_replies(rpt, {'region': TREE[:-3]})      # ` de`: its flag is gone
+        assert rpt.dm.repeater_region_move('Rpt', 'de', 'pl')['invalid']
+        assert sent == ['region']

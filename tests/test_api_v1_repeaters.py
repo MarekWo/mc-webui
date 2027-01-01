@@ -991,12 +991,28 @@ def test_nothing_is_dropped_when_nothing_was_sent(api, node, device, quick_silen
     ('password now: x', 'failed'), ('home is now pl', 'failed'), ('Err - not found', 'refused')])
 def test_only_known_replies_count_as_applied(api, node, reply, outcome):
     node.session()
-    node.answers.update({'region save': reply, 'region put kra de': reply})
+    node.answers.update({'region save': reply, 'region put kra de': reply,
+                         'region denyf kra': 'OK'})
     got = run(api, 'regions.edit', action='save')
     assert (got['outcome'], got['unsaved']) == (outcome, False)
     got = run(api, 'regions.edit', action='move', name='kra', parent='de')
     assert (got['outcome'], got['unsaved']) == (outcome, False)
-    assert node.sent[-1] == 'region put kra de'             # nothing after it
+    # A reply nobody knows: the move may be done, so flood is denied again
+    unsure = outcome == 'failed'
+    assert node.sent[-1] == ('region denyf kra' if unsure else 'region put kra de')
+    assert got['flood_restored'] is (True if unsure else None)
+
+
+@pytest.mark.parametrize('denied, error', [(True, 'RadioTimeout'), (False, 'FloodUnsure')])
+def test_a_move_without_an_answer(api, node, monkeypatch, denied, error):
+    from app.services.repeaters import RepeaterService
+    monkeypatch.setattr(RepeaterService, '_wait_reply',
+                        staticmethod(lambda event, seconds, call: event.is_set()))
+    node.session()
+    if denied:
+        node.answers['region denyf kra'] = 'OK'
+    assert failure(api, 'regions.edit', action='move', name='kra', parent='de') == error
+    assert node.sent[:3] == ['region', 'region put kra de', 'region denyf kra']
 
 
 @pytest.mark.parametrize('action, name, command, reply, outcome', [

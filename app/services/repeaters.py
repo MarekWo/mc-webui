@@ -24,7 +24,7 @@ import threading
 import time
 from concurrent.futures import TimeoutError as FuturesTimeoutError
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Callable, Dict, Optional
 
 from app.domain.repeater_cli import (
@@ -54,6 +54,11 @@ class ContactNotFound(LookupError):
 
 class RepeaterRefused(RadioRejected):
     """The repeater answered, with `Err...` (e.g. the region tree)."""
+
+
+class FloodUnsure(RadioTimeout):
+    """A region that denies flood was told to move, no answer came, and that it
+    still denies flood is not known."""
 
 
 class RegionMoveRefused(ValueError):
@@ -578,14 +583,19 @@ class RepeaterService(RadioService):
            and unrecoverable from the UI, so it is refused here.
         2. `put` resets the flags. Moving a flood-denied region silently
            re-allows flood, and the reply does not say so. The pre-move flag
-           is re-applied with `denyf`, so a move moves and nothing else.
+           is re-applied with `denyf`, so a move moves and nothing else. That
+           holds for a move whose answer was lost too: it may be done.
 
-        Raises RegionMoveRefused for a move refused up front.
+        Raises RegionMoveRefused for a move refused up front, and for a lost
+        answer RadioTimeout, or FloodUnsure when the deny is not confirmed.
         """
         tree = self.cli(name_or_key, 'region', timeout=FIELD_TIMEOUT, call=call)
         if call is not None and not (tree['reply'] or '').lstrip().startswith('*'):
             return {**region_result('move', 'region', tree['reply']), 'ok': False, 'dirty': False}
-        entries = _parse_region_tree(tree['reply'] or '')
+        raw = tree['reply'] or ''
+        entries = _parse_region_tree(raw)
+        if not raw.endswith('\n'):
+            entries = entries[:-1]      # cut off: neither its name nor its flag is sure
         by_name = {e['name']: e for e in entries}
         if name not in by_name:
             raise RegionMoveRefused(f'Unknown region: {name}')
@@ -599,27 +609,51 @@ class RepeaterService(RadioService):
 
         was_denied = not by_name[name]['flood_allowed']
         cmd = f'region put {name} {parent}' if parent else f'region put {name}'
-        result = self.cli(name_or_key, cmd, timeout=FIELD_TIMEOUT, call=call)
-        payload = region_result('move', cmd, result['reply'], result.get('elapsed_ms'))
-        if call is not None and region_outcome('move', payload['reply']) != 'applied':
-            return {**payload, 'ok': False, 'dirty': False}
-        if not (payload['ok'] and was_denied):
-            return payload
-
-        # Put cleared the deny flag; put it back so the move changed only the
-        # position. A failure here is reported, not swallowed: the region has
-        # moved but now forwards flood traffic it was set to drop.
+        if call is not None:
+            call = replace(call, abortable=False)   # a cancel must not leave flood allowed
         try:
-            restore_reply = (self.cli(name_or_key, f'region denyf {name}',
-                                      timeout=FIELD_TIMEOUT, call=call)['reply'] or '').strip()
-            restore_error = None
-        except Exception as e:
-            if call is not None and not isinstance(e, RadioError):
+            result = self.cli(name_or_key, cmd, timeout=FIELD_TIMEOUT, call=call)
+        except RadioTimeout as e:
+            if not was_denied or self._deny_flood(name_or_key, name, call) is None:
                 raise
-            restore_reply, restore_error = '', (str(e) or 'Request failed')
-        if restore_error is None and restore_reply.lower().startswith('ok'):
-            payload['flood_restored'] = True
-        else:
-            payload['flood_restore_failed'] = True
-            payload['flood_restore_error'] = restore_reply or restore_error or 'Request failed'
+            raise FloodUnsure(f'{e}. {name} may have been moved and may allow flood now: '
+                              'read the regions and deny flood again') from e
+        payload = region_result('move', cmd, result['reply'], result.get('elapsed_ms'))
+        outcome = region_outcome('move', payload['reply'])
+        if call is not None and outcome != 'applied':
+            payload.update(ok=False, dirty=False)
+        # Put cleared the deny flag; put it back so the move changed only the
+        # position. After a reply that means nothing known too: put may have run.
+        if was_denied and outcome in ('applied', 'failed'):
+            error = self._deny_flood(name_or_key, name, call)
+            if error is None:
+                payload['flood_restored'] = True
+            else:
+                payload['flood_restore_failed'] = True
+                payload['flood_restore_error'] = error
         return payload
+
+    def _deny_flood(self, name_or_key: str, name: str, call: Optional[RemoteCall]
+                    ) -> Optional[str]:
+        """Deny flood again after a move. None: the node confirmed it, else why
+        not. Asked twice, as the first answer may be the late one of the move."""
+        error = None
+        for _ in range(2):
+            try:
+                reply = (self.cli(name_or_key, f'region denyf {name}', timeout=FIELD_TIMEOUT,
+                                  call=call)['reply'] or '').strip()
+            except RadioTimeout as e:
+                error = str(e) or 'Request failed'
+                continue
+            except Exception as e:
+                logger.warning(f"Deny flood after a region move: {type(e).__name__}")
+                return str(e) or 'Request failed'
+            if region_outcome('deny_flood', reply) != 'applied':
+                error = reply or 'Empty reply'
+                if error.lower().startswith('err'):
+                    return error
+            elif 'flood allowed' not in reply.lower():
+                return None
+            else:
+                error = 'No answer to region denyf'
+        return error
