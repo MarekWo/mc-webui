@@ -152,7 +152,9 @@ echo ""
 # Step 5: Show version
 if command -v curl &> /dev/null; then
     sleep 2  # Wait for container to start
-    VERSION=$(curl -s http://localhost:5000/api/version 2>/dev/null | grep -o '"version":"[^"]*"' | cut -d'"' -f4)
+    # The port the container uses: this script does not read .env
+    PORT=$(docker exec mc-webui printenv FLASK_PORT 2>/dev/null)
+    VERSION=$(curl -s "http://localhost:${PORT:-5000}/api/version" 2>/dev/null | grep -o '"version":"[^"]*"' | cut -d'"' -f4)
     if [ -n "$VERSION" ]; then
         success "mc-webui updated to version: $VERSION"
     else

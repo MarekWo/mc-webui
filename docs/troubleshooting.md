@@ -26,7 +26,7 @@ docker compose logs -f mc-webui
 **Common causes:**
 - Serial port not found → Verify `MC_SERIAL_PORT` in `.env`
 - Permission denied → Add user to dialout group
-- Port 5000 already in use → Change `FLASK_PORT` in `.env`
+- Port 5000 already in use → [change the web port](#changing-the-web-port)
 
 ---
 
@@ -42,6 +42,27 @@ sudo netstat -tulpn | grep 5000
 # Allow port 5000 (if using UFW)
 sudo ufw allow 5000/tcp
 ```
+
+---
+
+### Changing the web port
+
+Set the port in `.env` in the mc-webui folder:
+
+```bash
+FLASK_PORT=8080
+```
+
+and recreate the container:
+
+```bash
+docker compose up -d
+```
+
+- **Change it in `.env`, not in `docker-compose.yml`.** The `5000` there is only a default: a `FLASK_PORT` line in `.env` wins over it, so editing the compose file changes nothing (and gets in the way of updates).
+- **Some ports are blocked by browsers.** 6000 is one of them: Chrome shows `ERR_UNSAFE_PORT` although the server works. Pick another one, such as 5001 or 8080.
+- **Other places that name the port:** the firewall rule, the address saved in the Android app, and *Forward Port* in Nginx Proxy Manager if you use [HTTPS](https-setup.md).
+- **The container is `unhealthy` after the change:** older versions always checked port 5000, so the [watchdog](watchdog.md) kept restarting a container that worked. Update mc-webui. A `docker-compose.override.yml` with your own health check may stay, but it has to name the right port.
 
 **Check container is running:**
 ```bash
