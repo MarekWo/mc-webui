@@ -102,11 +102,26 @@ function fitMapToPoints(map, points, options) {
     return true;
 }
 
+/**
+ * A node name for the HTML of a map popup or tooltip, or of an attribute.
+ *
+ * Names arrive from the mesh as their sender wrote them, markup included, and
+ * Leaflet puts a popup or tooltip string into the page as HTML. Every name
+ * that goes there passes through here.
+ *
+ * @param {*} name
+ * @returns {string}
+ */
+function mapLabel(name) {
+    return String(name ?? '').replace(/[&<>"']/g, ch => `&#${ch.charCodeAt(0)};`);
+}
+
 // Export functions for use in other modules
 window.GeoUtils = {
     isValidCoord,
     hasValidGps,
     isValidLatLng,
     withValidGps,
-    fitMapToPoints
+    fitMapToPoints,
+    mapLabel
 };

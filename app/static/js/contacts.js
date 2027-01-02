@@ -130,7 +130,7 @@ function showContactOnMap(name, lat, lon) {
 
         L.marker([lat, lon])
             .addTo(markersGroup)
-            .bindPopup(`<b>${name}</b>`)
+            .bindPopup(`<b>${mapLabel(name)}</b>`)
             .openPopup();
 
         leafletMap.setView([lat, lon], 13);

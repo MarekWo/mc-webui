@@ -469,7 +469,7 @@ function paRenderStats() {
         if (candidates.length === 1) {
             tdContact.textContent = candidates[0].name || '—';
         } else if (candidates.length > 1) {
-            tdContact.innerHTML = `<span class="pa-ambiguous" title="${candidates.map(c => c.name).join(', ')}">ambiguous (${candidates.length})</span>`;
+            tdContact.innerHTML = `<span class="pa-ambiguous" title="${mapLabel(candidates.map(c => c.name).join(', '))}">ambiguous (${candidates.length})</span>`;
         } else {
             tdContact.textContent = '—';
         }
@@ -769,7 +769,7 @@ function paPlotBaseMarkers() {
     paContacts.filter(c => c.type_label === 'REP' && paGeoContact(c)).forEach(c => {
         L.circleMarker([c.adv_lat, c.adv_lon], {
             radius: 5, color: '#6f42c1', weight: 1.5, fillOpacity: 0.5
-        }).bindPopup(`<strong>${c.name || '?'}</strong><br><code>${(c.public_key || '').slice(0, 12)}</code>`)
+        }).bindPopup(`<strong>${mapLabel(c.name || '?')}</strong><br><code>${(c.public_key || '').slice(0, 12)}</code>`)
           .addTo(paBaseLayer);
     });
 }
@@ -803,8 +803,8 @@ function paDrawEcho(msg, echo, primary, seen, altColor) {
         if (primary) {
             L.circleMarker([origin.adv_lat, origin.adv_lon], {
                 radius: 7, color: '#198754', weight: 2, fillOpacity: 0.8
-            }).bindPopup(`<strong>${origin.name}</strong><br>${tHtml('pa.map.origin')}`)
-              .bindTooltip(origin.name, { permanent: true, direction: 'right', offset: [8, 0], className: 'pa-hop-label' })
+            }).bindPopup(`<strong>${mapLabel(origin.name)}</strong><br>${tHtml('pa.map.origin')}`)
+              .bindTooltip(mapLabel(origin.name), { permanent: true, direction: 'right', offset: [8, 0], className: 'pa-hop-label' })
               .addTo(layer);
         }
         points.push({ latlng: [origin.adv_lat, origin.adv_lon], gapBefore: false });
@@ -815,8 +815,8 @@ function paDrawEcho(msg, echo, primary, seen, altColor) {
         if (contact) {
             if (primary) {
                 L.marker([contact.adv_lat, contact.adv_lon], { icon: paHopIcon(i + 1) })
-                    .bindPopup(`<strong>${contact.name}</strong><br>${tHtml('pa.map.hop', { n: i + 1, token: tok })}`)
-                    .bindTooltip(contact.name, { permanent: true, direction: 'right', offset: [13, 0], className: 'pa-hop-label' })
+                    .bindPopup(`<strong>${mapLabel(contact.name)}</strong><br>${tHtml('pa.map.hop', { n: i + 1, token: tok })}`)
+                    .bindTooltip(mapLabel(contact.name), { permanent: true, direction: 'right', offset: [13, 0], className: 'pa-hop-label' })
                     .addTo(layer);
             }
             points.push({ latlng: [contact.adv_lat, contact.adv_lon], gapBefore: gapPending });
@@ -827,7 +827,7 @@ function paDrawEcho(msg, echo, primary, seen, altColor) {
                 candidates.forEach(c => {
                     L.circleMarker([c.adv_lat, c.adv_lon], {
                         radius: 6, color: '#d39e00', weight: 2, fillOpacity: 0.5, dashArray: '3'
-                    }).bindPopup(`<strong>${c.name}</strong><br>${tHtml('pa.map.candidate', { n: i + 1, token: tok })}`).addTo(layer);
+                    }).bindPopup(`<strong>${mapLabel(c.name)}</strong><br>${tHtml('pa.map.candidate', { n: i + 1, token: tok })}`).addTo(layer);
                 });
             }
             gapPending = true;

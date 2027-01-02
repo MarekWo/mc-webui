@@ -136,7 +136,7 @@ function showContactOnMap(name, lat, lon) {
 
         L.marker([lat, lon])
             .addTo(markersGroup)
-            .bindPopup(`<b>${name}</b>`)
+            .bindPopup(`<b>${mapLabel(name)}</b>`)
             .openPopup();
 
         leafletMap.setView([lat, lon], 13);
@@ -209,7 +209,7 @@ function updateMapMarkers() {
         });
         L.marker([_selfInfo.adv_lat, _selfInfo.adv_lon], { icon: ownIcon })
             .addTo(markersGroup)
-            .bindPopup(`<b>${_selfInfo.name || t('map.this_device')}</b><br><span class="text-muted">${tHtml('map.own_device')}</span>`);
+            .bindPopup(`<b>${mapLabel(_selfInfo.name || t('map.this_device'))}</b><br><span class="text-muted">${tHtml('map.own_device')}</span>`);
         bounds.push([_selfInfo.adv_lat, _selfInfo.adv_lon]);
     }
 
@@ -230,7 +230,7 @@ function updateMapMarkers() {
                 fillOpacity: 0.8
             })
                 .addTo(markersGroup)
-                .bindPopup(`<b>${c.name}</b><br><span class="text-muted">${typeName}</span>${lastSeen ? `<br><small class="text-muted">${tHtml('repeaters.map.last_seen', { time: lastSeen })}</small>` : ''}`);
+                .bindPopup(`<b>${mapLabel(c.name)}</b><br><span class="text-muted">${typeName}</span>${lastSeen ? `<br><small class="text-muted">${tHtml('repeaters.map.last_seen', { time: lastSeen })}</small>` : ''}`);
 
             bounds.push([c.adv_lat, c.adv_lon]);
         } catch (err) {
@@ -253,7 +253,7 @@ function updateMapMarkers() {
                 fillOpacity: 0.5
             })
                 .addTo(markersGroup)
-                .bindPopup(`<b>${c.name}</b><br><span class="text-muted">${tHtml('map.cached_label', { type: c.type_label || t('map.cache') })}</span>${lastSeen ? `<br><small class="text-muted">${tHtml('repeaters.map.last_seen', { time: lastSeen })}</small>` : ''}`);
+                .bindPopup(`<b>${mapLabel(c.name)}</b><br><span class="text-muted">${tHtml('map.cached_label', { type: c.type_label || t('map.cache') })}</span>${lastSeen ? `<br><small class="text-muted">${tHtml('repeaters.map.last_seen', { time: lastSeen })}</small>` : ''}`);
 
             bounds.push([c.adv_lat, c.adv_lon]);
         } catch (err) {
@@ -7735,7 +7735,7 @@ function showMentionsPopup(query) {
     list.innerHTML = filtered.map((contact, index) => {
         const highlighted = index === mentionSelectedIndex ? 'highlighted' : '';
         const escapedName = escapeHtml(contact);
-        return `<div class="mention-item ${highlighted}" data-contact="${escapedName}" data-index="${index}">
+        return `<div class="mention-item ${highlighted}" data-contact="${escapeHtmlAttribute(contact)}" data-index="${index}">
             <span class="mention-item-name">${escapedName}</span>
         </div>`;
     }).join('');
@@ -8425,7 +8425,7 @@ function showFilterMentionsPopup(query) {
     list.innerHTML = filtered.map((contact, index) => {
         const highlighted = index === filterMentionSelectedIndex ? 'highlighted' : '';
         const escapedName = escapeHtml(contact);
-        return `<div class="mention-item ${highlighted}" data-contact="${escapedName}" data-index="${index}">
+        return `<div class="mention-item ${highlighted}" data-contact="${escapeHtmlAttribute(contact)}" data-index="${index}">
             <span class="mention-item-name">${escapedName}</span>
         </div>`;
     }).join('');
