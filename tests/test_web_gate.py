@@ -477,7 +477,7 @@ def test_v1_ws_with_a_credential_in_the_handshake_skips_the_anonymous_pool(auth_
         return rest
     assert first_frame('')[:1] == b'\x88'                       # close frame (1013)
     assert first_frame('X-MC-Token: wrong\r\n')[:1] == b'\x88'
-    assert first_frame(f'X-MC-Token: {token}\r\n') == b''       # waits for the auth frame
+    assert first_frame(f'X-MC-Token: {token}\r\n')[:1] == b'\x81'     # ready, no auth frame needed
 
 
 # ---------------------------------------------------------------- findings of the second review

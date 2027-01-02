@@ -874,12 +874,17 @@ WS_PROTOCOL = '''A WebSocket (JSON text frames). Not callable as plain HTTP (400
    1013 (retry later): sockets before their auth frame 8 in all and 4 per
    address, 8 per address in all, and the long-lived limit of the server,
    of which viewers get half. For a handshake that carries a valid X-MC-Token
-   (recommended for apps) or session cookie only the last one applies; the
-   auth frame is needed all the same. A browser page of another origin is closed 1008.
-2. With auth on, send within 3 s {"type": "auth", "token": "<device token>"}
+   (recommended for apps) or session cookie only the last one applies.
+   A browser page of another origin is closed 1008.
+2. With auth on, send {"type": "auth", "token": "<device token>"}
    (apps) or {"type": "auth", "csrf": "<CSRF value>"} (a browser page; the
-   session cookie travels with the handshake). Anything else, a bad
-   credential or nothing in time: close 4001. With auth off nothing is
+   session cookie travels with the handshake) within 3 s. A handshake with a
+   valid X-MC-Token is enough on its own: the server answers at once and
+   ignores the auth frame, early or late. Send it all the same: some
+   pre-release 3.0.0 servers wait for it and close 4001 when it is late.
+   A refused credential in the auth frame: close 4001. Nothing in time, or
+   another frame first: close 1008 (no credential was refused: reconnect with
+   backoff). With auth off nothing is
    needed (an auth frame is ignored). The server answers
    {"type": "ready", "role": "owner|viewer", "auth": "on|off", "ping_interval": 25,
    "radio": "<public key>|null"}.
@@ -975,9 +980,10 @@ WS_PROTOCOL = '''A WebSocket (JSON text frames). Not callable as plain HTTP (400
    every 25 s and closes 1008 without a pong. Client frames are at most 4096
    bytes (1009); one that keeps sending without reading is closed 1008.
 
-Close codes: 1001 server shutting down; 1008 origin or missing pong; 1009
-frame too big; 1011 internal error; 1013 busy; 4001 authentication failed
-or the credential was revoked (do not retry with it); 4008 lagging (the
+Close codes: 1001 server shutting down; 1008 origin, no auth or resume frame
+in time, or missing pong; 1009
+frame too big; 1011 internal error; 1013 busy; 4001 the credential was refused
+or revoked (do not retry with it); 4008 lagging (the
 client did not keep up or stopped reading for 10 s: catch up with /sync from
 the last cursor and resume); 4009 the
 event log changed (radio swapped or restored: resync); 4010 replaced by a newer

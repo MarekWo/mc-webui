@@ -371,7 +371,7 @@ A plain WebSocket with JSON text frames; protocol in the OpenAPI document and `a
 
 | Frame | Direction | When |
 |---|---|---|
-| `auth` | client | first frame within 3 s when auth is on: `token`, or `csrf` with the session cookie |
+| `auth` | client | first frame within 3 s when auth is on: `token`, or `csrf` with the session cookie. Not needed, and ignored, when the handshake carried a valid `X-MC-Token` |
 | `ready` | server | role, auth mode, ping interval |
 | `resume` | client | within 10 s: `cursor` from `/sync` or the last event; optional `mode` (`all`, `notify`) and, in notify mode, `ping_interval` (25..300 s) |
 | `event` | server | one `SyncEvent`, replayed and live |
@@ -382,7 +382,7 @@ A plain WebSocket with JSON text frames; protocol in the OpenAPI document and `a
 | `notify` | server, live only | a message that alerts; no cursor, not replayed (notify mode: below) |
 | `ping`, `pong`, `error` | both / server | keepalive; unexpected frame |
 
-Close codes: 1001 shutdown, 1008 origin, resume timeout or missing pong, 1009 frame too big, 1011 internal error, 1013 busy, 4001 auth failed or credential revoked, 4008 lagging (resume from the cursor), 4009 the event log changed (resync), 4010 replaced by a newer notify socket of the same device.
+Close codes: 1001 shutdown, 1008 origin, auth or resume timeout, another frame before `auth`, or missing pong, 1009 frame too big, 1011 internal error, 1013 busy, 4001 credential refused or revoked (final for a client: mc-app drops its pairing, so a slow link must never get it), 4008 lagging (resume from the cursor), 4009 the event log changed (resync), 4010 replaced by a newer notify socket of the same device.
 
 **Notify mode** (API revision 3, for a phone's background service): `resume` with `mode: "notify"` gets only alerts, no events, operations or device status. They are not the live `notify` frames of the dispatcher: the handler reads them from the event log with `NotificationBacklog` (the code of `GET /notifications`), the missed ones on resume and then one scan per queued `message.added` (the hub queues positions only, marked `SCAN` for those). So every alert carries the cursor right after its event, and resuming from the newest one gives each alert once. `caught_up` and `pong` carry the cursor too. A notification cursor skips events: it is never a `/sync` cursor. The requested `ping_interval` is set on the simple-websocket server object, which reads it again after each ping (pinned by a test). Only paired devices get a longer ping, and a new notify socket of a paired device closes its older one (4010; by registration order, so two racing sockets never close each other), so a silently dead socket does not hold a slot for twice a long ping interval. A catch-up scans at most 10 backlog pages (about 20000 events, as full mode's 20 `/sync` pages); past that it sends `progress` with the cursor the alerts were sent up to and closes 4008. Cost: one backlog scan per `message.added` per notify socket (a few short SQLite reads on the handler thread), fine for a handful of phones. Unknown `mode` values and bad `ping_interval`s are ignored, as an older server would.
 

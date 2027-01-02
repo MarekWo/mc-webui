@@ -599,6 +599,27 @@ no reconnect on either, with 128 and 144 gaps of 45 s or more between logged
 packets, the longest about 260 s. That the radio was asked and answered in them is
 inferred (a good answer is not logged). A real dead link was not seen yet.
 
+- **T39 (server) a slow link cost the app its pairing** (Marek, 2027-01-02, phone
+  on LTE through a VPN; the app side is B23). `/api/v1/ws` waited 3 s for the
+  auth frame, then closed with 4001, the code of a revoked token, even when the
+  handshake carried a valid `X-MC-Token`. mc-app takes 4001 as final.
+  - A valid `X-MC-Token` in the handshake is enough: `ready` comes at once. The
+    auth frame installed apps still send is ignored, before or after the resume.
+  - No auth frame in time: 1008, as for a late resume. Installed apps retry it
+    with backoff. Something else as the first frame (junk, a resume): 1008 too,
+    since no credential was presented, so none was refused.
+  - 4001 is left for a credential that is refused (bad token, missing CSRF
+    value) or revoked.
+  - Unchanged: 3 s and the small pools for clients without a credential, the
+    origin check, the CSRF value for a browser with a cookie (its cookie alone
+    is not accepted), the second look-up after joining.
+  - No new API revision or feature: no field was added and a client needs to
+    test nothing. It keeps sending the auth frame.
+
+  Live, both builds under gunicorn, the frame 4 s late with the token in the
+  handshake: before, 4001 at 3.0 s; after, connected and live. Without the
+  token: 1008 at 3.0 s. Not tried with a phone on a slow link yet.
+
 Next beta with server-mode fixes only: do not build it from mc-app `main`, which
 now shows direct mode in the published build (testers get that after D4 and D5,
 Marek, 2026-12-27). Cut it from 48322b0 (T34 is in it) and bring the fixes to

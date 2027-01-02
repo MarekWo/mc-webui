@@ -10,9 +10,12 @@ Protocol (also in the OpenAPI document):
    or session cookie in the handshake: 8 in all and 4 per address until
    their auth frame, and 8 per address in all; the long-lived limit, of which
    viewers get half): close 1013. A browser page of another origin: 1008.
-2. Auth on: the first frame within 3 s is ``{"type": "auth", "token": ...}``
-   (an app) or ``{"type": "auth", "csrf": ...}`` (a browser, with its session
-   cookie). Anything else, a bad credential or no frame in time: close 4001.
+2. Auth on: a handshake with a valid ``X-MC-Token`` (an app) is enough: ready
+   comes at once and an auth frame, whenever it arrives, is ignored. Otherwise
+   the first frame within 3 s is ``{"type": "auth", "token": ...}`` or
+   ``{"type": "auth", "csrf": ...}`` (a browser, with its session cookie). An
+   auth frame whose credential is refused: close 4001. No frame in time or
+   anything else first: close 1008 (T39: nothing was refused, connect again).
    Auth off: nothing to send (an auth frame is ignored).
    -> ``{"type": "ready", "role", "auth", "ping_interval", "radio"}``
 3. Within 10 s (else 1008), ``{"type": "resume", "cursor": <from /sync or the last event>}``: the
@@ -47,8 +50,9 @@ Protocol (also in the OpenAPI document):
    pings at the protocol level every 25 s and closes 1008 when the pong is
    missing.
 
-Close codes: 1001 shutdown, 1008 origin or missing pong, 1009 frame too big,
-1013 busy, 4001 auth failed or credential revoked, 4008 lagging (resume
+Close codes: 1001 shutdown, 1008 origin, no auth or resume frame in time or
+missing pong, 1009 frame too big, 1013 busy, 4001 credential refused or revoked
+(final: apps drop their pairing on it, so never for a slow link), 4008 lagging (resume
 from your cursor), 4009 the event log changed (radio swap or restore:
 resync), 4010 replaced by a newer notify socket of the same device.
 """
@@ -63,7 +67,7 @@ from flask_sock import Sock
 from simple_websocket import ConnectionClosed
 
 from app.api.v1 import api_v1_bp
-from app.auth.guard import client_ip
+from app.auth.guard import TOKEN_HEADER, client_ip
 from app.auth.service import principal_key
 from app.services.notify_backlog import MAX_LIMIT as NOTIFY_PAGE, NotificationBacklog
 from app.services.sync import MAX_LIMIT, SyncService, make_cursor, radio_of
@@ -79,7 +83,7 @@ _SendAll = sockets.SendAll      # whole sends, TimeoutError when the peer stops 
 
 sock = Sock()
 
-AUTH_TIMEOUT = 3.0          # first frame after connect
+AUTH_TIMEOUT = 3.0          # auth frame, when the handshake has no valid token
 RESUME_TIMEOUT = 10.0       # resume frame after ready
 SEND_TIMEOUT = 10.0         # a client that stops reading is closed (4008)
 PING_INTERVAL = 25
@@ -186,25 +190,37 @@ def websocket(ws):
         held.release_all()
 
 
-def _authenticate(ws, guard):
+def _authenticate(ws, guard, known):
     """(principal, session id, credentials) or (None, None, None) after
-    closing the socket."""
+    closing the socket. ``known``: whose valid credential the handshake
+    carried, or None."""
     if not guard.enabled:
         p, sid, _ = guard.authenticate_ws({}, None, None)
         return p, sid, (None, None)
+    if known is not None and known.kind == 'token':
+        # The handshake's token is the one the frame would repeat: do not make
+        # a slow link prove it again in time (T39). Not for a browser's cookie:
+        # another port of this host shares it, only the frame's CSRF value
+        # proves the page is ours.
+        return _check(ws, guard, (request.headers.get(TOKEN_HEADER), None))
     deadline = time.monotonic() + AUTH_TIMEOUT
     raw = None
     while raw is None:
         left = deadline - time.monotonic()
         if left <= 0:
-            _close(ws, CLOSE_REVOKED, 'auth timeout')
+            _close(ws, CLOSE_POLICY, 'auth timeout')     # not 4001: nothing was refused
             return None, None, None
         raw = ws.receive(timeout=left)
     msg = _frame(raw)          # never logged: it carries the credential
     if msg is None or msg.get('type') != 'auth':
-        _close(ws, CLOSE_REVOKED, 'auth required')
+        # No credential was presented, so none was refused: not 4001 either
+        _close(ws, CLOSE_POLICY, 'auth required')
         return None, None, None
-    creds = (msg.get('token'), msg.get('csrf'))
+    return _check(ws, guard, (msg.get('token'), msg.get('csrf')))
+
+
+def _check(ws, guard, creds):
+    """_authenticate's answer for these credentials (token, csrf)."""
     principal, session_id, reason = guard.authenticate_ws(
         request.cookies, creds[0], creds[1], ip=client_ip())
     if principal is None:
@@ -220,11 +236,12 @@ def _serve(ws, held: _Held):
     conn = ('ws', id(ws))
     # A client whose handshake already carries a valid credential (a browser's
     # cookie, an app's X-MC-Token) does not queue with strangers for the auth
-    # frame it still has to send: they cannot keep it out.
+    # frame: they cannot keep it out.
     known = guard.current()
-    known = known is not None and known.kind != 'anonymous'
-    if not known and not (held.take(PER_IP, ip) and held.take(PRE_AUTH, 'all')
-                          and held.take(PRE_AUTH_PER_IP, ip)):
+    if known is not None and known.kind == 'anonymous':
+        known = None
+    if known is None and not (held.take(PER_IP, ip) and held.take(PRE_AUTH, 'all')
+                                  and held.take(PRE_AUTH_PER_IP, ip)):
         _close(ws, CLOSE_BUSY, 'too many connections')
         return
     if not guard.origin_allowed():
@@ -232,7 +249,7 @@ def _serve(ws, held: _Held):
                        (request.headers.get('Origin') or '')[:100], request.host)
         _close(ws, CLOSE_POLICY, 'bad origin')
         return
-    principal, session_id, creds = _authenticate(ws, guard)
+    principal, session_id, creds = _authenticate(ws, guard, known)
     held.drop(PRE_AUTH_PER_IP, ip)
     held.drop(PRE_AUTH, 'all')
     if principal is None:

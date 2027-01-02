@@ -196,25 +196,65 @@ def test_replay_and_live_have_no_gap_and_no_repeat(live):
     ws.close()
 
 
-def test_bad_token_and_junk_are_4001(live):
+def test_a_refused_token_is_4001(live):
     app = live()
-    ws = connect(app)
-    send(ws, type='auth', token='junk')
-    assert close_code(ws) == 4001
+    for headers in (None, {'X-MC-Token': 'junk'}):
+        ws = connect(app, headers=headers)
+        send(ws, type='auth', token='junk')
+        assert close_code(ws) == 4001
+
+
+def test_a_first_frame_without_a_credential_is_1008(live):
+    """4001 makes an app drop its pairing: only for a refused credential (T39)."""
+    app = live()
     ws = connect(app)
     ws.send('not json')
-    assert close_code(ws) == 4001
+    assert close_code(ws) == 1008
     ws = connect(app)
     send(ws, type='resume', cursor=None)
-    assert close_code(ws) == 4001
+    assert close_code(ws) == 1008
 
 
-def test_auth_timeout_is_4001(live, monkeypatch):
-    from app.api.v1 import ws as ws_module
+@pytest.mark.parametrize('headers', [None, {'X-MC-Token': 'junk'}])
+def test_auth_timeout_is_1008(live, ws_module, headers):
+    app = live()
+    t0 = time.monotonic()
+    ws = connect(app, headers=headers)
+    assert close_code(ws) == 1008
+    assert time.monotonic() - t0 < ws_module.AUTH_TIMEOUT + 1.5     # strangers wait no longer
+
+
+def test_auth_timeout_of_a_browser_cookie_is_1008(live, monkeypatch, ws_module):
+    """The cookie alone is not enough (no CSRF value), nor is it refused."""
     monkeypatch.setattr(ws_module, 'AUTH_TIMEOUT', 0.3)
     app = live()
-    ws = connect(app)
+    sid = app.auth.create_session('127.0.0.1', 'pytest')
+    ws = connect(app, headers={'Cookie': f'{app.auth_guard.cookie_name}={sid}'})
+    assert close_code(ws) == 1008
+
+
+def test_a_handshake_token_survives_a_late_auth_frame(live, ws_module):
+    """T39: on a slow link the frame came after 3 s and the app lost its pairing."""
+    app = live()
+    paired = token(app)
+    ws = connect(app, headers={'X-MC-Token': paired['token']})
+    assert recv(ws)['type'] == 'ready'                    # not waiting for the frame
+    time.sleep(ws_module.AUTH_TIMEOUT + 0.5)
+    send(ws, type='auth', token=paired['token'])          # what installed apps send
+    send(ws, type='resume', cursor=app.db.event_cursor())
+    assert recv(ws)['type'] == 'caught_up'                # no error frame for the late one
+    send(ws, type='auth', token=paired['token'])          # later still: harmless as well
+    send(ws, type='ping')
+    assert recv(ws) == {'type': 'pong'}
+    app.auth.revoke_device(paired['device_id'])
     assert close_code(ws) == 4001
+
+
+def test_a_handshake_token_does_not_excuse_a_foreign_origin(live):
+    app = live()
+    ws = connect(app, headers={'X-MC-Token': token(app)['token'],
+                               'Origin': 'https://evil.example'})
+    assert close_code(ws) == 1008
 
 
 def test_browser_session_needs_csrf_and_foreign_origin_is_1008(live):
@@ -406,7 +446,8 @@ def test_a_long_replay_sends_the_client_to_sync(live, monkeypatch, ws_module):
     assert close_code(ws) == 4008
 
 
-def test_revocation_between_auth_and_register_is_caught(live, monkeypatch):
+@pytest.mark.parametrize('in_handshake', [False, True])
+def test_revocation_between_auth_and_register_is_caught(live, monkeypatch, in_handshake):
     app = live()
     paired = token(app)
     guard = app.auth_guard
@@ -416,7 +457,7 @@ def test_revocation_between_auth_and_register_is_caught(live, monkeypatch):
         app.auth.revoke_device(paired['device_id'])       # lands before we register
         real(key, principal, session_id, close)
     monkeypatch.setattr(guard, 'register_ws', late)
-    ws = connect(app)
+    ws = connect(app, headers={'X-MC-Token': paired['token']} if in_handshake else None)
     send(ws, type='auth', token=paired['token'])
     assert close_code(ws) == 4001
 
